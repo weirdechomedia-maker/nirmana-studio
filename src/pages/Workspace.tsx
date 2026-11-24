@@ -1491,8 +1491,14 @@ export default function Workspace({ document, onBack }: Props) {
   function handleImportRefImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      alert("Pilih file gambar (PNG, JPG, atau WebP).");
+    const allowedRefImageTypes = [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+    ];
+    if (!allowedRefImageTypes.includes(file.type)) {
+      alert("Pilih file gambar PNG, JPG, WebP, atau GIF.");
       event.target.value = "";
       return;
     }
@@ -4832,7 +4838,7 @@ export default function Workspace({ document, onBack }: Props) {
                   <input
                     ref={refImageInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     style={{ display: "none" }}
                     onChange={handleImportRefImage}
                   />

@@ -51,6 +51,7 @@ const OAUTH_SCOPES =
 const CLOUD_FOLDER_NAME = "Nirmana Studio Cloud";
 const CLOUD_BACKUP_FILE = "nirmana-studio-backup.json";
 export const GOOGLE_SESSION_STORAGE_KEY = "nirmana_google_session_v1";
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // hapus sesi yang kedaluwarsa lebih dari 7 hari
 
 let gisLoadPromise: Promise<void> | null = null;
 
@@ -98,6 +99,11 @@ export function loadStoredGoogleSession(): GoogleAuthSession | null {
       typeof parsed.expiresAt !== "number" ||
       !Number.isFinite(parsed.expiresAt)
     ) {
+      return null;
+    }
+    // Bersihkan sesi lama agar localStorage tidak menumpuk token mati.
+    if (parsed.expiresAt < Date.now() - SESSION_MAX_AGE_MS) {
+      clearStoredGoogleSession();
       return null;
     }
     const user = parsed.user as Partial<GoogleUserProfile> | undefined;
@@ -254,9 +260,14 @@ export function signOutGoogle(accessToken?: string): void {
   }
 }
 
-function driveApiError(message: string, status: number): Error {
-  const error = new Error(message) as Error & { status?: number };
+function driveApiError(detail: string, status: number): Error {
+  // Pesan ke UI dibuat ramah; detail teknis hanya untuk konsol pengembang.
+  console.warn(`[googleDriveSync] Drive API HTTP ${status}: ${detail}`);
+  const error = new Error(
+    "Gagal terhubung ke Google Drive. Silakan coba lagi atau masuk ulang.",
+  ) as Error & { status?: number; detail?: string };
   error.status = status;
+  error.detail = detail;
   return error;
 }
 
