@@ -11,5 +11,5 @@ export const SUPPORT_CONFIG = {
   ecosystemName: "Aispora",
   ecosystemUrl: "https://aispora.my.id",
   appDomain: "nirmana.aispora.my.id",
-  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? "",
+  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? "1042387947818-nm2msolnuqa1h7qv4gla939j9j9l4va7.apps.googleusercontent.com",
 } as const;
