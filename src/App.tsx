@@ -1259,6 +1259,14 @@ function App() {
               <p>Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.</p>
             </div>
           </section>
+
+          <footer className="pro-legal-footer">
+            <span>© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora</span>
+            <nav className="pro-legal-links">
+              <a href="/privacy.html">Kebijakan Privasi</a>
+              <a href="/terms.html">Ketentuan Layanan</a>
+            </nav>
+          </footer>
         </div>
       </section>
       {studioModal}
