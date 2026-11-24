@@ -41,11 +41,16 @@ declare global {
   }
 }
 
+type GoogleOauth2 = NonNullable<
+  NonNullable<NonNullable<Window["google"]>["accounts"]>["oauth2"]
+>;
+
 const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
 const OAUTH_SCOPES =
   "openid email profile https://www.googleapis.com/auth/drive.file";
 const CLOUD_FOLDER_NAME = "Nirmana Studio Cloud";
 const CLOUD_BACKUP_FILE = "nirmana-studio-backup.json";
+export const GOOGLE_SESSION_STORAGE_KEY = "nirmana_google_session_v1";
 
 let gisLoadPromise: Promise<void> | null = null;
 
@@ -69,24 +74,68 @@ function loadGoogleIdentityScript(): Promise<void> {
   return gisLoadPromise;
 }
 
-export async function signInWithGoogle(
+export function saveGoogleSession(session: GoogleAuthSession): void {
+  try {
+    window.localStorage.setItem(
+      GOOGLE_SESSION_STORAGE_KEY,
+      JSON.stringify(session),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadStoredGoogleSession(): GoogleAuthSession | null {
+  try {
+    const raw = window.localStorage.getItem(GOOGLE_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GoogleAuthSession> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.accessToken !== "string" || !parsed.accessToken) {
+      return null;
+    }
+    if (
+      typeof parsed.expiresAt !== "number" ||
+      !Number.isFinite(parsed.expiresAt)
+    ) {
+      return null;
+    }
+    const user = parsed.user as Partial<GoogleUserProfile> | undefined;
+    if (!user || typeof user.email !== "string") return null;
+    return {
+      accessToken: parsed.accessToken,
+      expiresAt: parsed.expiresAt,
+      user: {
+        name:
+          typeof user.name === "string" && user.name
+            ? user.name
+            : "Pengguna Google",
+        email: user.email,
+        picture:
+          typeof user.picture === "string" ? user.picture : undefined,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearStoredGoogleSession(): void {
+  try {
+    window.localStorage.removeItem(GOOGLE_SESSION_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function requestGoogleAccessToken(
+  oauth2: GoogleOauth2,
   clientId: string,
-): Promise<GoogleAuthSession> {
-  const trimmedId = clientId.trim();
-  if (!trimmedId) {
-    throw new Error("Google OAuth Client ID belum dikonfigurasi.");
-  }
-
-  await loadGoogleIdentityScript();
-
-  const oauth2 = window.google?.accounts?.oauth2;
-  if (!oauth2) {
-    throw new Error("Google Identity Services tidak tersedia di browser ini.");
-  }
-
-  const tokenResp = await new Promise<TokenResponse>((resolve, reject) => {
+  prompt: string,
+): Promise<TokenResponse> {
+  return new Promise<TokenResponse>((resolve, reject) => {
     const client = oauth2.initTokenClient({
-      client_id: trimmedId,
+      client_id: clientId,
       scope: OAUTH_SCOPES,
       callback: (resp) => {
         if (resp.error || !resp.access_token) {
@@ -103,9 +152,13 @@ export async function signInWithGoogle(
         reject(new Error("Popup Login Google ditutup atau diblokir browser."));
       },
     });
-    client.requestAccessToken({ prompt: "consent" });
+    client.requestAccessToken({ prompt });
   });
+}
 
+async function buildGoogleSessionFromToken(
+  tokenResp: TokenResponse,
+): Promise<GoogleAuthSession> {
   const accessToken = tokenResp.access_token as string;
   const expiresIn = tokenResp.expires_in ?? 3500;
 
@@ -136,6 +189,61 @@ export async function signInWithGoogle(
   };
 }
 
+export async function signInWithGoogle(
+  clientId: string,
+): Promise<GoogleAuthSession> {
+  const trimmedId = clientId.trim();
+  if (!trimmedId) {
+    throw new Error("Google OAuth Client ID belum dikonfigurasi.");
+  }
+
+  await loadGoogleIdentityScript();
+
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!oauth2) {
+    throw new Error("Google Identity Services tidak tersedia di browser ini.");
+  }
+
+  const tokenResp = await requestGoogleAccessToken(oauth2, trimmedId, "consent");
+  const session = await buildGoogleSessionFromToken(tokenResp);
+  saveGoogleSession(session);
+  return session;
+}
+
+export async function refreshGoogleAccessToken(
+  clientId: string,
+): Promise<{ accessToken: string; expiresAt: number }> {
+  const trimmedId = clientId.trim();
+  if (!trimmedId) {
+    throw new Error("Google OAuth Client ID belum dikonfigurasi.");
+  }
+
+  await loadGoogleIdentityScript();
+
+  const oauth2 = window.google?.accounts?.oauth2;
+  if (!oauth2) {
+    throw new Error("Google Identity Services tidak tersedia di browser ini.");
+  }
+
+  let tokenResp: TokenResponse;
+  try {
+    // Coba perpanjang token tanpa popup bila grant masih aktif.
+    tokenResp = await requestGoogleAccessToken(oauth2, trimmedId, "");
+  } catch {
+    // Fallback: munculkan pemilihan akun bila sesi Google perlu dipilih ulang.
+    tokenResp = await requestGoogleAccessToken(
+      oauth2,
+      trimmedId,
+      "select_account",
+    );
+  }
+
+  return {
+    accessToken: tokenResp.access_token as string,
+    expiresAt: Date.now() + (tokenResp.expires_in ?? 3500) * 1000,
+  };
+}
+
 export function signOutGoogle(accessToken?: string): void {
   if (accessToken && window.google?.accounts?.oauth2) {
     try {
@@ -144,6 +252,12 @@ export function signOutGoogle(accessToken?: string): void {
       // ignore revoke errors
     }
   }
+}
+
+function driveApiError(message: string, status: number): Error {
+  const error = new Error(message) as Error & { status?: number };
+  error.status = status;
+  return error;
 }
 
 async function findOrCreateCloudFolder(accessToken: string): Promise<string> {
@@ -155,7 +269,10 @@ async function findOrCreateCloudFolder(accessToken: string): Promise<string> {
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );
   if (!searchRes.ok) {
-    throw new Error("Gagal mengakses Google Drive. Coba login ulang.");
+    throw driveApiError(
+      "Gagal mengakses Google Drive. Coba login ulang.",
+      searchRes.status,
+    );
   }
   const searchData = (await searchRes.json()) as {
     files?: { id: string; name: string }[];
@@ -176,7 +293,10 @@ async function findOrCreateCloudFolder(accessToken: string): Promise<string> {
     }),
   });
   if (!createRes.ok) {
-    throw new Error("Gagal membuat folder Nirmana Studio Cloud di Google Drive.");
+    throw driveApiError(
+      "Gagal membuat folder Nirmana Studio Cloud di Google Drive.",
+      createRes.status,
+    );
   }
   const folder = (await createRes.json()) as { id: string };
   return folder.id;
@@ -226,7 +346,10 @@ export async function backupProjectsToDrive(
       },
     );
     if (!patchRes.ok) {
-      throw new Error("Gagal memperbarui backup di Google Drive.");
+      throw driveApiError(
+        "Gagal memperbarui backup di Google Drive.",
+        patchRes.status,
+      );
     }
   } else {
     const boundary = "nirmana_cloud_boundary_2026";
@@ -256,7 +379,10 @@ export async function backupProjectsToDrive(
       },
     );
     if (!createRes.ok) {
-      throw new Error("Gagal mengunggah backup baru ke Google Drive.");
+      throw driveApiError(
+        "Gagal mengunggah backup baru ke Google Drive.",
+        createRes.status,
+      );
     }
   }
 
@@ -277,7 +403,10 @@ export async function restoreProjectsFromDrive(
     { headers: { Authorization: `Bearer ${accessToken}` } },
   );
   if (!res.ok) {
-    throw new Error("Gagal mengunduh backup dari Google Drive.");
+    throw driveApiError(
+      "Gagal mengunduh backup dari Google Drive.",
+      res.status,
+    );
   }
 
   const parsed = (await res.json()) as {

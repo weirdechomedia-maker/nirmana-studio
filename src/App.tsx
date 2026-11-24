@@ -42,6 +42,10 @@ import {
   restoreProjectsFromDrive,
   signInWithGoogle,
   signOutGoogle,
+  loadStoredGoogleSession,
+  saveGoogleSession,
+  clearStoredGoogleSession,
+  refreshGoogleAccessToken,
   type GoogleAuthSession,
 } from "./lib/googleDriveSync";
 import "./styles/main.css";
@@ -286,6 +290,12 @@ function App() {
     if (page === "projects" || page === "home") void loadProjects();
   }, [page]);
 
+  useEffect(() => {
+    // Pulihkan sesi Google dari localStorage agar akun tetap terhubung saat refresh.
+    const stored = loadStoredGoogleSession();
+    if (stored) setGoogleSession(stored);
+  }, []);
+
   function startNewDocument(from: "home" | "projects") {
     setNewDocumentBackPage(from);
     setPage("new-document");
@@ -394,6 +404,47 @@ function App() {
     setPage("workspace");
   }
 
+  function storeRefreshedSession(
+    current: GoogleAuthSession,
+    accessToken: string,
+    expiresAt: number,
+  ) {
+    const next: GoogleAuthSession = { ...current, accessToken, expiresAt };
+    saveGoogleSession(next);
+    setGoogleSession(next);
+  }
+
+  async function refreshActiveGoogleSession(): Promise<string> {
+    if (!googleSession) throw new Error("Belum masuk dengan Google.");
+    const fresh = await refreshGoogleAccessToken(SUPPORT_CONFIG.googleClientId);
+    storeRefreshedSession(googleSession, fresh.accessToken, fresh.expiresAt);
+    return fresh.accessToken;
+  }
+
+  async function ensureUsableGoogleToken(): Promise<string> {
+    if (!googleSession) throw new Error("Belum masuk dengan Google.");
+    // Token Google umumnya berlaku ~1 jam; ambil margin 1 menit.
+    if (Date.now() < googleSession.expiresAt - 60_000) {
+      return googleSession.accessToken;
+    }
+    return refreshActiveGoogleSession();
+  }
+
+  async function runGoogleDriveAction<T>(
+    action: (accessToken: string) => Promise<T>,
+  ): Promise<T> {
+    let token = await ensureUsableGoogleToken();
+    try {
+      return await action(token);
+    } catch (error) {
+      const status = (error as { status?: number } | null)?.status;
+      if (status !== 401) throw error;
+      // Token ditolak Drive API: minta token baru lalu ulangi sekali.
+      token = await refreshActiveGoogleSession();
+      return await action(token);
+    }
+  }
+
   async function handleGoogleLogin() {
     setAuthBusy(true);
     setSyncMessage("");
@@ -410,6 +461,7 @@ function App() {
 
   function handleGoogleLogout() {
     signOutGoogle(googleSession?.accessToken);
+    clearStoredGoogleSession();
     setGoogleSession(null);
     setSyncMessage("Berhasil keluar. Mode tamu (lokal) tetap aktif.");
   }
@@ -420,7 +472,9 @@ function App() {
     setSyncMessage("Mengunggah proyek ke Google Drive...");
     try {
       const allDocs = await getAllDocuments();
-      const result = await backupProjectsToDrive(googleSession.accessToken, allDocs);
+      const result = await runGoogleDriveAction((token) =>
+        backupProjectsToDrive(token, allDocs),
+      );
       setSyncMessage(
         `Berhasil mencadangkan ${result.count} proyek ke folder "Nirmana Studio Cloud" di Google Drive.`,
       );
@@ -436,7 +490,9 @@ function App() {
     setSyncBusy(true);
     setSyncMessage("Mengunduh backup dari Google Drive...");
     try {
-      const remoteDocs = await restoreProjectsFromDrive(googleSession.accessToken);
+      const remoteDocs = await runGoogleDriveAction((token) =>
+        restoreProjectsFromDrive(token),
+      );
       let restoredCount = 0;
       for (const remoteDoc of remoteDocs) {
         const localDoc = await getDocument(remoteDoc.id);
