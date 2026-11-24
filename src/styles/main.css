@@ -120,6 +120,25 @@ h2 { font-size: 25px; letter-spacing: -1px; margin: 9px 0 0; }
 .pro-legal-links { display: flex; gap: 18px; flex-wrap: wrap; }
 .pro-legal-links a { color: var(--accent); text-decoration: none; }
 .pro-legal-links a:hover { text-decoration: underline; }
+.pro-guide-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  order: -1;
+  margin-bottom: 6px;
+}
+.pro-guide-label { color: var(--ink); font-size: 11.5px; margin-right: 4px; }
+.pro-guide-links a {
+  color: var(--muted);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 10.5px;
+}
+.pro-guide-links a:hover { color: var(--accent); border-color: var(--accent); }
 footer { display: flex; justify-content: space-between; color: #696a62; font-size: 8px; padding: 25px 0 0; }
 
 @media (max-width: 850px) {

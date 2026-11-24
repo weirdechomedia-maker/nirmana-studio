@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nirmana Titik &amp; Ilusi Optik: Konsep, Variasi &amp; Cara Membuat | Nirmana Studio</title>
+<meta name="description" content="Panduan nirmana titik dan ilusi optik: konsep stippling dan dot matrix, variasi ukuran titik, prinsip komposisi, serta cara membuatnya di Nirmana Studio.">
+<link rel="canonical" href="https://nirmana.aispora.my.id/nirmana-titik.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Nirmana Titik &amp; Ilusi Optik: Konsep, Variasi &amp; Cara Membuat | Nirmana Studio">
+<meta property="og:description" content="Pelajari nirmana titik dan ilusi optik beserta variasi dot matrix dan stippling, lalu praktik langsung dengan fitur titik di Nirmana Studio.">
+<meta property="og:url" content="https://nirmana.aispora.my.id/nirmana-titik.html">
+<meta property="og:site_name" content="Nirmana Studio">
+<meta property="og:image" content="https://nirmana.aispora.my.id/references/opart-relief-3d.png">
+<meta name="theme-color" content="#111210">
+<style>
+:root{--bg:#111210;--surface:#171815;--ink:#eeeae2;--muted:#92938a;--line:#30312c;--accent:#d8f36a;--radius:16px}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:980px;margin:0 auto;padding:0 22px}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line);background:rgba(17,18,16,.92);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.topbar-in{display:flex;align-items:center;gap:18px;padding-top:14px;padding-bottom:14px;flex-wrap:wrap}
+.brand{font-weight:800;letter-spacing:-.02em;color:var(--ink);font-size:1.05rem}
+.brand span{color:var(--accent)}
+.topnav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.topnav a{color:var(--muted);font-size:.86rem;padding:6px 10px;border-radius:999px;border:1px solid transparent}
+.topnav a:hover,.topnav a.active{color:var(--ink);border-color:var(--line);text-decoration:none}
+.btn-small{background:var(--accent);color:#14150f;font-weight:700;font-size:.86rem;padding:9px 14px;border-radius:999px;white-space:nowrap}
+.btn-small:hover{text-decoration:none;filter:brightness(1.05)}
+.hero{padding:56px 0 26px}
+.eyebrow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:14px}
+h1{font-size:clamp(1.7rem,4.6vw,2.9rem);line-height:1.15;letter-spacing:-.02em;max-width:20ch}
+.lead{color:var(--muted);font-size:1.06rem;max-width:62ch;margin-top:16px}
+.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.cta{display:inline-block;background:var(--accent);color:#14150f;font-weight:800;padding:14px 22px;border-radius:12px;font-size:1rem}
+.cta:hover{text-decoration:none;filter:brightness(1.06)}
+.ghost{display:inline-block;color:var(--ink);border:1px solid var(--line);padding:14px 20px;border-radius:12px;font-weight:600}
+.ghost:hover{border-color:var(--accent);text-decoration:none}
+figure.art{margin:34px 0 10px}
+figure.art svg{width:100%;height:auto;display:block;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+figcaption{color:var(--muted);font-size:.85rem;margin-top:10px;text-align:center}
+article.content section{margin:38px 0}
+h2{font-size:1.45rem;letter-spacing:-.01em;margin-bottom:12px}
+article.content p{color:#cfcdc4;margin-bottom:12px;max-width:75ch}
+ul.tick{list-style:none;margin:10px 0 14px;padding:0}
+ul.tick li{padding:7px 0 7px 26px;position:relative;color:#cfcdc4;border-bottom:1px dashed var(--line)}
+ul.tick li::before{content:"";position:absolute;left:2px;top:14px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.prinsip-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.kartu{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px}
+.kartu strong{display:block;color:var(--accent);font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px}
+.kartu p{color:var(--muted);font-size:.9rem;margin:0}
+ol.langkah{counter-reset:step;list-style:none;margin-top:14px}
+ol.langkah li{position:relative;padding:16px 18px 16px 64px;background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:10px}
+ol.langkah li::before{counter-increment:step;content:counter(step);position:absolute;left:16px;top:16px;width:32px;height:32px;border-radius:10px;background:rgba(216,243,106,.14);color:var(--accent);font-weight:800;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Menlo,monospace}
+ol.langkah strong{color:var(--ink)}
+ol.langkah p{color:var(--muted);font-size:.93rem;margin:2px 0 0}
+.faq details{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;padding:14px 18px}
+.faq summary{cursor:pointer;font-weight:700;color:var(--ink)}
+.faq details p{color:var(--muted);font-size:.94rem;margin-top:8px}
+.cta-band{text-align:center;border:1px solid var(--line);border-radius:20px;background:linear-gradient(180deg,#191a17,#14150f);padding:38px 24px;margin:44px 0 10px}
+.cta-band h2{margin-bottom:8px}
+.cta-band p{color:var(--muted);margin-bottom:20px}
+.site-footer{border-top:1px solid var(--line);margin-top:56px;padding:34px 0 46px;color:var(--muted);font-size:.9rem}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}
+.chips a{border:1px solid var(--line);border-radius:999px;padding:6px 12px;color:var(--ink);font-size:.84rem}
+.chips a:hover{border-color:var(--accent);text-decoration:none}
+.legal{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.legal a{color:var(--muted);font-size:.84rem}
+.copy{font-size:.8rem;color:#6f7069}
+@media(max-width:820px){.prinsip-grid{grid-template-columns:repeat(2,1fr)}.topnav{margin-left:0}}
+@media(max-width:520px){.prinsip-grid{grid-template-columns:1fr}.hero{padding:38px 0 18px}ol.langkah li{padding-left:56px}}
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Article",
+      "headline": "Nirmana Titik & Ilusi Optik: Konsep, Variasi & Cara Membuat",
+      "inLanguage": "id",
+      "datePublished": "2026-11-24",
+      "dateModified": "2026-11-24",
+      "author": {"@type": "Organization", "name": "Aispora", "url": "https://aispora.my.id/"},
+      "publisher": {"@type": "Organization", "name": "Nirmana Studio", "url": "https://nirmana.aispora.my.id/"},
+      "mainEntityOfPage": "https://nirmana.aispora.my.id/nirmana-titik.html",
+      "description": "Panduan nirmana titik dan ilusi optik beserta variasi dot matrix, stippling, dan langkah praktik di Nirmana Studio."
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {"@type": "Question", "name": "Apa itu nirmana titik?", "acceptedAnswer": {"@type": "Answer", "text": "Nirmana titik adalah komposisi yang dibangun dari kumpulan titik, baik sebagai pola dot matrix maupun teknik stippling untuk membentuk nada dan volume."}},
+        {"@type": "Question", "name": "Bagaimana titik menciptakan ilusi optik?", "acceptedAnswer": {"@type": "Answer", "text": "Perubahan ukuran dan kerapatan titik menipu mata: titik yang membesar terasa mendekat, sedangkan titik yang mengecil dan rapat terasa bergelombang atau melengkung."}},
+        {"@type": "Question", "name": "Apa bedanya dot matrix dan stippling?", "acceptedAnswer": {"@type": "Answer", "text": "Dot matrix memakai titik seragam dalam grid teratur, sedangkan stippling memakai kerapatan titik acak bergradasi untuk membangun gelap-terang."}},
+        {"@type": "Question", "name": "Bisakah efek titik dibuat di browser?", "acceptedAnswer": {"@type": "Answer", "text": "Bisa. Nirmana Studio menyediakan lima model titik, termasuk pola bintang ilusi optik, plus kuas airbrush berbayang."}}
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/">Nirmana<span>Studio</span></a>
+    <nav class="topnav" aria-label="Panduan Nirmana">
+      <a href="/nirmana-generator.html">Generator</a>
+      <a href="/nirmana-garis.html">Garis</a>
+      <a href="/nirmana-bidang.html">Bidang</a>
+      <a href="/nirmana-titik.html" class="active">Titik</a>
+      <a href="/nirmana-warna.html">Warna</a>
+      <a href="/contoh-gambar-nirmana.html">Contoh</a>
+    </nav>
+    <a class="btn-small" href="https://nirmana.aispora.my.id/">Buka Kanvas →</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <p class="eyebrow">Panduan Nirmana · Unsur Titik</p>
+    <h1>Nirmana Titik &amp; Ilusi Optik: Konsep, Variasi &amp; Cara Membuat</h1>
+    <p class="lead">Titik adalah unit terkecil bahasa visual. Saat diramu—diperbesar, dirapatkan, dihamburkan—titik berubah menjadi tekstur, volume, bahkan ilusi ruang yang bergerak.</p>
+    <div class="hero-actions">
+      <a class="cta" href="https://nirmana.aispora.my.id/">Buka Kanvas Nirmana Studio →</a>
+      <a class="ghost" href="#praktek">Langkah praktik di bawah</a>
+    </div>
+  </section>
+
+  <figure class="art">
+    <svg viewBox="0 0 800 460" role="img" aria-label="Ilustrasi nirmana titik: tiga pita dot matrix dengan ukuran titik membesar, mengecil, dan bergradasi" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="dotsBig" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="22" cy="22" r="7" fill="#d8f36a"/></pattern>
+        <pattern id="dotsMid" width="36" height="36" patternUnits="userSpaceOnUse"><circle cx="18" cy="18" r="4.5" fill="#eeeae2"/></pattern>
+        <pattern id="dotsSmall" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="2.2" fill="#92938a"/></pattern>
+        <linearGradient id="dotFade" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#4c4b45"/><stop offset=".55" stop-color="#84ab33"/><stop offset="1" stop-color="#d8f36a"/>
+        </linearGradient>
+      </defs>
+      <rect width="800" height="460" fill="#171815"/>
+      <rect x="40" y="40" width="720" height="90" rx="10" fill="url(#dotsSmall)"/>
+      <rect x="40" y="150" width="720" height="100" rx="10" fill="url(#dotsMid)"/>
+      <rect x="40" y="270" width="720" height="110" rx="10" fill="url(#dotsBig)"/>
+      <rect x="40" y="395" width="720" height="26" rx="8" fill="url(#dotFade)" opacity=".9"/>
+      <g fill="#d8f36a">
+        <circle cx="700" cy="70" r="4"/><circle cx="716" cy="96" r="4"/><circle cx="700" cy="122" r="4"/>
+        <circle cx="90" cy="300" r="5"/><circle cx="112" cy="330" r="5"/><circle cx="90" cy="360" r="5"/><circle cx="112" cy="390" r="5"/>
+      </g>
+    </svg>
+    <figcaption>Tiga kerapatan titik: makin besar dan renggang, makin terasa mendominasi ruang.</figcaption>
+  </figure>
+
+  <article class="content">
+    <section>
+      <h2>Konsep titik dalam nirmana</h2>
+      <p>Titik (point) adalah unsur visual terkecil—tanpa dimensi, tetapi punya posisi. Kumpulan titik mampu membentuk garis semu, bidang semu, tekstur, dan nada gelap-terang. Semakin rapat titik, semakin pekat kesan areanya; semakin renggang, semakin ringan.</p>
+      <p>Dalam sejarah seni, teknik ini dikenal sebagai stippling dan pointillisme. Dalam desain modern, dot matrix dipakai untuk op-art, cetak separasi, dan pola industri.</p>
+    </section>
+
+    <section>
+      <h2>Variasi yang bisa dieksplorasi</h2>
+      <ul class="tick">
+        <li>Ukuran: titik membesar–mengecil mengikuti alur bentuk atau cahaya.</li>
+        <li>Kerapatan: perpaduan rapat dan renggang membangun gradasi nada.</li>
+        <li>Bentuk: bulat, kotak, bintang, atau goresan pendek untuk kesan berbeda.</li>
+        <li>Warna: titik-titik kontras yang dari jauh tampak melebur (pointillisme).</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Prinsip komposisi pada karya titik</h2>
+      <div class="prinsip-grid">
+        <div class="kartu"><strong>Irama</strong><p>Ukuran titik yang naik-turun berpola menciptakan tempo visual.</p></div>
+        <div class="kartu"><strong>Kontras</strong><p>Titik padat di area gelap melawan titik renggang di area terang.</p></div>
+        <div class="kartu"><strong>Keseimbangan</strong><p>Kumpulan titik berat diseimbangkan area lapang supaya napas karya terjaga.</p></div>
+        <div class="kartu"><strong>Repetisi</strong><p>Grid titik yang konsisten memberi keteraturan dan permukaan yang rapi.</p></div>
+      </div>
+    </section>
+
+    <section id="praktek">
+      <h2>Cara membuat nirmana titik di Nirmana Studio</h2>
+      <ol class="langkah">
+        <li><strong>Pilih model titik</strong><p>Buka kanvas, pilih satu dari lima model titik—termasuk pola bintang ilusi optik—sebagai kuas utama.</p></li>
+        <li><strong>Bangun pola dasar di Auto Grid</strong><p>Gores titik pertama, salin, dan sejajarkan di grid agar jarak dan ukurannya presisi.</p></li>
+        <li><strong>Variasikan ukuran untuk ilusi volume</strong><p>Perbesar titik pada area fokus dan kecilkan pada pinggir untuk kesan mengembang atau melengkung.</p></li>
+        <li><strong>Ulangi dengan Pattern Repeat</strong><p>Jadikan blok titik sebagai motif berulang untuk op-art atau tekstur kain.</p></li>
+        <li><strong>Sentuh akhir airbrush berbayang</strong><p>Gunakan 3D Shadow Airbrush pada titik-titik besar untuk kedalaman, lalu ekspor PNG/SVG.</p></li>
+      </ol>
+    </section>
+  </article>
+
+  <section class="faq">
+    <h2>Pertanyaan yang sering diajukan</h2>
+    <details><summary>Apa itu nirmana titik?</summary><p>Komposisi yang dibangun dari kumpulan titik, baik sebagai pola dot matrix teratur maupun stippling bergradasi untuk membentuk nada.</p></details>
+    <details><summary>Bagaimana titik menciptakan ilusi optik?</summary><p>Dengan mengubah ukuran dan kerapatan: titik yang membesar terasa mendekat, titik yang mengecil dan rapat terasa bergelombang atau melengkung.</p></details>
+    <details><summary>Apa bedanya dot matrix dan stippling?</summary><p>Dot matrix memakai titik seragam dalam grid; stippling memakai kerapatan titik acak untuk membangun gelap-terang.</p></details>
+    <details><summary>Bisakah efek titik dibuat di browser?</summary><p>Bisa. Nirmana Studio punya lima model titik, termasuk pola bintang ilusi optik, dan kuas airbrush berbayang.</p></details>
+  </section>
+
+  <section class="cta-band">
+    <h2>Mainkan ilusi titik Anda</h2>
+    <p>Buka kanvas Nirmana Studio dan bangun gradasi titik pertama Anda.</p>
+    <a class="cta" href="https://nirmana.aispora.my.id/">Buka Kanvas Nirmana Studio →</a>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <strong style="color:var(--ink)">Panduan Nirmana:</strong>
+    <nav class="chips" aria-label="Panduan nirmana">
+      <a href="/nirmana-generator.html">Generator</a>
+      <a href="/nirmana-garis.html">Garis</a>
+      <a href="/nirmana-bidang.html">Bidang</a>
+      <a href="/nirmana-titik.html">Titik</a>
+      <a href="/nirmana-warna.html">Warna</a>
+      <a href="/contoh-gambar-nirmana.html">Contoh Gambar</a>
+    </nav>
+    <nav class="legal" aria-label="Legal">
+      <a href="/privacy.html">Kebijakan Privasi</a>
+      <a href="/terms.html">Ketentuan Layanan</a>
+    </nav>
+    <p class="copy">© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora</p>
+  </div>
+</footer>
+</body>
+</html>

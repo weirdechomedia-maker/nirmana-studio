@@ -1318,6 +1318,15 @@ function App() {
 
           <footer className="pro-legal-footer">
             <span>© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora</span>
+            <nav className="pro-guide-links" aria-label="Panduan Nirmana">
+              <span className="pro-guide-label">Panduan Nirmana:</span>
+              <a href="/nirmana-generator.html">Generator</a>
+              <a href="/nirmana-garis.html">Garis</a>
+              <a href="/nirmana-bidang.html">Bidang</a>
+              <a href="/nirmana-titik.html">Titik</a>
+              <a href="/nirmana-warna.html">Warna</a>
+              <a href="/contoh-gambar-nirmana.html">Contoh Gambar</a>
+            </nav>
             <nav className="pro-legal-links">
               <a href="/privacy.html">Kebijakan Privasi</a>
               <a href="/terms.html">Ketentuan Layanan</a>

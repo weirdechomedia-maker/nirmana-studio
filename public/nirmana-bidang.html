@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nirmana Bidang &amp; Bentuk Geometris: Prinsip, Contoh &amp; Panduan | Nirmana Studio</title>
+<meta name="description" content="Panduan nirmana bidang dan bentuk geometris: pengertian, jenis, prinsip komposisi, contoh mosaik dan tessellation, serta cara membuatnya di Nirmana Studio.">
+<link rel="canonical" href="https://nirmana.aispora.my.id/nirmana-bidang.html">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Nirmana Bidang &amp; Bentuk Geometris: Prinsip, Contoh &amp; Panduan | Nirmana Studio">
+<meta property="og:description" content="Pelajari nirmana bidang geometris dan organik, prinsip irama-kontras-keseimbangan-repetisi, serta panduan praktik dengan Pattern Repeat di Nirmana Studio.">
+<meta property="og:url" content="https://nirmana.aispora.my.id/nirmana-bidang.html">
+<meta property="og:site_name" content="Nirmana Studio">
+<meta property="og:image" content="https://nirmana.aispora.my.id/references/opart-relief-3d.png">
+<meta name="theme-color" content="#111210">
+<style>
+:root{--bg:#111210;--surface:#171815;--ink:#eeeae2;--muted:#92938a;--line:#30312c;--accent:#d8f36a;--radius:16px}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.7;-webkit-font-smoothing:antialiased}
+.wrap{max-width:980px;margin:0 auto;padding:0 22px}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.topbar{border-bottom:1px solid var(--line);background:rgba(17,18,16,.92);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.topbar-in{display:flex;align-items:center;gap:18px;padding-top:14px;padding-bottom:14px;flex-wrap:wrap}
+.brand{font-weight:800;letter-spacing:-.02em;color:var(--ink);font-size:1.05rem}
+.brand span{color:var(--accent)}
+.topnav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.topnav a{color:var(--muted);font-size:.86rem;padding:6px 10px;border-radius:999px;border:1px solid transparent}
+.topnav a:hover,.topnav a.active{color:var(--ink);border-color:var(--line);text-decoration:none}
+.btn-small{background:var(--accent);color:#14150f;font-weight:700;font-size:.86rem;padding:9px 14px;border-radius:999px;white-space:nowrap}
+.btn-small:hover{text-decoration:none;filter:brightness(1.05)}
+.hero{padding:56px 0 26px}
+.eyebrow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:14px}
+h1{font-size:clamp(1.7rem,4.6vw,2.9rem);line-height:1.15;letter-spacing:-.02em;max-width:20ch}
+.lead{color:var(--muted);font-size:1.06rem;max-width:62ch;margin-top:16px}
+.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
+.cta{display:inline-block;background:var(--accent);color:#14150f;font-weight:800;padding:14px 22px;border-radius:12px;font-size:1rem}
+.cta:hover{text-decoration:none;filter:brightness(1.06)}
+.ghost{display:inline-block;color:var(--ink);border:1px solid var(--line);padding:14px 20px;border-radius:12px;font-weight:600}
+.ghost:hover{border-color:var(--accent);text-decoration:none}
+figure.art{margin:34px 0 10px}
+figure.art svg{width:100%;height:auto;display:block;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}
+figcaption{color:var(--muted);font-size:.85rem;margin-top:10px;text-align:center}
+article.content section{margin:38px 0}
+h2{font-size:1.45rem;letter-spacing:-.01em;margin-bottom:12px}
+article.content p{color:#cfcdc4;margin-bottom:12px;max-width:75ch}
+ul.tick{list-style:none;margin:10px 0 14px;padding:0}
+ul.tick li{padding:7px 0 7px 26px;position:relative;color:#cfcdc4;border-bottom:1px dashed var(--line)}
+ul.tick li::before{content:"";position:absolute;left:2px;top:14px;width:9px;height:9px;border-radius:2px;background:var(--accent)}
+.prinsip-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.kartu{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px}
+.kartu strong{display:block;color:var(--accent);font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px}
+.kartu p{color:var(--muted);font-size:.9rem;margin:0}
+ol.langkah{counter-reset:step;list-style:none;margin-top:14px}
+ol.langkah li{position:relative;padding:16px 18px 16px 64px;background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:10px}
+ol.langkah li::before{counter-increment:step;content:counter(step);position:absolute;left:16px;top:16px;width:32px;height:32px;border-radius:10px;background:rgba(216,243,106,.14);color:var(--accent);font-weight:800;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,Menlo,monospace}
+ol.langkah strong{color:var(--ink)}
+ol.langkah p{color:var(--muted);font-size:.93rem;margin:2px 0 0}
+.faq details{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;padding:14px 18px}
+.faq summary{cursor:pointer;font-weight:700;color:var(--ink)}
+.faq details p{color:var(--muted);font-size:.94rem;margin-top:8px}
+.cta-band{text-align:center;border:1px solid var(--line);border-radius:20px;background:linear-gradient(180deg,#191a17,#14150f);padding:38px 24px;margin:44px 0 10px}
+.cta-band h2{margin-bottom:8px}
+.cta-band p{color:var(--muted);margin-bottom:20px}
+.site-footer{border-top:1px solid var(--line);margin-top:56px;padding:34px 0 46px;color:var(--muted);font-size:.9rem}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}
+.chips a{border:1px solid var(--line);border-radius:999px;padding:6px 12px;color:var(--ink);font-size:.84rem}
+.chips a:hover{border-color:var(--accent);text-decoration:none}
+.legal{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.legal a{color:var(--muted);font-size:.84rem}
+.copy{font-size:.8rem;color:#6f7069}
+@media(max-width:820px){.prinsip-grid{grid-template-columns:repeat(2,1fr)}.topnav{margin-left:0}}
+@media(max-width:520px){.prinsip-grid{grid-template-columns:1fr}.hero{padding:38px 0 18px}ol.langkah li{padding-left:56px}}
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Article",
+      "headline": "Nirmana Bidang & Bentuk Geometris: Prinsip, Contoh & Panduan",
+      "inLanguage": "id",
+      "datePublished": "2026-11-24",
+      "dateModified": "2026-11-24",
+      "author": {"@type": "Organization", "name": "Aispora", "url": "https://aispora.my.id/"},
+      "publisher": {"@type": "Organization", "name": "Nirmana Studio", "url": "https://nirmana.aispora.my.id/"},
+      "mainEntityOfPage": "https://nirmana.aispora.my.id/nirmana-bidang.html",
+      "description": "Panduan nirmana bidang dan bentuk geometris beserta prinsip komposisi dan langkah praktik di Nirmana Studio."
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {"@type": "Question", "name": "Apa yang dimaksud bidang dalam nirmana?", "acceptedAnswer": {"@type": "Answer", "text": "Bidang adalah ruang dua dimensi yang dibatasi garis, baik berbentuk geometris seperti segi empat dan lingkaran maupun organik yang mengalir bebas."}},
+        {"@type": "Question", "name": "Apa itu tessellation pada nirmana bidang?", "acceptedAnswer": {"@type": "Answer", "text": "Tessellation adalah penyusunan bentuk berulang yang saling mengisi tanpa celah, misalnya mosaik segi enam atau belah ketupat."}},
+        {"@type": "Question", "name": "Bagaimana prinsip keseimbangan bekerja pada bidang?", "acceptedAnswer": {"@type": "Answer", "text": "Bidang besar di satu sisi dapat diseimbangkan dengan beberapa bidang kecil berwarna kontras di sisi lain agar karya tidak terasa jatuh."}},
+        {"@type": "Question", "name": "Bisakah membuat mosaik bidang di browser?", "acceptedAnswer": {"@type": "Answer", "text": "Bisa. Nirmana Studio menyediakan Auto Grid dan Pattern Repeat sehingga mosaik tersusun presisi tanpa alat tambahan."}}
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/">Nirmana<span>Studio</span></a>
+    <nav class="topnav" aria-label="Panduan Nirmana">
+      <a href="/nirmana-generator.html">Generator</a>
+      <a href="/nirmana-garis.html">Garis</a>
+      <a href="/nirmana-bidang.html" class="active">Bidang</a>
+      <a href="/nirmana-titik.html">Titik</a>
+      <a href="/nirmana-warna.html">Warna</a>
+      <a href="/contoh-gambar-nirmana.html">Contoh</a>
+    </nav>
+    <a class="btn-small" href="https://nirmana.aispora.my.id/">Buka Kanvas →</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <p class="eyebrow">Panduan Nirmana · Unsur Bidang</p>
+    <h1>Nirmana Bidang &amp; Bentuk Geometris: Prinsip, Contoh &amp; Panduan</h1>
+    <p class="lead">Setelah garis menutup, lahirlah bidang—ruang yang punya berat visual. Cara Anda menyusun bidang menentukan apakah karya terasa padat dan megah atau lapang dan tenang.</p>
+    <div class="hero-actions">
+      <a class="cta" href="https://nirmana.aispora.my.id/">Buka Kanvas Nirmana Studio →</a>
+      <a class="ghost" href="#praktek">Langkah praktik di bawah</a>
+    </div>
+  </section>
+
+  <figure class="art">
+    <svg viewBox="0 0 800 460" role="img" aria-label="Ilustrasi mosaik nirmana bidang: susunan segi enam dan belah ketupat dengan blok warna hijau, putih, dan abu" xmlns="http://www.w3.org/2000/svg">
+      <rect width="800" height="460" fill="#171815"/>
+      <g stroke="#30312c" stroke-width="2">
+        <polygon points="120,60 180,95 180,165 120,200 60,165 60,95" fill="#d8f36a"/>
+        <polygon points="240,60 300,95 300,165 240,200 180,165 180,95" fill="#eeeae2"/>
+        <polygon points="360,60 420,95 420,165 360,200 300,165 300,95" fill="#6b912c"/>
+        <polygon points="480,60 540,95 540,165 480,200 420,165 420,95" fill="#92938a"/>
+        <polygon points="600,60 660,95 660,165 600,200 540,165 540,95" fill="#d8f36a"/>
+        <polygon points="720,60 780,95 780,165 720,200 660,165 660,95" fill="#3d5c20"/>
+        <polygon points="180,165 240,200 240,270 180,305 120,270 120,200" fill="#807f76"/>
+        <polygon points="300,165 360,200 360,270 300,305 240,270 240,200" fill="#3d5c20"/>
+        <polygon points="420,165 480,200 480,270 420,305 360,270 360,200" fill="#eeeae2"/>
+        <polygon points="540,165 600,200 600,270 540,305 480,270 480,200" fill="#6b912c"/>
+        <polygon points="660,165 720,200 720,270 660,305 600,270 600,200" fill="#92938a"/>
+        <polygon points="120,270 180,305 180,375 120,410 60,375 60,305" fill="#6b912c"/>
+        <polygon points="240,270 300,305 300,375 240,410 180,375 180,305" fill="#d8f36a"/>
+        <polygon points="360,270 420,305 420,375 360,410 300,375 300,305" fill="#92938a"/>
+        <polygon points="480,270 540,305 540,375 480,410 420,375 420,305" fill="#3d5c20"/>
+        <polygon points="600,270 660,305 660,375 600,410 540,375 540,305" fill="#eeeae2"/>
+        <polygon points="720,270 780,305 780,375 720,410 660,375 660,305" fill="#d8f36a"/>
+      </g>
+      <g fill="none" stroke="#eeeae2" stroke-width="4">
+        <rect x="30" y="30" width="120" height="80" rx="8"/>
+        <rect x="640" y="350" width="130" height="80" rx="8" transform="rotate(-8 705 390)"/>
+      </g>
+      <circle cx="720" cy="60" r="26" fill="none" stroke="#d8f36a" stroke-width="6"/>
+    </svg>
+    <figcaption>Mosaik segi enam dengan blok warna senada: repetisi, kontras, dan keseimbangan sekaligus.</figcaption>
+  </figure>
+
+  <article class="content">
+    <section>
+      <h2>Pengertian bidang dalam nirmana</h2>
+      <p>Bidang adalah area dua dimensi yang dibatasi oleh garis atau tepi warna. Dalam komposisi, bidang punya berat: bidang besar dan gelap menarik perhatian lebih dulu, sementara bidang kecil dan terang memberi napas. Penyusunan bidang—bentuk, ukuran, posisi—menentukan ritme keseluruhan karya.</p>
+    </section>
+
+    <section>
+      <h2>Jenis bidang</h2>
+      <ul class="tick">
+        <li>Geometris: segi empat, segitiga, lingkaran, poligon—rasional, jelas, mudah diulang.</li>
+        <li>Organik: bentuk tak beraturan yang menyerupai alam—lunak, bebas, dan dinamis.</li>
+        <li>Positif dan negatif: bidang isi serta ruang kosong di sekitarnya yang sama-sama aktif membentuk komposisi.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Prinsip komposisi pada susunan bidang</h2>
+      <div class="prinsip-grid">
+        <div class="kartu"><strong>Irama</strong><p>Perubahan ukuran atau jarak bidang secara berpola mengajak mata bergerak melintasi karya.</p></div>
+        <div class="kartu"><strong>Kontras</strong><p>Bentang ukuran, warna, atau tekstur antar bidang menciptakan hierarki dan fokus.</p></div>
+        <div class="kartu"><strong>Keseimbangan</strong><p>Bidang besar perlu penyeimbang—bisa bidang kecil kontras atau ruang kosong yang lega.</p></div>
+        <div class="kartu"><strong>Repetisi</strong><p>Pengulangan motif bidang membangun mosaik, kertas dinding, dan pola industri.</p></div>
+      </div>
+    </section>
+
+    <section id="praktek">
+      <h2>Cara membuat nirmana bidang di Nirmana Studio</h2>
+      <ol class="langkah">
+        <li><strong>Buat satu bentuk dasar</strong><p>Gambar segi enam, belah ketupat, atau lingkaran sebagai motif utama dengan Auto Grid aktif agar sudutnya presisi.</p></li>
+        <li><strong>Susun dengan Pattern Repeat</strong><p>Duplikasi motif ke seluruh kanvas; atur offset baris untuk efek susunan bata atau sarang lebah.</p></li>
+        <li><strong>Gunakan Live Mirror untuk variasi</strong><p>Cerminkan sebagian bidang agar muncul dialog positif-negatif yang simetris namun tetap dinamis.</p></li>
+        <li><strong>Beri warna bertingkat</strong><p>Telusuri 11 turunan warna dari satu hue untuk memberi kedalaman tanpa merusak harmoni.</p></li>
+        <li><strong>Tutup dengan 3D Shadow Airbrush</strong><p>Tambahkan bayangan lembut di tepi bidang untuk kesan relief tiga dimensi, lalu ekspor PNG/SVG.</p></li>
+      </ol>
+    </section>
+  </article>
+
+  <section class="faq">
+    <h2>Pertanyaan yang sering diajukan</h2>
+    <details><summary>Apa yang dimaksud bidang dalam nirmana?</summary><p>Bidang adalah ruang dua dimensi yang dibatasi garis, bisa geometris seperti segi empat dan lingkaran, bisa pula organik yang mengalir bebas.</p></details>
+    <details><summary>Apa itu tessellation pada nirmana bidang?</summary><p>Penyusunan bentuk berulang yang saling mengisi tanpa celah—misalnya mosaik segi enam atau belah ketupat.</p></details>
+    <details><summary>Bagaimana prinsip keseimbangan bekerja pada bidang?</summary><p>Bidang besar di satu sisi perlu diimbangi bidang kecil berwarna kontras atau ruang kosong yang lega di sisi lain.</p></details>
+    <details><summary>Bisakah membuat mosaik bidang di browser?</summary><p>Bisa. Nirmana Studio punya Auto Grid dan Pattern Repeat supaya mosaik tersusun presisi tanpa alat tambahan.</p></details>
+  </section>
+
+  <section class="cta-band">
+    <h2>Bangun mosaik pertama Anda</h2>
+    <p>Buka kanvas Nirmana Studio dan susun bidang geometris berulang dalam hitungan menit.</p>
+    <a class="cta" href="https://nirmana.aispora.my.id/">Buka Kanvas Nirmana Studio →</a>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <strong style="color:var(--ink)">Panduan Nirmana:</strong>
+    <nav class="chips" aria-label="Panduan nirmana">
+      <a href="/nirmana-generator.html">Generator</a>
+      <a href="/nirmana-garis.html">Garis</a>
+      <a href="/nirmana-bidang.html">Bidang</a>
+      <a href="/nirmana-titik.html">Titik</a>
+      <a href="/nirmana-warna.html">Warna</a>
+      <a href="/contoh-gambar-nirmana.html">Contoh Gambar</a>
+    </nav>
+    <nav class="legal" aria-label="Legal">
+      <a href="/privacy.html">Kebijakan Privasi</a>
+      <a href="/terms.html">Ketentuan Layanan</a>
+    </nav>
+    <p class="copy">© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora</p>
+  </div>
+</footer>
+</body>
+</html>
