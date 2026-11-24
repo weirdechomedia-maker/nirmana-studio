@@ -1,0 +1,5587 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import type { ChangeEvent, PointerEvent, MouseEvent, TouchEvent } from "react";
+import {
+  ArrowLeft,
+  Circle,
+  Grid3X3,
+  Hand,
+  MousePointer2,
+  Minus,
+  Save,
+  Square,
+  Dot,
+  Trash2,
+  Copy,
+  Undo2,
+  Redo2,
+  Lock,
+  History,
+  RotateCcw,
+  LockKeyhole,
+  Eraser, Hexagon,
+  Spline,
+  Type,
+  PaintBucket,
+  Download,
+  ImageDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Sun,
+  Moon,
+  Paintbrush,
+  Palette,
+  Layers as LayersIcon,
+  SlidersHorizontal,
+  FileText,
+  LayoutGrid,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  PAPER_DIMENSIONS,
+  type DocumentLayer,
+  type DocumentObject,
+  type NirmanaDocument,
+  type Orientation,
+  type PaperSize,
+  type PointShape,
+  type BlendMode,
+} from "../types/document";
+import {
+  getBlurFilterId,
+  getPointShapePath,
+  getSmoothBrushPath,
+} from "../lib/pointShapes";
+import ColorPalettePanel from "../components/ColorPalettePanel";
+import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
+import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
+import {
+  expandObjectWithMirror,
+  generatePatternRepeat,
+  getMirrorPoints,
+  type MirrorMode,
+  type RepeatPatternMode,
+} from "../lib/symmetry";
+import { createDefaultLayer } from "../engine/documentFactory";
+import { saveDocument } from "../storage/documentStorage";
+import { generateUuid } from "../lib/uuid";
+import "./Workspace.css";
+
+interface Props {
+  document: NirmanaDocument;
+  onBack: () => void;
+}
+
+type Tool = "select" | "hand" | "point" | "line" | "rectangle" | "circle" | "arc" | "polygon" | "brush" | "text" | "fill" | "eyedropper" | "eraser";
+type RightDrawerTab = "layout" | "grid" | "palette" | "brush" | "layers" | "inspector" | "document";
+
+interface Coordinate {
+  x: number;
+  y: number;
+}
+
+interface DragState {
+  object: DocumentObject;
+  start: Coordinate;
+  originalObjects: DocumentObject[];
+  selectedIds: string[];
+}
+
+interface MarqueeState {
+  start: Coordinate;
+  current: Coordinate;
+}
+
+interface PendingTap {
+  id: string;
+  position: Coordinate;
+  time: number;
+}
+
+interface RotationPreview {
+  id: string;
+  rotation: number;
+  pivotX: number;
+  pivotY: number;
+}
+
+interface RotationGesture {
+  pivotX: number;
+  pivotY: number;
+  startAngle: number;
+  initial: RotationPreview[];
+}
+
+interface HistoryEntry {
+  id: string;
+  label: string;
+  objects: DocumentObject[];
+  layers: DocumentLayer[];
+  time: string;
+}
+
+interface Checkpoint {
+  id: string;
+  name: string;
+  objects: DocumentObject[];
+  layers: DocumentLayer[];
+  createdAt: string;
+}
+
+const GRID_SIZE = 10;
+const HIT_TOLERANCE_PX = 10;
+const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_SLOP_MM = 3;
+const CANVAS_ROTATION_ENABLED = false;
+
+// Navigasi canvas: 100% zoom = 96 DPI (794 x 1123 px untuk A4).
+const PIXELS_PER_MM = 96 / 25.4;
+const ZOOM_VIEWPORT_SLACK_PX = 16; // margem aman untuk hindari scrollbar saat Fit
+const FIT_RATIO_MIN = 0.05;
+const FIT_RATIO_MAX = 8;
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function distanceToSegment(
+  point: Coordinate,
+  start: Coordinate,
+  end: Coordinate,
+) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+
+  if (lengthSquared === 0) {
+    return Math.hypot(point.x - start.x, point.y - start.y);
+  }
+
+  const t = clamp(
+    ((point.x - start.x) * dx + (point.y - start.y) * dy) /
+      lengthSquared,
+    0,
+    1,
+  );
+
+  return Math.hypot(
+    point.x - (start.x + t * dx),
+    point.y - (start.y + t * dy),
+  );
+}
+
+const POSITION_INTERVAL_MM = 0.5;
+
+function deg2rad(deg: number) {
+  return (deg * Math.PI) / 180;
+}
+
+function wrap180(deg: number) {
+  let value = deg % 360;
+  if (value > 180) value -= 360;
+  if (value < -180) value += 360;
+  return value;
+}
+
+function getRotation(object: DocumentObject) {
+  const value = object.rotation;
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function getPivot(object: DocumentObject): Coordinate {
+  if (
+    typeof object.pivotX === "number" &&
+    Number.isFinite(object.pivotX) &&
+    typeof object.pivotY === "number" &&
+    Number.isFinite(object.pivotY)
+  ) {
+    return { x: object.pivotX, y: object.pivotY };
+  }
+
+  const bounds = getCanonicalBounds(object);
+  return {
+    x: (bounds.minX + bounds.maxX) / 2,
+    y: (bounds.minY + bounds.maxY) / 2,
+  };
+}
+
+function normalizeRotation(value: number): number {
+  return ((value % 360) + 360) % 360;
+}
+
+function getRotationSelectableIds(
+  objects: DocumentObject[],
+  layers: DocumentLayer[],
+  selectedIds: string[],
+): Set<string> {
+  const selected = new Set(selectedIds);
+  const ids = new Set<string>();
+
+  for (const object of objects) {
+    if (!selected.has(object.id)) continue;
+    const layer = layers.find((item) => item.id === object.layerId);
+    if (layer && layer.visible && !layer.locked) ids.add(object.id);
+  }
+
+  return ids;
+}
+
+function rotatePoint(
+  x: number,
+  y: number,
+  pivotX: number,
+  pivotY: number,
+  deg: number,
+): Coordinate {
+  if (deg === 0) return { x, y };
+
+  const rad = deg2rad(deg);
+  const dx = x - pivotX;
+  const dy = y - pivotY;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  return {
+    x: pivotX + dx * cos - dy * sin,
+    y: pivotY + dx * sin + dy * cos,
+  };
+}
+
+function getArcExtremePoints(object: Extract<DocumentObject, { type: "arc" }>) {
+  const points: Coordinate[] = [
+    { x: object.x1, y: object.y1 },
+    { x: object.xm, y: object.ym },
+    { x: object.x2, y: object.y2 },
+  ];
+
+  const geometry = getArcGeometry(
+    { x: object.x1, y: object.y1 },
+    { x: object.xm, y: object.ym },
+    { x: object.x2, y: object.y2 },
+  );
+
+  if (!geometry) return points;
+
+  const totalAngle =
+    geometry.sweep === 1
+      ? positiveAngle(geometry.endAngle - geometry.startAngle)
+      : positiveAngle(geometry.startAngle - geometry.endAngle);
+
+  const steps = 16;
+  for (let index = 0; index <= steps; index += 1) {
+    const ratio = index / steps;
+    const angle =
+      geometry.sweep === 1
+        ? geometry.startAngle + totalAngle * ratio
+        : geometry.startAngle - totalAngle * ratio;
+
+    points.push({
+      x: geometry.cx + geometry.radius * Math.cos(angle),
+      y: geometry.cy + geometry.radius * Math.sin(angle),
+    });
+  }
+
+  return points;
+}
+
+function getCanonicalBounds(object: DocumentObject) {
+  if (object.type === "point") {
+    return {
+      minX: object.x,
+      maxX: object.x,
+      minY: object.y,
+      maxY: object.y,
+    };
+  }
+  if (object.type === "arc") {
+    const points = getArcExtremePoints(object);
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+
+    return {
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minY: Math.min(...ys),
+      maxY: Math.max(...ys),
+    };
+  }
+  if (object.type === "line") {
+    return {
+      minX: Math.min(object.x1, object.x2),
+      maxX: Math.max(object.x1, object.x2),
+      minY: Math.min(object.y1, object.y2),
+      maxY: Math.max(object.y1, object.y2),
+    };
+  }
+
+  if (object.type === "rectangle") {
+    return {
+      minX: object.x,
+      maxX: object.x + object.width,
+      minY: object.y,
+      maxY: object.y + object.height,
+    };
+  }
+
+  if (object.type === "polygon" || object.type === "brush") {
+    const xs = object.points.map((point) => point.x);
+    const ys = object.points.map((point) => point.y);
+
+    return {
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minY: Math.min(...ys),
+      maxY: Math.max(...ys),
+    };
+  }
+
+  if (object.type === "text") {
+    const textWidth = object.content.length * object.fontSize * 0.6;
+
+    return {
+      minX: object.x,
+      maxX: object.x + textWidth,
+      minY: object.y - object.fontSize,
+      maxY: object.y,
+    };
+  }
+
+  return {
+    minX: object.cx - object.radius,
+    maxX: object.cx + object.radius,
+    minY: object.cy - object.radius,
+    maxY: object.cy + object.radius,
+  };
+}
+
+function getCanonicalPoints(object: DocumentObject): Coordinate[] {
+  if (object.type === "point") {
+    return [{ x: object.x, y: object.y }];
+  }
+
+  if (object.type === "line") {
+    return [
+      { x: object.x1, y: object.y1 },
+      { x: object.x2, y: object.y2 },
+    ];
+  }
+
+  if (object.type === "rectangle") {
+    return [
+      { x: object.x, y: object.y },
+      { x: object.x + object.width, y: object.y },
+      { x: object.x + object.width, y: object.y + object.height },
+      { x: object.x, y: object.y + object.height },
+    ];
+  }
+
+  if (object.type === "circle") {
+    return [
+      { x: object.cx - object.radius, y: object.cy - object.radius },
+      { x: object.cx + object.radius, y: object.cy + object.radius },
+    ];
+  }
+
+  if (object.type === "arc") {
+    return getArcExtremePoints(object);
+  }
+
+  if (object.type === "polygon" || object.type === "brush") {
+    return object.points.map((point) => ({ x: point.x, y: point.y }));
+  }
+
+  const textWidth = object.content.length * object.fontSize * 0.6;
+  return [
+    { x: object.x, y: object.y - object.fontSize },
+    { x: object.x + textWidth, y: object.y - object.fontSize },
+    { x: object.x + textWidth, y: object.y },
+    { x: object.x, y: object.y },
+  ];
+}
+
+function getObjectBounds(object: DocumentObject) {
+  const rotation = getRotation(object);
+  const pivot = getPivot(object);
+  const points = getCanonicalPoints(object).map((point) =>
+    rotatePoint(point.x, point.y, pivot.x, pivot.y, rotation),
+  );
+
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+
+  return {
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    minY: Math.min(...ys),
+    maxY: Math.max(...ys),
+  };
+}
+
+function withRotationDefaults(object: DocumentObject): DocumentObject {
+  const rotation = getRotation(object);
+  const pivot = getPivot(object);
+
+  return {
+    ...object,
+    rotation,
+    pivotX: pivot.x,
+    pivotY: pivot.y,
+  };
+}
+
+function getPreviewBounds(
+  objects: DocumentObject[],
+  preview: RotationPreview[],
+) {
+  const map = new Map(objects.map((object) => [object.id, object]));
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let found = false;
+
+  for (const item of preview) {
+    const object = map.get(item.id);
+    if (!object) continue;
+
+    found = true;
+    const points = getCanonicalPoints(object).map((point) =>
+      rotatePoint(point.x, point.y, item.pivotX, item.pivotY, item.rotation),
+    );
+
+    for (const point of points) {
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
+  }
+
+  if (!found) return null;
+
+  return { minX, maxX, minY, maxY };
+}
+
+function getUnionBounds(objects: DocumentObject[]) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (const object of objects) {
+    const bounds = getObjectBounds(object);
+    minX = Math.min(minX, bounds.minX);
+    maxX = Math.max(maxX, bounds.maxX);
+    minY = Math.min(minY, bounds.minY);
+    maxY = Math.max(maxY, bounds.maxY);
+  }
+
+  if (!Number.isFinite(minX)) return null;
+
+  return { minX, maxX, minY, maxY };
+}
+
+function translateGeometry(
+  object: DocumentObject,
+  dx: number,
+  dy: number,
+): DocumentObject {
+  if (object.type === "point") {
+    return { ...object, x: object.x + dx, y: object.y + dy };
+  }
+
+  if (object.type === "arc") {
+    return {
+      ...object,
+      x1: object.x1 + dx,
+      y1: object.y1 + dy,
+      xm: object.xm + dx,
+      ym: object.ym + dy,
+      x2: object.x2 + dx,
+      y2: object.y2 + dy,
+    };
+  }
+
+  if (object.type === "line") {
+    return {
+      ...object,
+      x1: object.x1 + dx,
+      y1: object.y1 + dy,
+      x2: object.x2 + dx,
+      y2: object.y2 + dy,
+    };
+  }
+
+  if (object.type === "rectangle") {
+    return { ...object, x: object.x + dx, y: object.y + dy };
+  }
+
+  if (object.type === "polygon" || object.type === "brush") {
+    return {
+      ...object,
+      points: object.points.map((point) => ({
+        x: point.x + dx,
+        y: point.y + dy,
+      })),
+    };
+  }
+
+  if (object.type === "text") {
+    return { ...object, x: object.x + dx, y: object.y + dy };
+  }
+
+  return { ...object, cx: object.cx + dx, cy: object.cy + dy };
+}
+
+function translateObject(
+  object: DocumentObject,
+  dx: number,
+  dy: number,
+): DocumentObject {
+  const translated = translateGeometry(object, dx, dy);
+  const { pivotX, pivotY } = translated;
+  if (
+    typeof pivotX === "number" &&
+    typeof pivotY === "number" &&
+    Number.isFinite(pivotX) &&
+    Number.isFinite(pivotY)
+  ) {
+    return {
+      ...translated,
+      pivotX: pivotX + dx,
+      pivotY: pivotY + dy,
+    };
+  }
+  return translated;
+}
+
+function translateObjectScreen(
+  object: DocumentObject,
+  dxScreen: number,
+  dyScreen: number,
+): DocumentObject {
+  return translateObject(object, dxScreen, dyScreen);
+}
+
+function getLineLength(object: Extract<DocumentObject, { type: "line" }>) {
+  return Math.hypot(object.x2 - object.x1, object.y2 - object.y1);
+}
+
+function getLineAngle(object: Extract<DocumentObject, { type: "line" }>) {
+  const degrees =
+    (Math.atan2(object.y2 - object.y1, object.x2 - object.x1) * 180) /
+    Math.PI;
+
+  return (degrees + 360) % 360;
+}
+
+function cloneObjects(objects: DocumentObject[]): DocumentObject[] {
+  return objects.map((object) =>
+    object.type === "polygon" || object.type === "brush"
+      ? {
+          ...object,
+          points: object.points.map((point) => ({ ...point })),
+        }
+      : { ...object },
+  );
+}
+
+function createHistoryEntry(
+  label: string,
+  objects: DocumentObject[],
+  layers: DocumentLayer[],
+): HistoryEntry {
+  return {
+    id: generateUuid(),
+    label,
+    objects: cloneObjects(objects),
+    layers: layers.map((layer) => ({ ...layer })),
+    time: new Date().toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+  };
+}
+
+export default function Workspace({ document, onBack }: Props) {
+  const [showGrid, setShowGrid] = useState(true);
+  // --- Stage 3.2: Grid System (per-dokumen; snapping OFF default) ---
+  const [gridSpacing, setGridSpacing] = useState<number>(() => {
+    const v = document.settings.gridSpacing;
+    return typeof v === "number" && isFinite(v) && v > 0 ? v : 5;
+  });
+  const [gridUnit, setGridUnit] = useState<"mm" | "cm">(
+    () => document.settings.gridUnit ?? "mm",
+  );
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(
+    () => document.settings.snapEnabled ?? false,
+  );
+  const [canvasBackground, setCanvasBackground] = useState<string>(
+    () => document.settings.background || "#ffffff",
+  );
+  const [activeFill, setActiveFill] = useState<string>("none");
+  const [activeStroke, setActiveStroke] = useState<string>("#202820");
+  const [activeStrokeWidth, setActiveStrokeWidth] = useState<number>(0.7);
+  const [activeOpacity, setActiveOpacity] = useState<number>(1);
+  const [activeBlendMode, setActiveBlendMode] = useState<BlendMode>("normal");
+  const [autoGridSize, setAutoGridSize] = useState<number>(20);
+  const [autoGridMargin, setAutoGridMargin] = useState<number>(0);
+  const [autoGridNewLayer, setAutoGridNewLayer] = useState<boolean>(true);
+  const [exportingPng, setExportingPng] = useState<boolean>(false);
+  const [panelCollapsed, setPanelCollapsed] = useState<boolean>(false);
+  const [leftToolbarCollapsed, setLeftToolbarCollapsed] = useState<boolean>(false);
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+  const panStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
+  const pinchStateRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+  } | null>(null);
+  const [docPaperSize, setDocPaperSize] = useState<PaperSize>(() => document.settings.paperSize);
+  const [docOrientation, setDocOrientation] = useState<Orientation>(() => document.settings.orientation);
+  const [docWidth, setDocWidth] = useState<number>(() => document.settings.width);
+  const [docHeight, setDocHeight] = useState<number>(() => document.settings.height);
+  const [layoutMargin, setLayoutMargin] = useState<number>(15);
+  const [mirrorMode, setMirrorMode] = useState<MirrorMode>("off");
+  const [repeatCount, setRepeatCount] = useState<number>(8);
+  const [canvasBackdrop, setCanvasBackdrop] = useState<"dark" | "light">(() => {
+    try {
+      return window.localStorage.getItem("nirmana-canvas-backdrop") === "light"
+        ? "light"
+        : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+  const [activeRightDrawer, setActiveRightDrawer] = useState<RightDrawerTab | null>(null);
+  const [brushPoints, setBrushPoints] = useState<Coordinate[]>([]);
+  const [brushMode, setBrushMode] = useState<"solid" | "shadow">("shadow");
+  const [brushSize, setBrushSize] = useState<number>(4);
+  const [brushBlur, setBrushBlur] = useState<number>(3);
+  const [brushColor, setBrushColor] = useState<string>("#1a1a1a");
+  const [pointShape, setPointShape] = useState<PointShape>("star4");
+  const [pointSize, setPointSize] = useState<number>(2.5);
+  const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
+  const [refImageName, setRefImageName] = useState<string>("");
+  const [refImageOpacity, setRefImageOpacity] = useState<number>(0.35);
+  const [refImageVisible, setRefImageVisible] = useState<boolean>(true);
+  const refImageInputRef = useRef<HTMLInputElement | null>(null);
+  const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
+  const [zoom, setZoom] = useState(1);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number } | null>(null);
+  const canvasAreaRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "error">("saving");
+  const [layers, setLayers] = useState<DocumentLayer[]>(() => {
+    const initial = document.layers?.length
+      ? document.layers.map((layer) => ({ ...layer }))
+      : [createDefaultLayer()];
+    return initial;
+  });
+  const [activeLayerId, setActiveLayerId] = useState(
+    () => document.layers?.[0]?.id ?? "",
+  );
+  const [showHistory, setShowHistory] = useState(true);
+  const [activeTool, setActiveTool] = useState<Tool>("select");
+
+  const [objects, setObjects] = useState<DocumentObject[]>(() => {
+    const initialLayers = document.layers?.length
+      ? document.layers
+      : [createDefaultLayer()];
+    const defaultLayerId = initialLayers[0].id;
+    return cloneObjects(document.objects).map((object) => ({
+      ...withRotationDefaults(object),
+      ...object,
+      layerId: object.layerId ?? defaultLayerId,
+    }));
+  });
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const [pendingTap, setPendingTap] = useState<PendingTap | null>(null);
+  const tapTimerRef = useRef<number | null>(null);
+  const pointerDownRef = useRef(false);
+  const [rotationPreview, setRotationPreview] = useState<RotationPreview[] | null>(null);
+  const [rotationSnap, setRotationSnap] = useState(false);
+  const rotationGestureRef = useRef<RotationGesture | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [draggedLayerId, setDraggedLayerId] = useState<string | null>(null);
+  const [dragOverLayerId, setDragOverLayerId] = useState<string | null>(null);
+  const [lineStart, setLineStart] = useState<Coordinate | null>(null);
+  const [linePreview, setLinePreview] = useState<Coordinate | null>(null);
+  const [shapeStart, setShapeStart] = useState<Coordinate | null>(null);
+  const [shapePreview, setShapePreview] = useState<Coordinate | null>(null);
+  const [polygonPoints, setPolygonPoints] = useState<Coordinate[]>([]);
+  const [polygonPreview, setPolygonPreview] = useState<Coordinate | null>(null);
+  const [arcStart, setArcStart] = useState<Coordinate | null>(null);
+  const [arcEnd, setArcEnd] = useState<Coordinate | null>(null);
+  const [arcPreview, setArcPreview] = useState<Coordinate | null>(null);
+
+  const [history, setHistory] = useState<HistoryEntry[]>(() => [
+    createHistoryEntry(
+      "Dokumen dibuat",
+      document.objects.map((object) => ({
+        ...object,
+        layerId: object.layerId ?? document.layers?.[0]?.id,
+      })),
+      document.layers?.length ? document.layers : [createDefaultLayer()],
+    ),
+  ]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+  const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
+
+  const { name } = document.settings;
+  const width = docWidth;
+  const height = docHeight;
+  const paperSize = docPaperSize;
+  const orientation = docOrientation;
+
+  const currentDocument: NirmanaDocument = {
+    ...document,
+    settings: {
+      ...document.settings,
+      paperSize: docPaperSize,
+      orientation: docOrientation,
+      width: docWidth,
+      height: docHeight,
+      background: canvasBackground,
+      gridSpacing,
+      gridUnit,
+      snapEnabled,
+    },
+    objects,
+    layers,
+  };
+
+  // Autosave mencakup perubahan gambar, Layer, Undo, dan Redo.
+  useEffect(() => {
+    let cancelled = false;
+
+    const timer = window.setTimeout(async () => {
+      setSaveStatus("saving");
+
+      try {
+        await saveDocument(currentDocument);
+        if (!cancelled) setSaveStatus("saved");
+      } catch (error) {
+        console.error("Nirmana autosave gagal:", error);
+        if (!cancelled) setSaveStatus("error");
+      }
+    }, 700);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [document, objects, layers, docPaperSize, docOrientation, docWidth, docHeight, canvasBackground, gridSpacing, gridUnit, snapEnabled]);
+
+  async function handleSave() {
+    setSaveStatus("saving");
+
+    try {
+      await saveDocument(currentDocument);
+      setSaveStatus("saved");
+    } catch (error) {
+      console.error("Nirmana save gagal:", error);
+      setSaveStatus("error");
+      window.alert("Dokumen gagal disimpan. Periksa penyimpanan browser.");
+    }
+  }
+
+  const currentLayer = layers.find((layer) => layer.id === activeLayerId) ?? layers[0];
+  const selectedObject =
+    objects.find((object) => object.id === selectedId) ?? null;
+  const selectedObjects = objects.filter((object) => selectedIds.includes(object.id));
+  const pendingTapObject = pendingTap
+    ? objects.find((object) => object.id === pendingTap.id) ?? null
+    : null;
+  const pendingTapBounds = pendingTapObject ? getObjectBounds(pendingTapObject) : null;
+  const rotationHandleBounds = rotationPreview
+    ? getPreviewBounds(objects, rotationPreview)
+    : selectedObjects.length > 0
+      ? getUnionBounds(selectedObjects)
+      : null;
+  const selectedLayer = selectedObject
+    ? layers.find((layer) => layer.id === selectedObject.layerId)
+    : undefined;
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
+
+  const arcPreviewPath =
+    arcStart && arcEnd && arcPreview
+      ? getArcPath(arcStart, arcPreview, arcEnd)
+      : null;
+
+  const tools = [
+    { id: "select" as Tool, label: "Select", icon: MousePointer2 },
+    { id: "hand" as Tool, label: "Hand", icon: Hand },
+    { id: "point" as Tool, label: "Point", icon: Dot },
+    { id: "line" as Tool, label: "Line", icon: Minus },
+    { id: "rectangle" as Tool, label: "Rectangle", icon: Square },
+    { id: "circle" as Tool, label: "Circle", icon: Circle },
+    { id: "arc" as Tool, label: "Arc", icon: Spline },
+    { id: "polygon" as Tool, label: "Polygon", icon: Hexagon },
+    { id: "brush" as Tool, label: "Brush", icon: Paintbrush },
+    { id: "text" as Tool, label: "Text", icon: Type },
+    { id: "fill" as Tool, label: "Fill", icon: PaintBucket },
+    { id: "eraser" as Tool, label: "Eraser", icon: Eraser },
+  ];
+
+  // Snapshot mencakup objek dan susunan Layer.
+  function commitDocumentState(
+    nextObjects: DocumentObject[],
+    nextLayers: DocumentLayer[],
+    label: string,
+  ) {
+    const entry = createHistoryEntry(label, nextObjects, nextLayers);
+    setObjects(cloneObjects(nextObjects));
+    setLayers(nextLayers.map((layer) => ({ ...layer })));
+    setHistory((current) => [
+      ...current.slice(0, historyIndex + 1),
+      entry,
+    ]);
+    setHistoryIndex((current) => current + 1);
+  }
+
+  function commitObjects(nextObjects: DocumentObject[], label: string) {
+    commitDocumentState(nextObjects, layers, label);
+  }
+
+  function selectOnly(id: string | null) {
+    setSelectedId(id);
+    setSelectedIds(id ? [id] : []);
+  }
+
+  function toggleSelectedId(id: string) {
+    if (selectedIds.includes(id)) {
+      const next = selectedIds.filter((item) => item !== id);
+      setSelectedIds(next);
+      setSelectedId(next[0] ?? null);
+      return;
+    }
+
+    setSelectedIds((current) => [...current, id]);
+    setSelectedId(id);
+  }
+
+  function clearSelection() {
+    setSelectedId(null);
+    setSelectedIds([]);
+  }
+
+  function cancelPendingTap() {
+    if (tapTimerRef.current !== null) {
+      window.clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
+    setPendingTap(null);
+  }
+
+  function schedulePendingTap(id: string, position: Coordinate) {
+    cancelPendingTap();
+
+    setPendingTap({ id, position, time: Date.now() });
+    tapTimerRef.current = window.setTimeout(() => {
+      tapTimerRef.current = null;
+      setPendingTap(null);
+
+      if (activeTool !== "select") return;
+
+      const target = objects.find((item) => item.id === id);
+      if (!target) return;
+
+      const alreadySelected = selectedIds.includes(id);
+      const draggableIds = alreadySelected ? selectedIds : [id];
+
+      if (!alreadySelected) {
+        selectOnly(id);
+      }
+
+      if (pointerDownRef.current) {
+        setDragState({
+          object: target,
+          start: position,
+          originalObjects: cloneObjects(objects),
+          selectedIds: draggableIds,
+        });
+      }
+    }, DOUBLE_TAP_MS);
+  }
+
+  function commitPendingTapAsDouble(id: string) {
+    cancelPendingTap();
+
+    if (activeTool !== "select") return;
+
+    toggleSelectedId(id);
+    setDragState(null);
+  }
+
+  function handleRotateStart(event: PointerEvent<SVGGElement>) {
+    if (activeTool !== "select") return;
+
+    const ids = selectedIds.length > 0 ? selectedIds : [];
+    if (ids.length === 0) return;
+
+    const targets = objects.filter((object) => ids.includes(object.id));
+    const locked = targets.some((object) => {
+      const layer = layers.find((item) => item.id === object.layerId);
+      return !layer || layer.locked;
+    });
+    if (locked) return;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const object of targets) {
+      const bounds = getObjectBounds(object);
+      minX = Math.min(minX, bounds.minX);
+      maxX = Math.max(maxX, bounds.maxX);
+      minY = Math.min(minY, bounds.minY);
+      maxY = Math.max(maxY, bounds.maxY);
+    }
+
+    const pivotX = (minX + maxX) / 2;
+    const pivotY = (minY + maxY) / 2;
+    const startPointer = getRawCoordinate(event);
+    const startAngle =
+      (Math.atan2(startPointer.y - pivotY, startPointer.x - pivotX) * 180) /
+      Math.PI;
+
+    const initial: RotationPreview[] = targets.map((object) => {
+      const pivot = getPivot(object);
+
+      return {
+        id: object.id,
+        rotation: getRotation(object),
+        pivotX: pivot.x,
+        pivotY: pivot.y,
+      };
+    });
+
+    rotationGestureRef.current = { pivotX, pivotY, startAngle, initial };
+    setRotationPreview(initial);
+
+    cancelPendingTap();
+    setDragState(null);
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleRotateMove(event: PointerEvent<SVGElement>) {
+    const gesture = rotationGestureRef.current;
+    if (!gesture) return;
+
+    const pointer = getRawCoordinate(event);
+    const nowAngle =
+      (Math.atan2(pointer.y - gesture.pivotY, pointer.x - gesture.pivotX) * 180) /
+      Math.PI;
+    let delta = wrap180(nowAngle - gesture.startAngle);
+
+    if (rotationSnap) {
+      delta = Math.round(delta / 15) * 15;
+    }
+
+    const preview = gesture.initial.map((item) => {
+      const rotatedPivot = rotatePoint(
+        item.pivotX,
+        item.pivotY,
+        gesture.pivotX,
+        gesture.pivotY,
+        delta,
+      );
+
+      return {
+        id: item.id,
+        rotation: item.rotation + delta,
+        pivotX: rotatedPivot.x,
+        pivotY: rotatedPivot.y,
+      };
+    });
+
+    setRotationPreview(preview);
+  }
+
+  function handleRotateEnd() {
+    const gesture = rotationGestureRef.current;
+    if (!gesture) return;
+
+    const preview = rotationPreview;
+    rotationGestureRef.current = null;
+    setRotationPreview(null);
+
+    if (!preview || preview.length === 0) return;
+
+    const previewMap = new Map(preview.map((item) => [item.id, item]));
+    let changed = false;
+
+    const next = objects.map((object) => {
+      const item = previewMap.get(object.id);
+      if (!item) return object;
+
+      const currentPivot = getPivot(object);
+      const rotated =
+        Math.abs(item.rotation - getRotation(object)) > 0.001 ||
+        Math.abs(item.pivotX - currentPivot.x) > 0.001 ||
+        Math.abs(item.pivotY - currentPivot.y) > 0.001;
+
+      if (!rotated) return object;
+
+      changed = true;
+      return {
+        ...object,
+        rotation: item.rotation,
+        pivotX: item.pivotX,
+        pivotY: item.pivotY,
+      };
+    });
+
+    if (changed) {
+      commitObjects(next, "Objek diputar");
+    }
+  }
+
+  function handleRotateCancel() {
+    rotationGestureRef.current = null;
+    setRotationPreview(null);
+  }
+
+  function handleLayerDragStart(
+    event: PointerEvent<HTMLButtonElement>,
+    layerId: string,
+  ) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDraggedLayerId(layerId);
+    setDragOverLayerId(layerId);
+  }
+
+  function handleLayerDragMove(event: PointerEvent<HTMLButtonElement>) {
+    if (!draggedLayerId) return;
+
+    const element = window.document.elementFromPoint(event.clientX, event.clientY);
+    const row = element?.closest<HTMLElement>("[data-layer-id]");
+    const targetId = row?.dataset.layerId;
+
+    if (targetId && layers.some((layer) => layer.id === targetId)) {
+      setDragOverLayerId(targetId);
+    }
+  }
+
+  function handleLayerDragEnd() {
+    if (!draggedLayerId || !dragOverLayerId) {
+      setDraggedLayerId(null);
+      setDragOverLayerId(null);
+      return;
+    }
+
+    const reordered = [...layers].sort((a, b) => b.order - a.order);
+    const fromIndex = reordered.findIndex((layer) => layer.id === draggedLayerId);
+    const toIndex = reordered.findIndex((layer) => layer.id === dragOverLayerId);
+
+    if (fromIndex !== -1 && toIndex !== -1 && fromIndex !== toIndex) {
+      const [movedLayer] = reordered.splice(fromIndex, 1);
+      reordered.splice(toIndex, 0, movedLayer);
+
+      const nextLayers = reordered.map((layer, index) => ({
+        ...layer,
+        order: reordered.length - index - 1,
+      }));
+
+      commitDocumentState(objects, nextLayers, "Urutan Layer diubah");
+    }
+
+    setDraggedLayerId(null);
+    setDragOverLayerId(null);
+  }
+
+  function handleLayerDragCancel() {
+    setDraggedLayerId(null);
+    setDragOverLayerId(null);
+  }
+
+  function addLayer() {
+    const base = "Layer";
+    let number = layers.length + 1;
+    let layerName = `${base} ${number}`;
+    while (layers.some((layer) => layer.name === layerName)) {
+      number += 1;
+      layerName = `${base} ${number}`;
+    }
+
+    const layer: DocumentLayer = {
+      ...createDefaultLayer(),
+      name: layerName,
+      order: Math.max(-1, ...layers.map((item) => item.order)) + 1,
+    };
+
+    commitDocumentState(objects, [...layers, layer], "Layer dibuat");
+    setActiveLayerId(layer.id);
+    clearSelection();
+  }
+
+  function renameLayer(layer: DocumentLayer) {
+    const name = window.prompt("Nama Layer:", layer.name)?.trim();
+    if (!name || name === layer.name) return;
+    if (layers.some((item) => item.id !== layer.id &&
+      item.name.toLowerCase() === name.toLowerCase())) {
+      window.alert("Nama Layer sudah digunakan.");
+      return;
+    }
+    commitDocumentState(
+      objects,
+      layers.map((item) => item.id === layer.id ? { ...item, name } : item),
+      "Layer diubah nama",
+    );
+  }
+
+  function toggleLayerVisibility(layer: DocumentLayer) {
+    commitDocumentState(
+      objects,
+      layers.map((item) => item.id === layer.id
+        ? { ...item, visible: !item.visible }
+        : item),
+      layer.visible ? "Layer disembunyikan" : "Layer ditampilkan",
+    );
+    if (layer.id === activeLayerId && layer.visible) {
+      clearSelection();
+    }
+  }
+
+  function toggleLayerLock(layer: DocumentLayer) {
+    commitDocumentState(
+      objects,
+      layers.map((item) => item.id === layer.id
+        ? { ...item, locked: !item.locked }
+        : item),
+      layer.locked ? "Layer dibuka" : "Layer dikunci",
+    );
+    if (layer.id === selectedObject?.layerId && !layer.locked) {
+      clearSelection();
+    }
+  }
+
+  function mergeLayerDown() {
+    const source = layers.find((layer) => layer.id === activeLayerId);
+    if (!source) {
+      window.alert("Pilih Layer yang akan digabung terlebih dahulu.");
+      return;
+    }
+
+    const lower = layers
+      .filter((layer) => layer.order < source.order)
+      .sort((a, b) => b.order - a.order)[0];
+
+    if (!lower) {
+      window.alert("Tidak ada Layer di bawah Layer aktif.");
+      return;
+    }
+
+    if (!source.visible || !lower.visible) {
+      window.alert("Merge Down hanya berlaku untuk Layer yang terlihat.");
+      return;
+    }
+
+    if (source.locked || lower.locked) {
+      window.alert("Buka kunci kedua Layer sebelum menggabungkannya.");
+      return;
+    }
+
+    if (!window.confirm(`Gabungkan ${source.name} ke ${lower.name}?`)) return;
+
+    const nextObjects = objects.map((object) =>
+      object.layerId === source.id
+        ? { ...object, layerId: lower.id }
+        : object,
+    );
+    const nextLayers = layers.filter((layer) => layer.id !== source.id);
+
+    commitDocumentState(nextObjects, nextLayers, "Merge Down");
+    setActiveLayerId(lower.id);
+    clearSelection();
+    cancelInteraction();
+  }
+
+  function mergeAllVisibleLayers() {
+    const visibleLayers = [...layers]
+      .filter((layer) => layer.visible)
+      .sort((a, b) => a.order - b.order);
+
+    if (visibleLayers.length < 2) {
+      window.alert("Diperlukan minimal dua Layer terlihat.");
+      return;
+    }
+
+    if (visibleLayers.some((layer) => layer.locked)) {
+      window.alert("Ada Layer terlihat yang terkunci. Buka kuncinya terlebih dahulu.");
+      return;
+    }
+
+    const target = visibleLayers[0];
+    const mergedIds = new Set(visibleLayers.map((layer) => layer.id));
+
+    if (!window.confirm(`Gabungkan ${visibleLayers.length} Layer terlihat menjadi ${target.name}? Layer tersembunyi akan dipertahankan.`)) return;
+
+    const nextObjects = objects.map((object) =>
+      object.layerId && mergedIds.has(object.layerId)
+        ? { ...object, layerId: target.id }
+        : object,
+    );
+    const nextLayers = layers.filter(
+      (layer) => !mergedIds.has(layer.id) || layer.id === target.id,
+    );
+
+    commitDocumentState(nextObjects, nextLayers, "Merge All Visible");
+    setActiveLayerId(target.id);
+    clearSelection();
+    cancelInteraction();
+  }
+
+  function deleteLayer(layer: DocumentLayer) {
+    if (layers.length <= 1) {
+      window.alert("Dokumen harus memiliki minimal satu Layer.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Hapus ${layer.name}? Objeknya akan dipindahkan ke Layer lain.`,
+    );
+    if (!confirmed) return;
+
+    const destination = layers.find((item) => item.id !== layer.id)!;
+    const nextLayers = layers
+      .filter((item) => item.id !== layer.id)
+      .map((item, index) => ({ ...item, order: index }));
+
+    const nextObjects = objects.map((object) =>
+      object.layerId === layer.id
+        ? { ...object, layerId: destination.id }
+        : object,
+    );
+
+    commitDocumentState(nextObjects, nextLayers, "Layer dihapus");
+    if (activeLayerId === layer.id) setActiveLayerId(destination.id);
+    if (selectedObject?.layerId === layer.id) clearSelection();
+  }
+
+  function moveSelectedToLayer(layerId: string) {
+    cancelPendingTap();
+
+    if (!selectedObject || selectedObject.layerId === layerId) return;
+    const destination = layers.find((layer) => layer.id === layerId);
+    if (!destination || destination.locked || !destination.visible) return;
+
+    const movable = selectedObjects.filter((object) => {
+      const layer = layers.find((item) => item.id === object.layerId);
+      return layer && !layer.locked;
+    });
+
+    if (movable.length === 0) return;
+
+    const movableIds = new Set(movable.map((object) => object.id));
+
+    commitObjects(
+      objects.map((object) => movableIds.has(object.id)
+        ? { ...object, layerId }
+        : object),
+      "Objek dipindahkan ke Layer lain",
+    );
+  }
+
+  function undo() {
+    if (!canUndo) return;
+
+    const nextIndex = historyIndex - 1;
+    setHistoryIndex(nextIndex);
+    setObjects(cloneObjects(history[nextIndex].objects));
+    setLayers(history[nextIndex].layers.map((layer) => ({ ...layer })));
+    if (!history[nextIndex].layers.some((layer) => layer.id === activeLayerId)) {
+      setActiveLayerId(history[nextIndex].layers[0]?.id ?? "");
+    }
+    clearSelection();
+    cancelInteraction();
+  }
+
+  function redo() {
+    if (!canRedo) return;
+
+    const nextIndex = historyIndex + 1;
+    setHistoryIndex(nextIndex);
+    setObjects(cloneObjects(history[nextIndex].objects));
+    setLayers(history[nextIndex].layers.map((layer) => ({ ...layer })));
+    if (!history[nextIndex].layers.some((layer) => layer.id === activeLayerId)) {
+      setActiveLayerId(history[nextIndex].layers[0]?.id ?? "");
+    }
+    clearSelection();
+    cancelInteraction();
+  }
+
+  // Checkpoint menyimpan snapshot independen dari Undo/Redo.
+  function createCheckpoint() {
+    const checkpoint: Checkpoint = {
+      id: generateUuid(),
+      name: `CP-${String(checkpoints.length + 1).padStart(2, "0")}`,
+      objects: cloneObjects(objects),
+      layers: layers.map((layer) => ({ ...layer })),
+      createdAt: new Date().toLocaleString("id-ID"),
+    };
+
+    setCheckpoints((current) => [...current, checkpoint]);
+  }
+
+  function restoreCheckpoint(checkpoint: Checkpoint) {
+    const confirmed = window.confirm(
+      `Kembalikan desain ke ${checkpoint.name}?\nPerubahan setelah checkpoint akan digantikan.`,
+    );
+
+    if (!confirmed) return;
+
+    commitDocumentState(
+      checkpoint.objects,
+      checkpoint.layers,
+      `Restore ${checkpoint.name}`,
+    );
+    clearSelection();
+    cancelInteraction();
+  }
+
+  // Shortcut keyboard.
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && (polygonPoints.length > 0 || arcStart || arcEnd)) {
+        event.preventDefault();
+        setPolygonPoints([]);
+        setPolygonPreview(null);
+        setArcStart(null);
+        setArcEnd(null);
+        setArcPreview(null);
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+
+      if (isTyping || !(event.ctrlKey || event.metaKey)) return;
+
+      if (event.key.toLowerCase() === "z") {
+        event.preventDefault();
+
+        if (event.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+      }
+
+      if (event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        redo();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [history, historyIndex, polygonPoints, arcStart, arcEnd]);
+
+  // --- Navigasi canvas: ukur viewport (ResizeObserver + fallback). ---
+  useLayoutEffect(() => {
+    const measure = () => {
+      const area = canvasAreaRef.current;
+      if (!area) return;
+
+      const style = getComputedStyle(area);
+      const paddingLeft = parseFloat(style.paddingLeft) || 0;
+      const paddingRight = parseFloat(style.paddingRight) || 0;
+      const paddingTop = parseFloat(style.paddingTop) || 0;
+      const paddingBottom = parseFloat(style.paddingBottom) || 0;
+
+      const next = {
+        w: area.clientWidth - paddingLeft - paddingRight,
+        h: area.clientHeight - paddingTop - paddingBottom,
+      };
+
+      setViewportSize((current) =>
+        current && current.w === next.w && current.h === next.h ? current : next,
+      );
+    };
+
+    measure();
+
+    const observer = new ResizeObserver(measure);
+    if (canvasAreaRef.current) observer.observe(canvasAreaRef.current);
+    window.addEventListener("resize", measure);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  // Reset navigasi + grid preference saat berganti dokumen.
+  useEffect(() => {
+    setZoomMode("fit");
+    setZoom(1);
+    const s = document.settings;
+    const v = s.gridSpacing;
+    setGridSpacing(typeof v === "number" && isFinite(v) && v > 0 ? v : 5);
+    setGridUnit(s.gridUnit ?? "mm");
+    setSnapEnabled(s.snapEnabled ?? false);
+    setCanvasBackground(s.background || "#ffffff");
+    setDocPaperSize(s.paperSize);
+    setDocOrientation(s.orientation);
+    setDocWidth(s.width);
+    setDocHeight(s.height);
+  }, [document.id]);
+
+  // Recalculate fit zoom saat panel Properties disembunyikan/ditampilkan.
+  useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [panelCollapsed]);
+
+  // Bersihkan timer double-tap saat komponen unmount.
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Bersihkan Object URL gambar referensi saat diganti atau unmount.
+  useEffect(() => {
+    return () => {
+      if (refImageUrl) URL.revokeObjectURL(refImageUrl);
+    };
+  }, [refImageUrl]);
+
+  function handleImportRefImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      alert("Pilih file gambar (PNG, JPG, atau WebP).");
+      event.target.value = "";
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setRefImageUrl(url);
+    setRefImageName(file.name);
+    setRefImageVisible(true);
+    event.target.value = "";
+  }
+
+  function handleClearRefImage() {
+    setRefImageUrl(null);
+    setRefImageName("");
+  }
+
+  function getRawCoordinate(
+    event: {
+      clientX: number;
+      clientY: number;
+      currentTarget: Element;
+    },
+  ): Coordinate {
+    const rect = event.currentTarget.getBoundingClientRect();
+
+    return {
+      x: clamp(((event.clientX - rect.left) / rect.width) * width, 0, width),
+      y: clamp(((event.clientY - rect.top) / rect.height) * height, 0, height),
+    };
+  }
+
+  // Konversi spacing ke mm (untuk penggunaan internal).
+  const gridSpacingMm = gridUnit === "cm" ? gridSpacing * 10 : gridSpacing;
+
+  // Stage 3.2 — Snap kondisional: OFF → bebas (tidak ada pembulatan tersembunyi),
+  // ON → kelipatan gridSpacing (dalam mm) dengan clamp batas dokumen.
+  function snapToGrid(point: Coordinate): Coordinate {
+    if (!snapEnabled) return point;
+    const sp = gridSpacingMm;
+    if (!(sp > 0) || !isFinite(sp)) return point;
+    const maxX = Math.floor(width / sp) * sp;
+    const maxY = Math.floor(height / sp) * sp;
+    return {
+      x: clamp(Math.round(point.x / sp) * sp, 0, maxX),
+      y: clamp(Math.round(point.y / sp) * sp, 0, maxY),
+    };
+  }
+
+  function getOctilinearEnd(
+    start: Coordinate,
+    rawEnd: Coordinate,
+  ): Coordinate {
+    // Snap OFF → garis sepenuhnya bebas (sudut & panjang tidak dibatasi).
+    if (!snapEnabled) return rawEnd;
+    const dx = rawEnd.x - start.x;
+    const dy = rawEnd.y - start.y;
+
+    if (Math.hypot(dx, dy) < 0.1) return start;
+
+    const angle = Math.atan2(dy, dx);
+    const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+    const dirX = Math.round(Math.cos(snappedAngle));
+    const dirY = Math.round(Math.sin(snappedAngle));
+    const diagonal = dirX !== 0 && dirY !== 0;
+    const stepLength = diagonal ? gridSpacingMm * Math.SQRT2 : gridSpacingMm;
+
+    const projection =
+      dx * Math.cos(snappedAngle) + dy * Math.sin(snappedAngle);
+
+    let maxSteps = Infinity;
+
+    if (dirX > 0) {
+      maxSteps = Math.min(maxSteps, Math.floor((width - start.x) / gridSpacingMm));
+    } else if (dirX < 0) {
+      maxSteps = Math.min(maxSteps, Math.floor(start.x / gridSpacingMm));
+    }
+
+    if (dirY > 0) {
+      maxSteps = Math.min(maxSteps, Math.floor((height - start.y) / gridSpacingMm));
+    } else if (dirY < 0) {
+      maxSteps = Math.min(maxSteps, Math.floor(start.y / gridSpacingMm));
+    }
+
+    const steps = clamp(Math.round(projection / stepLength), 0, maxSteps);
+
+    return {
+      x: start.x + dirX * gridSpacingMm * steps,
+      y: start.y + dirY * gridSpacingMm * steps,
+    };
+  }
+
+  function findObjectAt(point: Coordinate, svg: SVGSVGElement) {
+    const rect = svg.getBoundingClientRect();
+    const tolerance = (HIT_TOLERANCE_PX * width) / rect.width;
+
+    for (let index = objects.length - 1; index >= 0; index--) {
+      const object = objects[index];
+      const objectLayer = layers.find((layer) => layer.id === object.layerId);
+      if (!objectLayer || !objectLayer.visible || objectLayer.locked) continue;
+
+      // Inverse rotation: kembalikan pointer ke ruang canonical objek.
+      const rotation = getRotation(object);
+      let localPoint = point;
+      if (rotation !== 0) {
+        const pivot = getPivot(object);
+        localPoint = rotatePoint(point.x, point.y, pivot.x, pivot.y, -rotation);
+      }
+
+      if (object.type === "point") {
+        const distance = Math.hypot(
+          localPoint.x - object.x,
+          localPoint.y - object.y,
+        );
+        const pointRadius = object.size ?? 1.5;
+        if (distance <= Math.max(tolerance, pointRadius)) return object;
+      } else if (object.type === "brush") {
+        const hitTol = Math.max(tolerance, object.strokeWidth / 2 + 1);
+        if (object.points.length === 1) {
+          if (Math.hypot(localPoint.x - object.points[0].x, localPoint.y - object.points[0].y) <= hitTol) {
+            return object;
+          }
+        } else {
+          for (let i = 0; i < object.points.length - 1; i++) {
+            if (distanceToSegment(localPoint, object.points[i], object.points[i + 1]) <= hitTol) {
+              return object;
+            }
+          }
+        }
+      } else if (object.type === "arc") {
+        const distance = distanceToArc(
+          localPoint,
+          { x: object.x1, y: object.y1 },
+          { x: object.xm, y: object.ym },
+          { x: object.x2, y: object.y2 },
+        );
+        if (distance <= tolerance) return object;
+      } else if (object.type === "line") {
+        const distance = distanceToSegment(
+          localPoint,
+          { x: object.x1, y: object.y1 },
+          { x: object.x2, y: object.y2 },
+        );
+        if (distance <= tolerance) return object;
+      } else if (object.type === "rectangle") {
+        const insideX =
+          localPoint.x >= object.x - tolerance &&
+          localPoint.x <= object.x + object.width + tolerance;
+        const insideY =
+          localPoint.y >= object.y - tolerance &&
+          localPoint.y <= object.y + object.height + tolerance;
+        if (insideX && insideY) return object;
+      } else if (object.type === "polygon") {
+        const vertices = object.points;
+        let inside = false;
+
+        for (let i = 0, j = vertices.length - 1; i < vertices.length; j = i++) {
+          const a = vertices[i];
+          const b = vertices[j];
+
+          if (distanceToSegment(localPoint, a, b) <= tolerance) {
+            inside = true;
+            break;
+          }
+
+          const intersects =
+            (a.y > localPoint.y) !== (b.y > localPoint.y) &&
+            localPoint.x <
+              ((b.x - a.x) * (localPoint.y - a.y)) / (b.y - a.y) + a.x;
+
+          if (intersects) inside = !inside;
+        }
+
+        if (inside) return object;
+      } else if (object.type === "circle") {
+        const distance = Math.hypot(
+          localPoint.x - object.cx,
+          localPoint.y - object.cy,
+        );
+        if (distance <= object.radius + tolerance) return object;
+      } else if (object.type === "text") {
+        const insideX =
+          localPoint.x >= object.x - tolerance &&
+          localPoint.x <=
+            object.x + object.content.length * object.fontSize * 0.6 + tolerance;
+        const insideY =
+          localPoint.y >= object.y - object.fontSize - tolerance &&
+          localPoint.y <= object.y + tolerance;
+        if (insideX && insideY) return object;
+      }
+    }
+
+    return null;
+  }
+
+  function handleCanvasClick(event: MouseEvent<SVGSVGElement>) {
+    if (activeTool === "eyedropper") {
+      const position = getRawCoordinate(event);
+      const hit = findObjectAt(position, event.currentTarget);
+      if (hit) {
+        const sampled =
+          hit.type === "text"
+            ? hit.color
+            : hit.fill && hit.fill !== "none"
+              ? hit.fill
+              : hit.stroke && hit.stroke !== "none"
+                ? hit.stroke
+                : "#202820";
+        setActiveFill(sampled);
+        setActiveStroke(sampled);
+        setBrushColor(sampled);
+      } else {
+        setActiveFill(canvasBackground);
+      }
+      setActiveTool("select");
+      return;
+    }
+
+    if (activeTool === "eraser") {
+      const position = getRawCoordinate(event);
+      const target = findObjectAt(position, event.currentTarget);
+
+      if (!target) return;
+
+      commitObjects(
+        objects.filter((object) => object.id !== target.id),
+        "Objek dihapus dengan Eraser",
+      );
+      clearSelection();
+      return;
+    }
+
+    if (activeTool === "fill") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+
+      const position = getRawCoordinate(event);
+
+      // Fast path: jika klik berada di dalam kotak (RectangleObject) yang tidak dipotong
+      // oleh garis/bentuk lain, langsung isi warna kotak tersebut (< 1 ms, instan di grid 5 mm).
+      const visibleLayerIds = new Set(
+        layers.filter((l) => l.visible).map((l) => l.id),
+      );
+      const hitRect = [...objects]
+        .reverse()
+        .find((obj) => {
+          if (obj.type !== "rectangle") return false;
+          const layer = layers.find((l) => l.id === obj.layerId);
+          if (!layer || !layer.visible || layer.locked) return false;
+          const rot = getRotation(obj);
+          const localPt =
+            rot !== 0
+              ? rotatePoint(
+                  position.x,
+                  position.y,
+                  getPivot(obj).x,
+                  getPivot(obj).y,
+                  -rot,
+                )
+              : position;
+          return (
+            localPt.x > obj.x + 0.05 &&
+            localPt.x < obj.x + obj.width - 0.05 &&
+            localPt.y > obj.y + 0.05 &&
+            localPt.y < obj.y + obj.height - 0.05
+          );
+        });
+
+      if (hitRect && hitRect.type === "rectangle" && getRotation(hitRect) === 0) {
+        const innerMinX = hitRect.x + 0.05;
+        const innerMaxX = hitRect.x + hitRect.width - 0.05;
+        const innerMinY = hitRect.y + 0.05;
+        const innerMaxY = hitRect.y + hitRect.height - 0.05;
+
+        const hasCrossingObject = objects.some((other) => {
+          if (other.id === hitRect.id) return false;
+          if (other.layerId && !visibleLayerIds.has(other.layerId)) return false;
+          if (other.type === "point" || other.type === "text" || other.type === "brush") return false;
+          if (other.type === "polygon" && other.stroke === "none") return false;
+          const b = getObjectBounds(other);
+          return !(
+            b.maxX <= innerMinX ||
+            b.minX >= innerMaxX ||
+            b.maxY <= innerMinY ||
+            b.minY >= innerMaxY
+          );
+        });
+
+        if (!hasCrossingObject) {
+          const mirrorPts = getMirrorPoints(position, mirrorMode, width, height);
+          const targetRectIds = new Set<string>([hitRect.id]);
+
+          if (mirrorMode !== "off") {
+            for (const mpt of mirrorPts.slice(1)) {
+              const mRect = [...objects].reverse().find((obj) => {
+                if (obj.type !== "rectangle" || getRotation(obj) !== 0) return false;
+                const layer = layers.find((l) => l.id === obj.layerId);
+                if (!layer || !layer.visible || layer.locked) return false;
+                return (
+                  mpt.x > obj.x + 0.05 &&
+                  mpt.x < obj.x + obj.width - 0.05 &&
+                  mpt.y > obj.y + 0.05 &&
+                  mpt.y < obj.y + obj.height - 0.05
+                );
+              });
+              if (mRect) targetRectIds.add(mRect.id);
+            }
+          }
+
+          const next = objects.map((obj) =>
+            targetRectIds.has(obj.id)
+              ? { ...obj, fill: activeFill, opacity: activeOpacity }
+              : obj,
+          );
+          commitObjects(
+            next,
+            activeFill === "none"
+              ? "Isi kotak dihapus"
+              : targetRectIds.size > 1
+                ? `Kotak diisi warna (${targetRectIds.size}× Mirror)`
+                : "Kotak diisi warna",
+          );
+          clearSelection();
+          return;
+        }
+      }
+
+      const regionPoints = findEnclosedRegionAt(position, objects, layers);
+      if (!regionPoints || regionPoints.length < 3) return;
+
+      const targetArea = polygonArea(regionPoints);
+      const existingFillIndex = objects.findIndex((obj) => {
+        if (
+          obj.type !== "polygon" ||
+          obj.stroke !== "none" ||
+          obj.layerId !== activeLayerId
+        ) {
+          return false;
+        }
+        if (!pointInPolygon(position, obj.points)) return false;
+        const area = polygonArea(obj.points);
+        return Math.abs(area - targetArea) <= Math.max(targetArea * 0.05, 0.2);
+      });
+
+      if (existingFillIndex !== -1) {
+        if (activeFill === "none") {
+          const next = objects.filter((_, idx) => idx !== existingFillIndex);
+          commitObjects(next, "Isi bidang dihapus");
+        } else {
+          const next = objects.map((obj, idx) =>
+            idx === existingFillIndex
+              ? { ...obj, fill: activeFill, opacity: activeOpacity }
+              : obj,
+          );
+          commitObjects(next, "Warna bidang diubah");
+        }
+        clearSelection();
+        return;
+      }
+
+      if (activeFill === "none") return;
+
+      const regionPoly: DocumentObject = {
+        id: generateUuid(),
+        type: "polygon",
+        layerId: activeLayerId,
+        points: regionPoints,
+        fill: activeFill,
+        stroke: "none",
+        strokeWidth: 0,
+        opacity: activeOpacity,
+      };
+
+      // Sisipkan di urutan paling bawah agar semua garis batas tetap terlihat jelas di atas warna isi.
+      const mirroredFills = expandObjectWithMirror(
+        regionPoly,
+        mirrorMode,
+        width,
+        height,
+        generateUuid,
+      );
+      commitObjects(
+        [...mirroredFills, ...objects],
+        mirroredFills.length > 1
+          ? `Bidang diisi warna (${mirroredFills.length}× Mirror)`
+          : "Bidang diisi warna",
+      );
+      clearSelection();
+      return;
+    }
+
+    if (activeTool === "polygon") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+
+      const position = snapToGrid(getRawCoordinate(event));
+      const rect = event.currentTarget.getBoundingClientRect();
+      const closeTolerance = (HIT_TOLERANCE_PX * width) / rect.width;
+
+      if (
+        polygonPoints.length >= 3 &&
+        Math.hypot(
+          position.x - polygonPoints[0].x,
+          position.y - polygonPoints[0].y,
+        ) <= closeTolerance
+      ) {
+        const polygon: DocumentObject = {
+          id: generateUuid(),
+          type: "polygon",
+          layerId: activeLayerId,
+          points: polygonPoints.map((point) => ({ ...point })),
+          fill: activeFill,
+          stroke: activeStroke,
+          strokeWidth: activeStrokeWidth,
+          opacity: activeOpacity,
+          blendMode: activeBlendMode,
+        };
+
+        const mirroredPolys = expandObjectWithMirror(polygon, mirrorMode, width, height, generateUuid);
+        commitObjects([...objects, ...mirroredPolys], mirroredPolys.length > 1 ? `Polygon dibuat (${mirroredPolys.length}× Mirror)` : "Polygon dibuat");
+        selectOnly(polygon.id);
+        setPolygonPoints([]);
+        setPolygonPreview(null);
+        return;
+      }
+
+      const lastPoint = polygonPoints[polygonPoints.length - 1];
+
+      if (
+        lastPoint &&
+        lastPoint.x === position.x &&
+        lastPoint.y === position.y
+      ) {
+        return;
+      }
+
+      setPolygonPoints((current) => [...current, position]);
+      setPolygonPreview(position);
+      return;
+    }
+
+    if (activeTool === "arc") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+
+      const position = snapToGrid(getRawCoordinate(event));
+
+      if (!arcStart) {
+        setArcStart(position);
+        setArcPreview(position);
+        return;
+      }
+
+      if (!arcEnd) {
+        // Threshold minimal saat Snap ON = gridSpacing; OFF = bebas.
+        const minDist = snapEnabled ? gridSpacingMm : 0.5;
+        if (Math.hypot(position.x - arcStart.x, position.y - arcStart.y) < minDist) {
+          return;
+        }
+
+        setArcEnd(position);
+        return;
+      }
+
+      if (!getArcGeometry(arcStart, position, arcEnd)) {
+        return;
+      }
+
+      const arc: DocumentObject = {
+        id: generateUuid(),
+        type: "arc",
+        layerId: activeLayerId,
+        x1: arcStart.x,
+        y1: arcStart.y,
+        xm: position.x,
+        ym: position.y,
+        x2: arcEnd.x,
+        y2: arcEnd.y,
+        fill: "none",
+        stroke: activeStroke === "none" ? "#202820" : activeStroke,
+        strokeWidth: activeStrokeWidth,
+        opacity: activeOpacity,
+        blendMode: activeBlendMode,
+      };
+
+      const mirroredArcs = expandObjectWithMirror(arc, mirrorMode, width, height, generateUuid);
+      commitObjects([...objects, ...mirroredArcs], mirroredArcs.length > 1 ? `Arc dibuat (${mirroredArcs.length}× Mirror)` : "Arc dibuat");
+      selectOnly(arc.id);
+      setArcStart(null);
+      setArcEnd(null);
+      setArcPreview(null);
+      return;
+    }
+
+    if (activeTool === "text") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+
+      const position = snapToGrid(getRawCoordinate(event));
+
+      const text: DocumentObject = {
+        id: generateUuid(),
+        type: "text",
+        layerId: activeLayerId,
+        x: position.x,
+        y: position.y,
+        content: "Teks",
+        fontSize: 10,
+        color: activeFill !== "none" ? activeFill : (activeStroke !== "none" ? activeStroke : "#202820"),
+        opacity: activeOpacity,
+        blendMode: activeBlendMode,
+      };
+
+      commitObjects([...objects, text], "Teks dibuat");
+      selectOnly(text.id);
+      return;
+    }
+
+    if (activeTool !== "point") return;
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+
+    const position = snapToGrid(getRawCoordinate(event));
+
+    const point: DocumentObject = {
+      id: generateUuid(),
+      type: "point",
+      layerId: activeLayerId,
+      x: position.x,
+      y: position.y,
+      size: pointSize,
+      shape: pointShape,
+      fill: activeFill !== "none" ? activeFill : (activeStroke !== "none" ? activeStroke : "#202820"),
+      opacity: activeOpacity,
+      blendMode: activeBlendMode,
+    };
+
+    const mirroredPts = expandObjectWithMirror(point, mirrorMode, width, height, generateUuid);
+    commitObjects([...objects, ...mirroredPts], mirroredPts.length > 1 ? `Point dibuat (${mirroredPts.length}× Mirror)` : "Point dibuat");
+    selectOnly(point.id);
+  }
+
+  function handlePointerDown(event: PointerEvent<SVGSVGElement>) {
+    if (pinchStateRef.current) return;
+    if (activeTool === "hand") {
+      const area = canvasAreaRef.current;
+      if (!area) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      panStateRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        scrollLeft: area.scrollLeft,
+        scrollTop: area.scrollTop,
+      };
+      setIsPanning(true);
+      return;
+    }
+
+    if (activeTool === "brush") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const start = getRawCoordinate(event);
+      setBrushPoints([start]);
+      return;
+    }
+
+    if (activeTool === "line") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+
+      const start = snapToGrid(getRawCoordinate(event));
+      setLineStart(start);
+      setLinePreview(start);
+      return;
+    }
+
+    if (activeTool === "rectangle" || activeTool === "circle") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+
+      const start = snapToGrid(getRawCoordinate(event));
+      setShapeStart(start);
+      setShapePreview(start);
+      return;
+    }
+
+    if (activeTool === "select") {
+      const position = getRawCoordinate(event);
+      const object = findObjectAt(position, event.currentTarget);
+      const isTouch = event.pointerType !== "mouse";
+      pointerDownRef.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+
+      // Marquee: drag pada area kosong.
+      if (!object) {
+        const marqueeLayer = currentLayer;
+        if (event.shiftKey) {
+          // Shift+click area kosong: tambah semua objek yang bisa dipilih.
+          const ids = objects
+            .filter((item) => {
+              const layer = layers.find((entry) => entry.id === item.layerId);
+              return layer && layer.visible && !layer.locked;
+            })
+            .map((item) => item.id);
+          setSelectedIds((current) => Array.from(new Set([...current, ...ids])));
+          setSelectedId((current) => current ?? ids[0] ?? null);
+          return;
+        }
+
+        if (!marqueeLayer || !marqueeLayer.visible || marqueeLayer.locked) return;
+
+        cancelPendingTap();
+        setMarquee({ start: position, current: position });
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+
+      // Objek di layer tersembunyi/terkunci tidak bisa dipilih.
+      const objectLayer = layers.find((layer) => layer.id === object.layerId);
+      if (!objectLayer || !objectLayer.visible || objectLayer.locked) {
+        cancelPendingTap();
+        if (!event.shiftKey) clearSelection();
+        return;
+      }
+
+      // Shift+click: tambah/keluarkan dari seleksi.
+      if (event.shiftKey) {
+        cancelPendingTap();
+        toggleSelectedId(object.id);
+        setDragState(null);
+        return;
+      }
+
+      // Touch/pen: double-tap gesture.
+      if (isTouch) {
+        const now = Date.now();
+        const isDouble =
+          pendingTap !== null &&
+          pendingTap.id === object.id &&
+          now - pendingTap.time <= DOUBLE_TAP_MS &&
+          Math.hypot(
+            position.x - pendingTap.position.x,
+            position.y - pendingTap.position.y,
+          ) <= DOUBLE_TAP_SLOP_MM;
+
+        if (isDouble) {
+          commitPendingTapAsDouble(object.id);
+          return;
+        }
+
+        // Tap pada objek lain: commit pending sebelumnya sebagai single-tap.
+        if (pendingTap && pendingTap.id !== object.id) {
+          const previousId = pendingTap.id;
+          cancelPendingTap();
+          selectOnly(previousId);
+        }
+
+        schedulePendingTap(object.id, position);
+        setDragState(null);
+        return;
+      }
+
+      // Mouse: klik biasa pada objek yang sudah terpilih = drag massal;
+      // klik pada objek baru = pilih objek itu saja.
+      cancelPendingTap();
+      if (!selectedIds.includes(object.id)) {
+        selectOnly(object.id);
+      }
+
+      const draggableIds = selectedIds.includes(object.id)
+        ? selectedIds
+        : [object.id];
+
+      setDragState({
+        object,
+        start: position,
+        originalObjects: cloneObjects(objects),
+        selectedIds: draggableIds,
+      });
+
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+  }
+
+  function handlePointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (activeTool === "hand" && panStateRef.current) {
+      const area = canvasAreaRef.current;
+      if (area) {
+        const dx = event.clientX - panStateRef.current.startX;
+        const dy = event.clientY - panStateRef.current.startY;
+        area.scrollLeft = panStateRef.current.scrollLeft - dx;
+        area.scrollTop = panStateRef.current.scrollTop - dy;
+      }
+      return;
+    }
+
+    if (rotationGestureRef.current) {
+      handleRotateMove(event);
+      return;
+    }
+
+    const position = getRawCoordinate(event);
+
+    if (activeTool === "brush" && brushPoints.length > 0) {
+      const last = brushPoints[brushPoints.length - 1];
+      if (Math.hypot(position.x - last.x, position.y - last.y) >= 0.6) {
+        setBrushPoints((prev) => [...prev, position]);
+      }
+      return;
+    }
+
+    if (activeTool === "polygon" && polygonPoints.length > 0) {
+      setPolygonPreview(snapToGrid(position));
+      return;
+    }
+
+    if (activeTool === "line" && lineStart) {
+      setLinePreview(getOctilinearEnd(lineStart, position));
+      return;
+    }
+
+    if (activeTool === "arc" && arcStart) {
+      setArcPreview(snapToGrid(position));
+      return;
+    }
+
+    if (
+      (activeTool === "rectangle" || activeTool === "circle") &&
+      shapeStart
+    ) {
+      setShapePreview(snapToGrid(position));
+      return;
+    }
+
+    if (activeTool !== "select") return;
+
+    // Marquee selection.
+    if (marquee) {
+      setMarquee({ ...marquee, current: position });
+      return;
+    }
+
+    // Touch: gerakan signifikan membatalkan pending tap dan memulai drag.
+    if (pendingTap && event.pointerType !== "mouse") {
+      const moved = Math.hypot(
+        position.x - pendingTap.position.x,
+        position.y - pendingTap.position.y,
+      );
+
+      if (moved > DOUBLE_TAP_SLOP_MM) {
+        const id = pendingTap.id;
+        cancelPendingTap();
+
+        const target = objects.find((item) => item.id === id);
+        if (target) {
+          const alreadySelected = selectedIds.includes(id);
+          const draggableIds = alreadySelected ? selectedIds : [id];
+
+          if (!alreadySelected) {
+            selectOnly(id);
+          }
+
+          setDragState({
+            object: target,
+            start: pendingTap.position,
+            originalObjects: cloneObjects(objects),
+            selectedIds: draggableIds,
+          });
+        }
+      }
+    }
+
+    if (!dragState) return;
+
+    const rawDx = position.x - dragState.start.x;
+    const rawDy = position.y - dragState.start.y;
+
+    // Snap ON → snap ke gridSpacing; OFF → bebas (tanpa quantisasi tersembunyi).
+    let dx: number, dy: number;
+    if (snapEnabled) {
+      const sp = gridSpacingMm;
+      dx = sp > 0 && isFinite(sp) ? Math.round(rawDx / sp) * sp : rawDx;
+      dy = sp > 0 && isFinite(sp) ? Math.round(rawDy / sp) * sp : rawDy;
+    } else {
+      dx = rawDx;
+      dy = rawDy;
+    }
+
+    // Clamp terhadap bounds semua objek yang ikut drag.
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const id of dragState.selectedIds) {
+      const target = dragState.originalObjects.find((object) => object.id === id);
+      if (!target) continue;
+      const bounds = getObjectBounds(target);
+      minX = Math.min(minX, bounds.minX);
+      maxX = Math.max(maxX, bounds.maxX);
+      minY = Math.min(minY, bounds.minY);
+      maxY = Math.max(maxY, bounds.maxY);
+    }
+
+    if (Number.isFinite(minX)) {
+      dx = clamp(dx, -minX, width - maxX);
+      dy = clamp(dy, -minY, height - maxY);
+    }
+
+    setObjects(
+      dragState.originalObjects.map((object) =>
+        dragState.selectedIds.includes(object.id)
+          ? translateObjectScreen(object, dx, dy)
+          : object,
+      ),
+    );
+  }
+
+  function handlePointerUp(event: PointerEvent<SVGSVGElement>) {
+    pointerDownRef.current = false;
+
+    if (panStateRef.current) {
+      panStateRef.current = null;
+      setIsPanning(false);
+      return;
+    }
+
+    if (rotationGestureRef.current) {
+      handleRotateEnd();
+      return;
+    }
+
+    if (activeTool === "brush" && brushPoints.length > 0) {
+      const end = getRawCoordinate(event);
+      const pts =
+        Math.hypot(
+          end.x - brushPoints[brushPoints.length - 1].x,
+          end.y - brushPoints[brushPoints.length - 1].y,
+        ) >= 0.3
+          ? [...brushPoints, end]
+          : brushPoints;
+
+      const strokeObj: DocumentObject = {
+        id: generateUuid(),
+        type: "brush",
+        layerId: activeLayerId,
+        points: pts,
+        stroke: brushColor,
+        strokeWidth: brushSize,
+        blur: brushMode === "shadow" ? brushBlur : 0,
+        opacity: activeOpacity,
+        blendMode: activeBlendMode,
+      };
+      const mirroredStrokes = expandObjectWithMirror(strokeObj, mirrorMode, width, height, generateUuid);
+      commitObjects(
+        [...objects, ...mirroredStrokes],
+        brushMode === "shadow"
+          ? mirroredStrokes.length > 1
+            ? `Shadow 3D (${mirroredStrokes.length}× Mirror)`
+            : "Shadow 3D dibuat"
+          : mirroredStrokes.length > 1
+            ? `Kuas (${mirroredStrokes.length}× Mirror)`
+            : "Goresan kuas dibuat",
+      );
+      setBrushPoints([]);
+      return;
+    }
+
+    if (activeTool === "line" && lineStart) {
+      const end = getOctilinearEnd(lineStart, getRawCoordinate(event));
+
+      // Panjang minimal garis: Snap ON = gridSpacing; OFF = 0.5 mm.
+      const minLineLen = snapEnabled ? gridSpacingMm : 0.5;
+      if (Math.hypot(end.x - lineStart.x, end.y - lineStart.y) >= minLineLen) {
+        const line: DocumentObject = {
+          id: generateUuid(),
+          type: "line",
+          layerId: activeLayerId,
+          x1: lineStart.x,
+          y1: lineStart.y,
+          x2: end.x,
+          y2: end.y,
+          stroke: activeStroke === "none" ? "#202820" : activeStroke,
+          strokeWidth: activeStrokeWidth,
+          opacity: activeOpacity,
+          blendMode: activeBlendMode,
+        };
+
+        const mirroredLines = expandObjectWithMirror(line, mirrorMode, width, height, generateUuid);
+        commitObjects([...objects, ...mirroredLines], mirroredLines.length > 1 ? `Line dibuat (${mirroredLines.length}× Mirror)` : "Line dibuat");
+        selectOnly(line.id);
+      }
+
+      setLineStart(null);
+      setLinePreview(null);
+      return;
+    }
+
+    if (
+      (activeTool === "rectangle" || activeTool === "circle") &&
+      shapeStart
+    ) {
+      const end = snapToGrid(getRawCoordinate(event));
+      const dx = end.x - shapeStart.x;
+      const dy = end.y - shapeStart.y;
+
+      if (activeTool === "rectangle") {
+        const rectWidth = Math.abs(dx);
+        const rectHeight = Math.abs(dy);
+
+        // Ukuran minimal rectangle: Snap ON = gridSpacing; OFF = 0.5 mm.
+        const minRectSize = snapEnabled ? gridSpacingMm : 0.5;
+        if (rectWidth >= minRectSize && rectHeight >= minRectSize) {
+          const rectangle: DocumentObject = {
+            id: generateUuid(),
+            type: "rectangle",
+            layerId: activeLayerId,
+            x: Math.min(shapeStart.x, end.x),
+            y: Math.min(shapeStart.y, end.y),
+            width: rectWidth,
+            height: rectHeight,
+            fill: activeFill,
+            stroke: activeStroke,
+            strokeWidth: activeStrokeWidth,
+            opacity: activeOpacity,
+            blendMode: activeBlendMode,
+          };
+
+          const mirroredRects = expandObjectWithMirror(rectangle, mirrorMode, width, height, generateUuid);
+          commitObjects([...objects, ...mirroredRects], mirroredRects.length > 1 ? `Rectangle dibuat (${mirroredRects.length}× Mirror)` : "Rectangle dibuat");
+          selectOnly(rectangle.id);
+        }
+      } else {
+        const rawRadius = Math.hypot(dx, dy);
+        const maxRadius = Math.min(
+          shapeStart.x,
+          width - shapeStart.x,
+          shapeStart.y,
+          height - shapeStart.y,
+        );
+        // Snap ON → radius kelipatan gridSpacing; OFF → radius persis seperti drag.
+        const radius = snapEnabled
+          ? Math.min(
+              Math.round(rawRadius / gridSpacingMm) * gridSpacingMm,
+              Math.floor(maxRadius / gridSpacingMm) * gridSpacingMm,
+            )
+          : Math.min(rawRadius, maxRadius);
+
+        const minRadius = snapEnabled ? gridSpacingMm : 0.5;
+        if (radius >= minRadius) {
+          const circle: DocumentObject = {
+            id: generateUuid(),
+            type: "circle",
+            layerId: activeLayerId,
+            cx: shapeStart.x,
+            cy: shapeStart.y,
+            radius,
+            fill: activeFill,
+            stroke: activeStroke,
+            strokeWidth: activeStrokeWidth,
+            opacity: activeOpacity,
+            blendMode: activeBlendMode,
+          };
+
+          const mirroredCircles = expandObjectWithMirror(circle, mirrorMode, width, height, generateUuid);
+          commitObjects([...objects, ...mirroredCircles], mirroredCircles.length > 1 ? `Circle dibuat (${mirroredCircles.length}× Mirror)` : "Circle dibuat");
+          selectOnly(circle.id);
+        }
+      }
+
+      setShapeStart(null);
+      setShapePreview(null);
+      return;
+    }
+
+    if (activeTool === "select" && dragState) {
+      const position = getRawCoordinate(event);
+      const rawDx = position.x - dragState.start.x;
+      const rawDy = position.y - dragState.start.y;
+
+      // Snap ON → snap ke gridSpacing; OFF → bebas.
+      let dx: number, dy: number;
+      if (snapEnabled) {
+        const sp = gridSpacingMm;
+        dx = sp > 0 && isFinite(sp) ? Math.round(rawDx / sp) * sp : rawDx;
+        dy = sp > 0 && isFinite(sp) ? Math.round(rawDy / sp) * sp : rawDy;
+      } else {
+        dx = rawDx;
+        dy = rawDy;
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (const id of dragState.selectedIds) {
+        const target = dragState.originalObjects.find((object) => object.id === id);
+        if (!target) continue;
+        const bounds = getObjectBounds(target);
+        minX = Math.min(minX, bounds.minX);
+        maxX = Math.max(maxX, bounds.maxX);
+        minY = Math.min(minY, bounds.minY);
+        maxY = Math.max(maxY, bounds.maxY);
+      }
+
+      if (Number.isFinite(minX)) {
+        dx = clamp(dx, -minX, width - maxX);
+        dy = clamp(dy, -minY, height - maxY);
+      }
+
+      const nextObjects = dragState.originalObjects.map((object) =>
+        dragState.selectedIds.includes(object.id)
+          ? translateObjectScreen(object, dx, dy)
+          : object,
+      );
+
+      const changed = dx !== 0 || dy !== 0;
+
+      if (changed) {
+        commitObjects(nextObjects, "Objek dipindahkan");
+      } else {
+        setObjects(dragState.originalObjects);
+      }
+
+      setDragState(null);
+    }
+
+    // Marquee selesai: pilih objek yang beririsan dengan area.
+    if (marquee) {
+      const left = Math.min(marquee.start.x, marquee.current.x);
+      const right = Math.max(marquee.start.x, marquee.current.x);
+      const top = Math.min(marquee.start.y, marquee.current.y);
+      const bottom = Math.max(marquee.start.y, marquee.current.y);
+
+      const ids = objects
+        .filter((object) => {
+          if (object.layerId !== activeLayerId) return false;
+
+          const bounds = getObjectBounds(object);
+          return (
+            bounds.minX <= right &&
+            bounds.maxX >= left &&
+            bounds.minY <= bottom &&
+            bounds.maxY >= top
+          );
+        })
+        .map((object) => object.id);
+
+      setMarquee(null);
+      setSelectedIds(ids);
+      setSelectedId(ids[0] ?? null);
+    }
+  }
+
+  function cancelInteraction() {
+    pointerDownRef.current = false;
+    if (dragState) {
+      setObjects(dragState.originalObjects);
+    }
+
+    cancelPendingTap();
+    handleRotateCancel();
+    setMarquee(null);
+    setLineStart(null);
+    setLinePreview(null);
+    setShapeStart(null);
+    setShapePreview(null);
+    setPolygonPoints([]);
+    setPolygonPreview(null);
+    setArcStart(null);
+    setArcEnd(null);
+    setArcPreview(null);
+    setBrushPoints([]);
+    panStateRef.current = null;
+    setIsPanning(false);
+    clearSelection();
+    setDragState(null);
+  }
+
+  function handleToolChange(tool: Tool) {
+    cancelInteraction();
+    if (tool === "fill" && activeFill === "none") {
+      setActiveFill("#4d4d4d");
+    }
+    if (tool === "brush" || tool === "point") {
+      setActiveRightDrawer("brush");
+    }
+    setActiveTool(tool);
+  }
+
+  // --- Stage 3.2: Handlers untuk Grid Settings (validasi ketat) ---
+  function handleGridSpacingChange(raw: string) {
+    if (raw.trim() === "") return;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0) return;
+    setGridSpacing(value);
+  }
+
+  function handleGridUnitChange(newUnit: "mm" | "cm") {
+    if (newUnit === gridUnit) return;
+    // Konversi nilai agar jarak fisik tetap sama saat satuan berganti.
+    const factor = newUnit === "cm" ? 1 / 10 : 10;
+    setGridSpacing((prev) => prev * factor);
+    setGridUnit(newUnit);
+  }
+
+  function updateSelectedGeometry(field: string, raw: string) {
+    if (!selectedId || selectedLayer?.locked) return;
+
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return;
+
+    // Stage 3.2 — Snap ON: nilai dibulatkan ke kelipatan gridSpacing.
+    // Snap OFF: interval 0,5 mm (POSITION_INTERVAL_MM) tetap dipakai untuk
+    // input posisi sesuai batasan Master (snapping dasar input posisi tidak diubah).
+    const sp = gridSpacingMm;
+    const step = snapEnabled && sp > 0 && isFinite(sp) ? sp : POSITION_INTERVAL_MM;
+    const snap = (n: number) => Math.round(n / step) * step;
+    const clamp = (n: number, min: number, max: number) =>
+      Math.min(Math.max(n, min), max);
+    // Minimum geometri = step (gridSpacing saat Snap ON, 0,5 mm saat OFF).
+    const geomMin = step;
+
+    // Stage 3.3 A — Pivot follow-up: geser pivotX/pivotY sebesar delta
+    // perubahan posisi agar pivot tetap relatif terhadap objek (tidak dipaksa
+    // kembali ke pusat). Dipakai untuk field posisional (x/y/cx/cy).
+    function getOldValue(obj: DocumentObject, key: "x" | "y" | "cx" | "cy"): number | undefined {
+      if (key === "x" && "x" in obj) return obj.x as number;
+      if (key === "y" && "y" in obj) return obj.y as number;
+      if (key === "cx" && "cx" in obj) return obj.cx as number;
+      if (key === "cy" && "cy" in obj) return obj.cy as number;
+      return undefined;
+    }
+    function shiftPivotBy(
+      obj: DocumentObject,
+      key: "x" | "y" | "cx" | "cy",
+      newValue: number,
+    ): DocumentObject {
+      const oldValue = getOldValue(obj, key);
+      if (typeof oldValue !== "number") return { ...obj, [key]: newValue } as DocumentObject;
+      const delta = newValue - oldValue;
+      if (
+        delta !== 0 &&
+        typeof obj.pivotX === "number" &&
+        typeof obj.pivotY === "number" &&
+        Number.isFinite(obj.pivotX) &&
+        Number.isFinite(obj.pivotY)
+      ) {
+        const axis: "x" | "y" = key === "x" || key === "cx" ? "x" : "y";
+        return {
+          ...obj,
+          [key]: newValue,
+          pivotX: obj.pivotX + (axis === "x" ? delta : 0),
+          pivotY: obj.pivotY + (axis === "y" ? delta : 0),
+        } as DocumentObject;
+      }
+      return { ...obj, [key]: newValue } as DocumentObject;
+    }
+
+    const next = objects.map((object) => {
+      if (object.id !== selectedId) return object;
+
+      if (object.type === "point") {
+        if (field === "x") return shiftPivotBy(object, "x", clamp(snap(value), 0, width));
+        if (field === "y") return shiftPivotBy(object, "y", clamp(snap(value), 0, height));
+      }
+
+      if (object.type === "line") {
+        // Tahap 1A — Pivot follow-up untuk Line: geser pivot eksplisit sebesar
+        // perubahan titik tengah line, deltaPivot = ((newX1-oldX1)+(newX2-oldX2))/2.
+        // Karena update per-field, hanya satu endpoint yang berubah per commit
+        // (delta endpoint lain = 0), sehingga pergeseran = delta/2 pada sumbu field.
+        // Hanya bila pivotX & pivotY keduanya finite; pivot baru TIDAK dibuat.
+        const hasExplicitPivot =
+          typeof object.pivotX === "number" &&
+          typeof object.pivotY === "number" &&
+          Number.isFinite(object.pivotX) &&
+          Number.isFinite(object.pivotY);
+        const withLinePivot = (patched: DocumentObject, axis: "x" | "y", delta: number): DocumentObject => {
+          if (!hasExplicitPivot) return patched;
+          return axis === "x"
+            ? { ...patched, pivotX: (object.pivotX as number) + delta }
+            : { ...patched, pivotY: (object.pivotY as number) + delta };
+        };
+        if (field === "x1") {
+          const v = clamp(snap(value), 0, width);
+          return withLinePivot({ ...object, x1: v }, "x", (v - object.x1) / 2);
+        }
+        if (field === "y1") {
+          const v = clamp(snap(value), 0, height);
+          return withLinePivot({ ...object, y1: v }, "y", (v - object.y1) / 2);
+        }
+        if (field === "x2") {
+          const v = clamp(snap(value), 0, width);
+          return withLinePivot({ ...object, x2: v }, "x", (v - object.x2) / 2);
+        }
+        if (field === "y2") {
+          const v = clamp(snap(value), 0, height);
+          return withLinePivot({ ...object, y2: v }, "y", (v - object.y2) / 2);
+        }
+      }
+
+      if (object.type === "rectangle") {
+        if (field === "x") return shiftPivotBy(object, "x", clamp(snap(value), 0, width - object.width));
+        if (field === "y") return shiftPivotBy(object, "y", clamp(snap(value), 0, height - object.height));
+        if (field === "width") return { ...object, width: clamp(snap(value), geomMin, width - object.x) };
+        if (field === "height") return { ...object, height: clamp(snap(value), geomMin, height - object.y) };
+      }
+
+      if (object.type === "circle") {
+        if (field === "cx") return shiftPivotBy(object, "cx", clamp(snap(value), object.radius, width - object.radius));
+        if (field === "cy") return shiftPivotBy(object, "cy", clamp(snap(value), object.radius, height - object.radius));
+
+        if (field === "radius") {
+          // Max radius diklik ke boundaries dokumen; snapping (jika ON) kelipatan gridSpacing.
+          const rawMax = Math.min(object.cx, width - object.cx, object.cy, height - object.cy);
+          const maxRadius = step > 0
+            ? Math.floor(rawMax / step) * step
+            : rawMax;
+          if (maxRadius < geomMin) return object;
+          return { ...object, radius: clamp(snap(value), geomMin, maxRadius) };
+        }
+      }
+
+      if (object.type === "text") {
+        if (field === "x") return shiftPivotBy(object, "x", clamp(snap(value), 0, width));
+        if (field === "y") return shiftPivotBy(object, "y", clamp(snap(value), 0, height));
+      }
+
+      return object;
+    });
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, `Properti ${field} diubah`);
+    }
+  }
+
+  // Stage 3.3 B — Edit koordinat Arc melalui Properties Panel.
+  // Validasi: nilai harus finite, kurva tidak boleh degeneratif (koliner).
+  // Jika validasi gagal, geometri lama dipertahankan (tidak rusak).
+  function updateSelectedArc(field: string, raw: string) {
+    if (!selectedId || selectedLayer?.locked) return;
+    if (raw.trim() === "") return;
+
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return;
+
+    // Konsisten dengan aturan input posisi: Snap ON → kelipatan gridSpacing;
+    // OFF → interval 0,5 mm (POSITION_INTERVAL_MM).
+    const sp = gridSpacingMm;
+    const step = snapEnabled && sp > 0 && isFinite(sp) ? sp : POSITION_INTERVAL_MM;
+    const snap = (n: number) => Math.round(n / step) * step;
+    const clamp = (n: number, min: number, max: number) =>
+      Math.min(Math.max(n, min), max);
+
+    const next = objects.map((object) => {
+      if (object.id !== selectedId || object.type !== "arc") return object;
+
+      const v =
+        field === "x1" || field === "x2" || field === "xm"
+          ? clamp(snap(value), 0, width)
+          : clamp(snap(value), 0, height);
+
+      let patched: DocumentObject;
+      switch (field) {
+        case "x1": patched = { ...object, x1: v }; break;
+        case "y1": patched = { ...object, y1: v }; break;
+        case "xm": patched = { ...object, xm: v }; break;
+        case "ym": patched = { ...object, ym: v }; break;
+        case "x2": patched = { ...object, x2: v }; break;
+        case "y2": patched = { ...object, y2: v }; break;
+        default: return object;
+      }
+
+      // Validasi geometri: start/middle/end tidak boleh koliner.
+      const geometry = getArcGeometry(
+        { x: (patched as DocumentObject & { x1: number }).x1, y: (patched as DocumentObject & { y1: number }).y1 },
+        { x: (patched as DocumentObject & { xm: number }).xm, y: (patched as DocumentObject & { ym: number }).ym },
+        { x: (patched as DocumentObject & { x2: number }).x2, y: (patched as DocumentObject & { y2: number }).y2 },
+      );
+      if (!geometry) return object;
+
+      // Tahap 1A — Pivot follow-up untuk Arc. Anchor aktual getPivot() adalah
+      // pusat canonical bounds (getCanonicalBounds case "arc" via
+      // getArcExtremePoints), sehingga delta pivot = perubahan pusat bounding
+      // box arc sebelum/sesudah perubahan koordinat. Hanya bila pivotX & pivotY
+      // keduanya finite; pivot baru TIDAK dibuat.
+      const oldBounds = getCanonicalBounds(object);
+      const newBounds = getCanonicalBounds(patched);
+      if (
+        typeof patched.pivotX === "number" &&
+        typeof patched.pivotY === "number" &&
+        Number.isFinite(patched.pivotX) &&
+        Number.isFinite(patched.pivotY)
+      ) {
+        return {
+          ...patched,
+          pivotX:
+            patched.pivotX +
+            ((newBounds.minX + newBounds.maxX) / 2 -
+              (oldBounds.minX + oldBounds.maxX) / 2),
+          pivotY:
+            patched.pivotY +
+            ((newBounds.minY + newBounds.maxY) / 2 -
+              (oldBounds.minY + oldBounds.maxY) / 2),
+        };
+      }
+
+      return patched;
+    });
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, `Properti ${field} arc diubah`);
+    }
+  }
+
+  function updateSelectedText(field: string, raw: string) {
+    if (!selectedId || selectedLayer?.locked) return;
+
+    const next = objects.map((object) => {
+      if (object.id !== selectedId || object.type !== "text") return object;
+
+      if (field === "content") {
+        const value = raw.trim();
+        if (!value) return object;
+        return { ...object, content: value };
+      }
+
+      if (field === "fontSize") {
+        const value = Number(raw);
+        if (!Number.isFinite(value) || value < 4) return object;
+        return { ...object, fontSize: Math.round(value) };
+      }
+
+      if (field === "color") {
+        if (!/^#[0-9a-fA-F]{6}$/.test(raw)) return object;
+        return { ...object, color: raw };
+      }
+
+      return object;
+    });
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, `Properti ${field} diubah`);
+    }
+  }
+
+  function updateSelectedRotation(raw: string) {
+    if (selectedObjects.length === 0) return;
+
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return;
+
+    let rotation = normalizeRotation(value);
+    if (rotationSnap) {
+      rotation = normalizeRotation(Math.round(rotation / 15) * 15);
+    }
+
+    const selectableIds = getRotationSelectableIds(objects, layers, selectedIds);
+    if (selectableIds.size === 0) return;
+
+    const next = objects.map((object) =>
+      selectableIds.has(object.id) ? { ...object, rotation } : object,
+    );
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, "Properti rotasi diubah");
+    }
+  }
+
+  function adjustSelectedRotation(delta: number) {
+    if (selectedObjects.length === 0) return;
+
+    const selectableIds = getRotationSelectableIds(objects, layers, selectedIds);
+    if (selectableIds.size === 0) return;
+
+    const next = objects.map((object) =>
+      selectableIds.has(object.id)
+        ? { ...object, rotation: normalizeRotation(getRotation(object) + delta) }
+        : object,
+    );
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, "Rotasi diubah");
+    }
+  }
+
+  function resetSelectedRotation() {
+    if (selectedObjects.length === 0) return;
+
+    const selectableIds = getRotationSelectableIds(objects, layers, selectedIds);
+    if (selectableIds.size === 0) return;
+
+    const next = objects.map((object) =>
+      selectableIds.has(object.id) ? { ...object, rotation: 0 } : object,
+    );
+
+    if (JSON.stringify(next) !== JSON.stringify(objects)) {
+      commitObjects(next, "Rotasi direset");
+    }
+  }
+
+  function duplicateSelected() {
+    cancelPendingTap();
+
+    if (selectedObjects.length === 0) return;
+
+    const locked = selectedObjects.some((object) => {
+      const layer = layers.find((item) => item.id === object.layerId);
+      return !layer || layer.locked;
+    });
+    if (locked) return;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const object of selectedObjects) {
+      const bounds = getObjectBounds(object);
+      minX = Math.min(minX, bounds.minX);
+      maxX = Math.max(maxX, bounds.maxX);
+      minY = Math.min(minY, bounds.minY);
+      maxY = Math.max(maxY, bounds.maxY);
+    }
+
+    let dx = GRID_SIZE;
+    let dy = GRID_SIZE;
+
+    if (maxX + dx > width) dx = -GRID_SIZE;
+    if (maxY + dy > height) dy = -GRID_SIZE;
+
+    const copies: DocumentObject[] = selectedObjects.map((object) => ({
+      ...translateObject(object, dx, dy),
+      id: generateUuid(),
+      layerId: object.layerId ?? activeLayerId,
+    }));
+
+    commitObjects([...objects, ...copies], "Objek diduplikasi");
+    setSelectedIds(copies.map((object) => object.id));
+    setSelectedId(copies[0]?.id ?? null);
+  }
+
+  function deleteSelected() {
+    cancelPendingTap();
+
+    if (selectedObjects.length === 0) return;
+
+    const locked = selectedObjects.some((object) => {
+      const layer = layers.find((item) => item.id === object.layerId);
+      return !layer || layer.locked;
+    });
+    if (locked) return;
+
+    const nextObjects = objects.filter(
+      (object) => !selectedIds.includes(object.id),
+    );
+
+    commitObjects(nextObjects, "Objek dihapus");
+    clearSelection();
+  }
+
+  async function handleWorkspaceBack() {
+    try {
+      setSaveStatus("saving");
+      await saveDocument(currentDocument);
+      setSaveStatus("saved");
+      onBack();
+    } catch (error) {
+      console.error("Gagal menyimpan sebelum keluar:", error);
+      setSaveStatus("error");
+      const leave = window.confirm(
+        "Penyimpanan terakhir gagal. Tetap keluar dari Workspace?"
+      );
+      if (leave) onBack();
+    }
+  }
+
+
+  function getEditableSelectedIds(): string[] {
+    return selectedIds.filter((id) => {
+      const obj = objects.find((item) => item.id === id);
+      if (!obj) return false;
+      const layer = layers.find((l) => l.id === obj.layerId);
+      return !layer?.locked;
+    });
+  }
+
+  function applyFillColor(color: string) {
+    setActiveFill(color);
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) => {
+      if (!editableSet.has(obj.id)) return obj;
+      if (obj.type === "text") {
+        return { ...obj, color: color === "none" ? "#202820" : color };
+      }
+      return { ...obj, fill: color };
+    });
+    commitObjects(next, "Warna isi diubah");
+  }
+
+  function applyStrokeColor(color: string) {
+    setActiveStroke(color);
+    if (color !== "none") setBrushColor(color);
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) => {
+      if (!editableSet.has(obj.id)) return obj;
+      if (obj.type === "text") {
+        return { ...obj, color: color === "none" ? "#202820" : color };
+      }
+      return { ...obj, stroke: color };
+    });
+    commitObjects(next, "Warna garis diubah");
+  }
+
+  function applyStrokeWidthValue(nextWidth: number) {
+    if (!Number.isFinite(nextWidth) || nextWidth < 0) return;
+    setActiveStrokeWidth(nextWidth);
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) =>
+      editableSet.has(obj.id) ? { ...obj, strokeWidth: nextWidth } : obj,
+    );
+    commitObjects(next, "Tebal garis diubah");
+  }
+
+  function applyOpacityValue(nextOpacity: number) {
+    if (!Number.isFinite(nextOpacity)) return;
+    const clampedOpacity = clamp(nextOpacity, 0.1, 1);
+    setActiveOpacity(clampedOpacity);
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) =>
+      editableSet.has(obj.id) ? { ...obj, opacity: clampedOpacity } : obj,
+    );
+    commitObjects(next, "Opasitas diubah");
+  }
+
+  function generateAutoGrid() {
+    if (!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)) {
+      return;
+    }
+
+    const size = clamp(Math.round(autoGridSize), 5, 300);
+    const maxMargin = Math.max(0, Math.floor(Math.min(width, height) / 2) - 1);
+    const margin = clamp(
+      Number.isFinite(autoGridMargin) ? autoGridMargin : 0,
+      0,
+      maxMargin,
+    );
+
+    const startX = margin;
+    const endX = width - margin;
+    const startY = margin;
+    const endY = height - margin;
+    if (endX <= startX || endY <= startY) return;
+
+    const xs: number[] = [];
+    for (let x = startX; x < endX - 0.01; x += size) {
+      xs.push(Number(x.toFixed(3)));
+    }
+    xs.push(Number(endX.toFixed(3)));
+
+    const ys: number[] = [];
+    for (let y = startY; y < endY - 0.01; y += size) {
+      ys.push(Number(y.toFixed(3)));
+    }
+    ys.push(Number(endY.toFixed(3)));
+
+    let targetLayerId = activeLayerId;
+    let nextLayers = layers;
+
+    if (autoGridNewLayer) {
+      const nextOrder =
+        layers.length > 0 ? Math.max(...layers.map((l) => l.order)) + 1 : 0;
+      const gridLayer: DocumentLayer = {
+        id: generateUuid(),
+        name: `Auto Grid ${size} mm`,
+        visible: true,
+        locked: false,
+        order: nextOrder,
+      };
+      targetLayerId = gridLayer.id;
+      nextLayers = [...layers, gridLayer];
+    }
+
+    const strokeColor = activeStroke === "none" ? "#202820" : activeStroke;
+    const newCells: DocumentObject[] = [];
+
+    for (let row = 0; row < ys.length - 1; row++) {
+      const y = ys[row];
+      const cellH = Number((ys[row + 1] - y).toFixed(3));
+      if (cellH <= 0.01) continue;
+
+      for (let col = 0; col < xs.length - 1; col++) {
+        const x = xs[col];
+        const cellW = Number((xs[col + 1] - x).toFixed(3));
+        if (cellW <= 0.01) continue;
+
+        newCells.push({
+          id: generateUuid(),
+          type: "rectangle",
+          layerId: targetLayerId,
+          x,
+          y,
+          width: cellW,
+          height: cellH,
+          fill: "none",
+          stroke: strokeColor,
+          strokeWidth: activeStrokeWidth,
+          opacity: activeOpacity,
+        });
+      }
+    }
+
+    if (newCells.length === 0) return;
+
+    const nextObjects = [...objects, ...newCells];
+    if (autoGridNewLayer) {
+      setLayers(nextLayers);
+      setActiveLayerId(targetLayerId);
+      setObjects(nextObjects);
+      const entry = createHistoryEntry(
+        `Auto Grid ${size} mm (${newCells.length} kotak)`,
+        nextObjects,
+        nextLayers,
+      );
+      setHistory((prev) => [...prev.slice(0, historyIndex + 1), entry]);
+      setHistoryIndex((prev) => prev + 1);
+    } else {
+      commitObjects(nextObjects, `Auto Grid ${size} mm (${newCells.length} kotak)`);
+    }
+    clearSelection();
+  }
+
+  const isStrokeableObject = (obj: DocumentObject) => {
+    if (obj.type === "point" || obj.type === "text" || obj.type === "brush") return false;
+    // Poligon isi murni hasil tool Fill (strokeWidth === 0) bukan garis rangka
+    if (obj.type === "polygon" && obj.stroke === "none" && obj.strokeWidth === 0) {
+      return false;
+    }
+    const layer = layers.find((l) => l.id === obj.layerId);
+    return !layer || (layer.visible && !layer.locked);
+  };
+
+  const editableStrokeObjects = objects.filter(isStrokeableObject);
+  const hasVisibleOutlines = editableStrokeObjects.some(
+    (obj) => (obj.stroke ?? "#202820") !== "none",
+  );
+
+  function toggleAllOutlines() {
+    if (editableStrokeObjects.length === 0) return;
+
+    const shouldHide = hasVisibleOutlines;
+    const restoredStroke = activeStroke === "none" ? "#202820" : activeStroke;
+    const restoredWidth = activeStrokeWidth > 0 ? activeStrokeWidth : 0.7;
+
+    const next = objects.map((obj) => {
+      if (!isStrokeableObject(obj)) return obj;
+      return shouldHide
+        ? { ...obj, stroke: "none" }
+        : {
+            ...obj,
+            stroke: restoredStroke,
+            strokeWidth:
+              typeof obj.strokeWidth === "number" && obj.strokeWidth > 0
+                ? obj.strokeWidth
+                : restoredWidth,
+          };
+    });
+
+    commitObjects(
+      next,
+      shouldHide ? "Semua garis disembunyikan" : "Semua garis ditampilkan",
+    );
+  }
+
+  function handleExportSvg() {
+    exportDocumentAsSvg(currentDocument);
+  }
+
+  function handlePatternRepeat(mode: RepeatPatternMode) {
+    if (!selectedObject || selectedLayer?.locked) return;
+    const copies = generatePatternRepeat(
+      selectedObject,
+      mode,
+      repeatCount,
+      width,
+      height,
+      generateUuid,
+    );
+    if (copies.length === 0) return;
+    const labelMap: Record<RepeatPatternMode, string> = {
+      radial: `Duplikasi Radial (${repeatCount}×)`,
+      linear: `Duplikasi Deret Gradasi (${repeatCount}×)`,
+      spin: `Duplikasi Putar (${repeatCount}×)`,
+    };
+    commitObjects([...objects, ...copies], labelMap[mode]);
+  }
+
+  async function handleExportFramedPng() {
+    if (exportingPng) return;
+    setExportingPng(true);
+    try {
+      await exportDocumentAsFramedPng(currentDocument, 200);
+    } catch (error) {
+      console.error("Export PNG Bingkai gagal:", error);
+      alert("Gagal mengekspor PNG Bingkai.");
+    } finally {
+      setExportingPng(false);
+    }
+  }
+
+  async function handleExportPng() {
+    if (exportingPng) return;
+    setExportingPng(true);
+    try {
+      await exportDocumentAsPng(currentDocument, 200);
+    } catch (error) {
+      console.error("Export PNG gagal:", error);
+      alert("Gagal mengekspor PNG. Coba lagi atau gunakan Export SVG.");
+    } finally {
+      setExportingPng(false);
+    }
+  }
+
+  function handleChangePaperSize(nextSize: "A4" | "A3") {
+    const base = PAPER_DIMENSIONS[nextSize];
+    const nextW = docOrientation === "portrait" ? base.width : base.height;
+    const nextH = docOrientation === "portrait" ? base.height : base.width;
+    setDocPaperSize(nextSize);
+    setDocWidth(nextW);
+    setDocHeight(nextH);
+  }
+
+  function handleChangeOrientation(nextOrientation: Orientation) {
+    if (nextOrientation === docOrientation) return;
+    setDocOrientation(nextOrientation);
+    setDocWidth(docHeight);
+    setDocHeight(docWidth);
+  }
+
+  function applyCompositionPreset(
+    preset: "grid2x2" | "grid3x3" | "symmetry" | "radial",
+  ) {
+    const maxMargin = Math.max(0, Math.floor(Math.min(width, height) / 3));
+    const m = clamp(Number.isFinite(layoutMargin) ? layoutMargin : 15, 0, maxMargin);
+    const x0 = m;
+    const y0 = m;
+    const w = Number((width - m * 2).toFixed(3));
+    const h = Number((height - m * 2).toFixed(3));
+    if (w <= 2 || h <= 2) return;
+
+    const strokeColor = activeStroke === "none" ? "#202820" : activeStroke;
+    const sw = activeStrokeWidth > 0 ? activeStrokeWidth : 0.7;
+
+    const labelMap: Record<typeof preset, string> = {
+      grid2x2: "Layout 2×2",
+      grid3x3: "Layout 3×3",
+      symmetry: "Layout Simetri",
+      radial: "Layout Radial",
+    };
+
+    const nextOrder =
+      layers.length > 0 ? Math.max(...layers.map((l) => l.order)) + 1 : 0;
+    const layoutLayer: DocumentLayer = {
+      id: generateUuid(),
+      name: labelMap[preset],
+      visible: true,
+      locked: false,
+      order: nextOrder,
+    };
+    const nextLayers = [...layers, layoutLayer];
+    const newObjs: DocumentObject[] = [];
+
+    if (preset === "grid2x2" || preset === "grid3x3") {
+      const n = preset === "grid2x2" ? 2 : 3;
+      const cw = Number((w / n).toFixed(3));
+      const ch = Number((h / n).toFixed(3));
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          newObjs.push({
+            id: generateUuid(),
+            type: "rectangle",
+            layerId: layoutLayer.id,
+            x: Number((x0 + c * cw).toFixed(3)),
+            y: Number((y0 + r * ch).toFixed(3)),
+            width: cw,
+            height: ch,
+            fill: "none",
+            stroke: strokeColor,
+            strokeWidth: sw,
+            opacity: activeOpacity,
+          });
+        }
+      }
+    } else if (preset === "symmetry") {
+      const cx = Number((x0 + w / 2).toFixed(3));
+      const cy = Number((y0 + h / 2).toFixed(3));
+      const x1 = Number((x0 + w).toFixed(3));
+      const y1 = Number((y0 + h).toFixed(3));
+      newObjs.push(
+        {
+          id: generateUuid(),
+          type: "rectangle",
+          layerId: layoutLayer.id,
+          x: x0,
+          y: y0,
+          width: w,
+          height: h,
+          fill: "none",
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        },
+        {
+          id: generateUuid(),
+          type: "line",
+          layerId: layoutLayer.id,
+          x1: cx,
+          y1: y0,
+          x2: cx,
+          y2: y1,
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        },
+        {
+          id: generateUuid(),
+          type: "line",
+          layerId: layoutLayer.id,
+          x1: x0,
+          y1: cy,
+          x2: x1,
+          y2: cy,
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        },
+        {
+          id: generateUuid(),
+          type: "line",
+          layerId: layoutLayer.id,
+          x1: x0,
+          y1: y0,
+          x2: x1,
+          y2: y1,
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        },
+        {
+          id: generateUuid(),
+          type: "line",
+          layerId: layoutLayer.id,
+          x1: x1,
+          y1: y0,
+          x2: x0,
+          y2: y1,
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        },
+      );
+    } else {
+      const cx = Number((x0 + w / 2).toFixed(3));
+      const cy = Number((y0 + h / 2).toFixed(3));
+      const maxR = Number((Math.min(w, h) / 2).toFixed(3));
+      const rings = 4;
+      for (let i = 1; i <= rings; i++) {
+        newObjs.push({
+          id: generateUuid(),
+          type: "circle",
+          layerId: layoutLayer.id,
+          cx,
+          cy,
+          radius: Number(((maxR * i) / rings).toFixed(3)),
+          fill: "none",
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        });
+      }
+      const spokes = 4;
+      for (let i = 0; i < spokes; i++) {
+        const angle = (Math.PI * i) / spokes;
+        const dx = Math.cos(angle) * maxR;
+        const dy = Math.sin(angle) * maxR;
+        newObjs.push({
+          id: generateUuid(),
+          type: "line",
+          layerId: layoutLayer.id,
+          x1: Number((cx - dx).toFixed(3)),
+          y1: Number((cy - dy).toFixed(3)),
+          x2: Number((cx + dx).toFixed(3)),
+          y2: Number((cy + dy).toFixed(3)),
+          stroke: strokeColor,
+          strokeWidth: sw,
+          opacity: activeOpacity,
+        });
+      }
+    }
+
+    const nextObjects = [...objects, ...newObjs];
+    setLayers(nextLayers);
+    setActiveLayerId(layoutLayer.id);
+    setObjects(nextObjects);
+    const entry = createHistoryEntry(
+      `${labelMap[preset]} ditambahkan`,
+      nextObjects,
+      nextLayers,
+    );
+    setHistory((prev) => [...prev.slice(0, historyIndex + 1), entry]);
+    setHistoryIndex((prev) => prev + 1);
+    clearSelection();
+  }
+
+  const autoGridPresets = [5, 10, 20, 50, 100, 200, 300];
+  const autoGridEstimatedCols = Math.max(
+    1,
+    Math.ceil(Math.max(0, width - autoGridMargin * 2) / clamp(autoGridSize, 5, 300)),
+  );
+  const autoGridEstimatedRows = Math.max(
+    1,
+    Math.ceil(Math.max(0, height - autoGridMargin * 2) / clamp(autoGridSize, 5, 300)),
+  );
+
+  const displayedFill = selectedObject
+    ? selectedObject.type === "text"
+      ? selectedObject.color
+      : (selectedObject.fill ?? (selectedObject.type === "point" ? "#202820" : "none"))
+    : activeFill;
+
+  const displayedStroke = selectedObject
+    ? (selectedObject.stroke ?? "#202820")
+    : activeStroke;
+
+  const displayedStrokeWidth = selectedObject
+    ? (selectedObject.strokeWidth ?? 0.7)
+    : activeStrokeWidth;
+
+  function applyBlendModeValue(nextMode: BlendMode) {
+    setActiveBlendMode(nextMode);
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) =>
+      editableSet.has(obj.id) ? { ...obj, blendMode: nextMode } : obj,
+    );
+    commitObjects(next, "Mode pertemuan warna diubah");
+  }
+
+  const displayedOpacity = selectedObject
+    ? (selectedObject.opacity ?? 1)
+    : activeOpacity;
+
+  const displayedBlendMode: BlendMode = selectedObject
+    ? (selectedObject.blendMode ?? "normal")
+    : activeBlendMode;
+
+  // --- Navigasi canvas: ukuran & zoom turunan (100% = 96 DPI). ---
+  const paperWidthPx = width * PIXELS_PER_MM;
+  const paperHeightPx = height * PIXELS_PER_MM;
+
+  const horizontalSlack =
+    (leftToolbarCollapsed ? 24 : 76) + (panelCollapsed ? 24 : 76) + ZOOM_VIEWPORT_SLACK_PX;
+  const verticalSlack = 48;
+
+  const fitRatio =
+    viewportSize && viewportSize.w > 0 && viewportSize.h > 0
+      ? clamp(
+          Math.min(
+            Math.max(40, viewportSize.w - horizontalSlack) / paperWidthPx,
+            Math.max(40, viewportSize.h - verticalSlack) / paperHeightPx,
+          ),
+          FIT_RATIO_MIN,
+          FIT_RATIO_MAX,
+        )
+      : 0.45;
+
+  const effectiveZoom = zoomMode === "fit" ? fitRatio : zoom;
+
+  function handleTouchStartArea(event: TouchEvent<HTMLDivElement>) {
+    if (event.touches.length !== 2) return;
+    const area = canvasAreaRef.current;
+    if (!area) return;
+
+    // Batalkan interaksi 1-jari yang sedang berjalan agar tidak menggambar garis nyasar saat mencubit
+    cancelInteraction();
+
+    const t0 = event.touches[0];
+    const t1 = event.touches[1];
+    const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    if (dist < 10) return;
+
+    const currentZoom = zoomMode === "fit" ? fitRatio : zoom;
+    pinchStateRef.current = {
+      startDist: dist,
+      startZoom: currentZoom,
+      startMidX: (t0.clientX + t1.clientX) / 2,
+      startMidY: (t0.clientY + t1.clientY) / 2,
+      startScrollLeft: area.scrollLeft,
+      startScrollTop: area.scrollTop,
+    };
+  }
+
+  function handleTouchMoveArea(event: TouchEvent<HTMLDivElement>) {
+    const pinch = pinchStateRef.current;
+    if (!pinch || event.touches.length !== 2) return;
+    const area = canvasAreaRef.current;
+    if (!area) return;
+
+    event.preventDefault();
+    const t0 = event.touches[0];
+    const t1 = event.touches[1];
+    const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const midX = (t0.clientX + t1.clientX) / 2;
+    const midY = (t0.clientY + t1.clientY) / 2;
+
+    const ratio = dist / pinch.startDist;
+    const nextZoom = clamp(Number((pinch.startZoom * ratio).toFixed(3)), 0.15, 4);
+
+    setZoomMode("manual");
+    setZoom(nextZoom);
+
+    const dx = midX - pinch.startMidX;
+    const dy = midY - pinch.startMidY;
+    area.scrollLeft = pinch.startScrollLeft - dx;
+    area.scrollTop = pinch.startScrollTop - dy;
+  }
+
+  function handleTouchEndArea(event: TouchEvent<HTMLDivElement>) {
+    if (event.touches.length < 2) {
+      pinchStateRef.current = null;
+    }
+  }
+
+  function handleZoomStep(delta: number) {
+    const base = zoomMode === "fit" ? fitRatio : zoom;
+    const next = clamp(Number((base + delta).toFixed(2)), 0.15, 4);
+    setZoomMode("manual");
+    setZoom(next);
+  }
+
+  function setAndSaveCanvasBackdrop(mode: "dark" | "light") {
+    setCanvasBackdrop(mode);
+    try {
+      window.localStorage.setItem("nirmana-canvas-backdrop", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function handleZoomFit() {
+    setZoomMode("fit");
+    setZoom(1);
+  }
+  const paperFrameWidth = Math.max(1, Math.round(paperWidthPx * effectiveZoom));
+
+  const activeBlurValues = Array.from(
+    new Set([
+      ...objects
+        .filter((o): o is Extract<DocumentObject, { type: "brush" }> => o.type === "brush" && typeof o.blur === "number" && o.blur > 0)
+        .map((o) => Number((o.blur ?? 0).toFixed(1))),
+      ...(brushPoints.length > 0 && brushMode === "shadow" && brushBlur > 0
+        ? [Number(brushBlur.toFixed(1))]
+        : []),
+    ]),
+  );
+
+  return (
+    <main className="workspace">
+      <header className="workspace-topbar">
+        <div className="workspace-brand">
+          <button className="ws-back" onClick={() => void handleWorkspaceBack()} title="Kembali">
+            <ArrowLeft size={18} />
+          </button>
+          <div>
+            <div className="ws-brand-name">NIRMANA</div>
+            <div className="ws-brand-subtitle">by Aispora</div>
+          </div>
+        </div>
+
+        <div className="ws-document-name">
+          <strong>{name}</strong>
+          <span>{width} × {height} mm</span>
+        </div>
+
+        <div className="ws-status">
+          <span className="ws-status-dot" />
+          <span>
+            {objects.length} objek · {
+              saveStatus === "saving" ? "Menyimpan..." :
+              saveStatus === "saved" ? "Tersimpan lokal" :
+              "Gagal menyimpan"
+            }
+          </span>
+          <button
+            className="ws-save"
+            title="Export gambar PNG siap cetak"
+            disabled={exportingPng}
+            onClick={() => void handleExportPng()}
+          >
+            <ImageDown size={16} />
+            {exportingPng ? "PNG..." : "PNG"}
+          </button>
+          <button
+            className="ws-save"
+            title="Export vektor SVG"
+            onClick={handleExportSvg}
+          >
+            <Download size={16} />
+            SVG
+          </button>
+          <button
+            className="ws-save"
+            title="Simpan"
+            onClick={() => void handleSave()}
+          >
+            <Save size={16} />
+            Simpan
+          </button>
+        </div>
+      </header>
+
+      <section className={`workspace-body ${panelCollapsed ? "panel-collapsed" : ""}`}>
+        {!leftToolbarCollapsed && (
+        <aside className="workspace-toolbar">
+          <div className="ws-toolbar-label">TOOLS</div>
+
+          {tools.map((tool) => {
+            const Icon = tool.icon;
+
+            return (
+              <button
+                key={tool.id}
+                className={`ws-tool ${activeTool === tool.id ? "active" : ""}`}
+                onClick={() => handleToolChange(tool.id)}
+                title={tool.label}
+                aria-label={tool.label}
+              >
+                <Icon size={19} />
+                <span>{tool.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="ws-toolbar-divider" />
+          <div className="ws-toolbar-color-dots" title="Buka Palet Warna">
+            <button
+              type="button"
+              className="ws-color-dot"
+              style={{
+                background: displayedFill === "none" ? "transparent" : displayedFill,
+              }}
+              title={`Isi: ${displayedFill}`}
+              aria-label="Warna Isi"
+              onClick={() => setActiveRightDrawer((d) => (d === "palette" ? null : "palette"))}
+            />
+            <button
+              type="button"
+              className="ws-color-dot"
+              style={{
+                background: displayedStroke === "none" ? "transparent" : displayedStroke,
+              }}
+              title={`Garis: ${displayedStroke}`}
+              aria-label="Warna Garis"
+              onClick={() => setActiveRightDrawer((d) => (d === "palette" ? null : "palette"))}
+            />
+            <button
+              type="button"
+              className="ws-color-dot"
+              style={{ background: canvasBackground }}
+              title={`Latar: ${canvasBackground}`}
+              aria-label="Warna Latar"
+              onClick={() => setActiveRightDrawer((d) => (d === "palette" ? null : "palette"))}
+            />
+          </div>
+        </aside>
+        )}
+
+        <section className="workspace-stage">
+          <div className="ws-stage-toolbar">
+            <div className="ws-stage-info">
+              <span>{paperSize}</span>
+              <span className="ws-info-separator">/</span>
+              <span>{orientation}</span>
+              <span className="ws-grid-description">BASE GRID {gridSpacing} {gridUnit.toUpperCase()}</span>
+              {mirrorMode !== "off" && (
+                <span className="ws-mirror-badge">
+                  MIRROR {mirrorMode === "quad" ? "¼" : mirrorMode === "radial8" ? "8×" : mirrorMode === "horizontal" ? "H" : "V"}
+                </span>
+              )}
+            </div>
+
+            <div className="ws-history-controls">
+              <button
+                onClick={undo}
+                disabled={!canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+              >
+                <Undo2 size={17} />
+              </button>
+              <button
+                onClick={redo}
+                disabled={!canRedo}
+                title="Redo (Ctrl+Y)"
+                aria-label="Redo"
+              >
+                <Redo2 size={17} />
+              </button>
+              <button
+                onClick={createCheckpoint}
+                title="Buat Checkpoint"
+                aria-label="Buat Checkpoint"
+              >
+                <LockKeyhole size={16} />
+              </button>
+              <button
+                onClick={() => setShowHistory((value) => !value)}
+                className={showHistory ? "active" : ""}
+                title="History Panel"
+                aria-label="History Panel"
+              >
+                <History size={17} />
+              </button>
+              <button
+                className={`ws-grid-toggle ${showGrid ? "active" : ""}`}
+                onClick={() => setShowGrid((value) => !value)}
+              >
+                <Grid3X3 size={16} />
+                Grid {showGrid ? "On" : "Off"}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="ws-left-toggle-tab"
+            title={leftToolbarCollapsed ? "Tampilkan Menu Kiri" : "Sembunyikan Menu Kiri"}
+            aria-label={leftToolbarCollapsed ? "Tampilkan Menu Kiri" : "Sembunyikan Menu Kiri"}
+            onClick={() => setLeftToolbarCollapsed((v) => !v)}
+          >
+            {leftToolbarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+
+          <div className="ws-zoom-pill" role="group" aria-label="Kontrol Zoom">
+            <button type="button" title="Perkecil (Zoom Out)" aria-label="Zoom Out" onClick={() => handleZoomStep(-0.25)}>
+              <ZoomOut size={14} />
+            </button>
+            <button type="button" className="ws-zoom-readout" title="Sesuaikan Layar (Fit)" onClick={handleZoomFit}>
+              {Math.round(effectiveZoom * 100)}%
+            </button>
+            <button type="button" title="Perbesar (Zoom In)" aria-label="Zoom In" onClick={() => handleZoomStep(0.25)}>
+              <ZoomIn size={14} />
+            </button>
+            <button type="button" title="Fit ke Layar" aria-label="Fit" onClick={handleZoomFit}>
+              <Maximize2 size={13} />
+            </button>
+            <span className="ws-zoom-sep" aria-hidden="true" />
+            <button
+              type="button"
+              title={canvasBackdrop === "dark" ? "Meja Kanvas Terang (Light)" : "Meja Kanvas Gelap (Dark)"}
+              aria-label="Ganti Tema Meja Kanvas"
+              onClick={() => setAndSaveCanvasBackdrop(canvasBackdrop === "dark" ? "light" : "dark")}
+            >
+              {canvasBackdrop === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="ws-panel-toggle-tab"
+            title={panelCollapsed ? "Tampilkan Menu Kanan" : "Focus Mode (Sembunyikan Menu)"}
+            aria-label={panelCollapsed ? "Tampilkan Menu Kanan" : "Focus Mode"}
+            onClick={() => {
+              setPanelCollapsed((v) => {
+                if (!v) setActiveRightDrawer(null);
+                return !v;
+              });
+            }}
+          >
+            {panelCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+          </button>
+
+          <div className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""}`} ref={canvasAreaRef} onTouchStart={handleTouchStartArea} onTouchMove={handleTouchMoveArea} onTouchEnd={handleTouchEndArea} onTouchCancel={handleTouchEndArea}>
+            <div
+              ref={frameRef}
+              className="ws-paper-frame"
+              style={
+                {
+                  "--paper-aspect":
+                    width > 0 && height > 0 ? width / height : 0.7071,
+                  width: `${paperFrameWidth}px`,
+                } as CSSProperties
+              }
+            >
+              <svg
+                style={{ isolation: "isolate" }}
+                className={`ws-paper ${activeTool === "point" || activeTool === "line" || activeTool === "polygon" || activeTool === "arc" || activeTool === "text" || activeTool === "fill" || activeTool === "brush" ? "drawing-mode" : ""} ${activeTool === "hand" ? (isPanning ? "pan-mode is-panning" : "pan-mode") : ""}`}
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox={`0 0 ${width} ${height}`}
+                role="img"
+                aria-label={`Lembar kerja ${paperSize}, ${width} kali ${height} milimeter`}
+                onClick={handleCanvasClick}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={cancelInteraction}
+              >
+                <defs>
+                  {activeBlurValues.map((b) => (
+                    <filter
+                      key={b}
+                      id={getBlurFilterId(b)}
+                      x="-30%"
+                      y="-30%"
+                      width="160%"
+                      height="160%"
+                    >
+                      <feGaussianBlur stdDeviation={b} />
+                    </filter>
+                  ))}
+                  <pattern
+                    id="nirmana-grid"
+                    width={gridSpacingMm}
+                    height={gridSpacingMm}
+                    patternUnits="userSpaceOnUse"
+                  >
+                    <path
+                      d={`M ${gridSpacingMm} 0 L 0 0 0 ${gridSpacingMm}`}
+                      fill="none"
+                      stroke="#dce2df"
+                      strokeWidth="0.25"
+                    />
+                  </pattern>
+                </defs>
+
+                <rect width={width} height={height} fill={canvasBackground} />
+                {refImageUrl && refImageVisible && (
+                  <image
+                    href={refImageUrl}
+                    x={0}
+                    y={0}
+                    width={width}
+                    height={height}
+                    preserveAspectRatio="xMidYMid meet"
+                    opacity={refImageOpacity}
+                    pointerEvents="none"
+                  />
+                )}
+
+                {showGrid && (
+                  <rect
+                    width={width}
+                    height={height}
+                    fill="url(#nirmana-grid)"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {mirrorMode !== "off" && (
+                  <g pointerEvents="none" className="ws-mirror-guides">
+                    {(mirrorMode === "horizontal" ||
+                      mirrorMode === "quad" ||
+                      mirrorMode === "radial8") && (
+                      <line
+                        x1={width / 2}
+                        y1={0}
+                        x2={width / 2}
+                        y2={height}
+                        stroke="#38bdf8"
+                        strokeWidth="0.45"
+                        strokeDasharray="3 2"
+                        opacity="0.75"
+                      />
+                    )}
+                    {(mirrorMode === "vertical" ||
+                      mirrorMode === "quad" ||
+                      mirrorMode === "radial8") && (
+                      <line
+                        x1={0}
+                        y1={height / 2}
+                        x2={width}
+                        y2={height / 2}
+                        stroke="#38bdf8"
+                        strokeWidth="0.45"
+                        strokeDasharray="3 2"
+                        opacity="0.75"
+                      />
+                    )}
+                    {mirrorMode === "radial8" && (
+                      <>
+                        <line
+                          x1={width / 2 - Math.max(width, height)}
+                          y1={height / 2 - Math.max(width, height)}
+                          x2={width / 2 + Math.max(width, height)}
+                          y2={height / 2 + Math.max(width, height)}
+                          stroke="#38bdf8"
+                          strokeWidth="0.35"
+                          strokeDasharray="2 3"
+                          opacity="0.55"
+                        />
+                        <line
+                          x1={width / 2 + Math.max(width, height)}
+                          y1={height / 2 - Math.max(width, height)}
+                          x2={width / 2 - Math.max(width, height)}
+                          y2={height / 2 + Math.max(width, height)}
+                          stroke="#38bdf8"
+                          strokeWidth="0.35"
+                          strokeDasharray="2 3"
+                          opacity="0.55"
+                        />
+                      </>
+                    )}
+                    <circle
+                      cx={width / 2}
+                      cy={height / 2}
+                      r="1.4"
+                      fill="#38bdf8"
+                      opacity="0.85"
+                    />
+                  </g>
+                )}
+
+                {marquee && (
+                  <rect
+                    x={Math.min(marquee.start.x, marquee.current.x)}
+                    y={Math.min(marquee.start.y, marquee.current.y)}
+                    width={Math.abs(marquee.current.x - marquee.start.x)}
+                    height={Math.abs(marquee.current.y - marquee.start.y)}
+                    fill="rgba(139,189,69,0.08)"
+                    stroke="#8bbd45"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 1"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {pendingTapBounds && (
+                  <rect
+                    x={pendingTapBounds.minX}
+                    y={pendingTapBounds.minY}
+                    width={pendingTapBounds.maxX - pendingTapBounds.minX}
+                    height={pendingTapBounds.maxY - pendingTapBounds.minY}
+                    fill="none"
+                    stroke="#a4d65e"
+                    strokeWidth="0.8"
+                    strokeDasharray="2 1"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {CANVAS_ROTATION_ENABLED && rotationHandleBounds && activeTool === "select" && (
+                  <g
+                    onPointerDown={handleRotateStart}
+                    style={{ cursor: "grab" }}
+                  >
+                    <line
+                      x1={(rotationHandleBounds.minX + rotationHandleBounds.maxX) / 2}
+                      y1={rotationHandleBounds.minY}
+                      x2={(rotationHandleBounds.minX + rotationHandleBounds.maxX) / 2}
+                      y2={rotationHandleBounds.minY - 20}
+                      stroke="#8bbd45"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1"
+                      pointerEvents="none"
+                    />
+                    <circle
+                      cx={(rotationHandleBounds.minX + rotationHandleBounds.maxX) / 2}
+                      cy={rotationHandleBounds.minY - 24}
+                      r="12"
+                      fill="transparent"
+                      pointerEvents="all"
+                    />
+                    <circle
+                      cx={(rotationHandleBounds.minX + rotationHandleBounds.maxX) / 2}
+                      cy={rotationHandleBounds.minY - 24}
+                      r="6"
+                      fill="#ffffff"
+                      stroke="#8bbd45"
+                      strokeWidth="1.5"
+                      pointerEvents="none"
+                    />
+                    <circle
+                      cx={(rotationHandleBounds.minX + rotationHandleBounds.maxX) / 2}
+                      cy={rotationHandleBounds.minY - 24}
+                      r="2"
+                      fill="#8bbd45"
+                      pointerEvents="none"
+                    />
+                  </g>
+                )}
+
+                {objects
+                .filter((object) => layers.some((layer) =>
+                  layer.id === object.layerId && layer.visible,
+                ))
+                .sort((a, b) => {
+                  const layerA = layers.find((layer) => layer.id === a.layerId)?.order ?? 0;
+                  const layerB = layers.find((layer) => layer.id === b.layerId)?.order ?? 0;
+                  return layerA - layerB;
+                })
+                .map((object) => {
+                  const selected = selectedIds.includes(object.id);
+                  const preview = rotationPreview
+                    ? rotationPreview.find((item) => item.id === object.id)
+                    : undefined;
+                  const rotation = preview ? preview.rotation : getRotation(object);
+                  const pivot = preview
+                    ? { x: preview.pivotX, y: preview.pivotY }
+                    : getPivot(object);
+                  const transform = `rotate(${rotation} ${pivot.x} ${pivot.y})`;
+                  const blendStyle: CSSProperties | undefined =
+                    object.blendMode && object.blendMode !== "normal"
+                      ? { mixBlendMode: object.blendMode }
+                      : undefined;
+
+                  if (object.type === "point") {
+                    const pSize = object.size ?? 1.5;
+                    const pFill = selected
+                      ? "#8bbd45"
+                      : object.fill && object.fill !== "none"
+                        ? object.fill
+                        : "#202820";
+                    const pPath = getPointShapePath(
+                      object.x,
+                      object.y,
+                      pSize,
+                      object.shape,
+                    );
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <circle
+                            cx={object.x}
+                            cy={object.y}
+                            r={pSize + 2}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="0.8"
+                          />
+                        )}
+                        {pPath ? (
+                          <path
+                            d={pPath}
+                            fill={pFill}
+                            opacity={object.opacity ?? 1}
+                          />
+                        ) : (
+                          <circle
+                            cx={object.x}
+                            cy={object.y}
+                            r={pSize}
+                            fill={pFill}
+                            opacity={object.opacity ?? 1}
+                          />
+                        )}
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "brush") {
+                    const d = getSmoothBrushPath(object.points);
+                    if (!d) return null;
+                    const bBlur =
+                      typeof object.blur === "number" && object.blur > 0
+                        ? Number(object.blur.toFixed(1))
+                        : 0;
+                    const filterUrl =
+                      bBlur > 0 ? `url(#${getBlurFilterId(bBlur)})` : undefined;
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <path
+                            d={d}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth={object.strokeWidth + 1.8}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            opacity={0.55}
+                          />
+                        )}
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={object.stroke && object.stroke !== "none" ? object.stroke : "#202820"}
+                          strokeWidth={object.strokeWidth}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          filter={filterUrl}
+                          opacity={object.opacity ?? 1}
+                        />
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "rectangle") {
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <rect
+                            x={object.x}
+                            y={object.y}
+                            width={object.width}
+                            height={object.height}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="2.5"
+                          />
+                        )}
+                        <rect
+                          x={object.x}
+                          y={object.y}
+                          width={object.width}
+                          height={object.height}
+                          fill={object.fill ?? "none"}
+                          stroke={
+                            object.stroke === "none" &&
+                            object.fill &&
+                            object.fill !== "none"
+                              ? object.fill
+                              : (object.stroke ?? "#202820")
+                          }
+                          strokeWidth={
+                            object.stroke === "none" &&
+                            object.fill &&
+                            object.fill !== "none"
+                              ? 0.18
+                              : (object.strokeWidth ?? 0.7)
+                          }
+                          opacity={object.opacity ?? 1}
+                        />
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "polygon") {
+                    const polygonPointsText = object.points
+                      .map((point) => `${point.x},${point.y}`)
+                      .join(" ");
+
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <polygon
+                            points={polygonPointsText}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="2.5"
+                            strokeLinejoin="round"
+                          />
+                        )}
+                        <polygon
+                          points={polygonPointsText}
+                          fill={object.fill ?? "none"}
+                          stroke={
+                            object.stroke === "none" &&
+                            object.fill &&
+                            object.fill !== "none"
+                              ? object.fill
+                              : (object.stroke ?? "#202820")
+                          }
+                          strokeWidth={
+                            object.stroke === "none" &&
+                            object.fill &&
+                            object.fill !== "none"
+                              ? 0.22
+                              : (object.strokeWidth ?? 0.7)
+                          }
+                          strokeLinejoin="round"
+                          opacity={object.opacity ?? 1}
+                        />
+                        {selected && object.points.map((point, index) => (
+                          <circle
+                            key={index}
+                            cx={point.x}
+                            cy={point.y}
+                            r="1.8"
+                            fill="#8bbd45"
+                          />
+                        ))}
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "circle") {
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <circle
+                            cx={object.cx}
+                            cy={object.cy}
+                            r={object.radius}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="2.5"
+                          />
+                        )}
+                        <circle
+                          cx={object.cx}
+                          cy={object.cy}
+                          r={object.radius}
+                          fill={object.fill ?? "none"}
+                          stroke={object.stroke ?? "#202820"}
+                          strokeWidth={object.strokeWidth ?? 0.7}
+                          opacity={object.opacity ?? 1}
+                        />
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "arc") {
+                    const arcPath = getArcPath(
+                      { x: object.x1, y: object.y1 },
+                      { x: object.xm, y: object.ym },
+                      { x: object.x2, y: object.y2 },
+                    );
+
+                    if (!arcPath) return null;
+
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <path
+                            d={arcPath}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="2.5"
+                            strokeLinecap="round"
+                          />
+                        )}
+                        <path
+                          d={arcPath}
+                          fill={object.fill ?? "none"}
+                          stroke={object.stroke ?? "#202820"}
+                          strokeWidth={object.strokeWidth ?? 0.7}
+                          strokeLinecap="round"
+                          opacity={object.opacity ?? 1}
+                        />
+                        {selected && (
+                          <>
+                            <circle cx={object.x1} cy={object.y1} r="1.8" fill="#8bbd45" />
+                            <circle cx={object.xm} cy={object.ym} r="1.8" fill="#8bbd45" />
+                            <circle cx={object.x2} cy={object.y2} r="1.8" fill="#8bbd45" />
+                          </>
+                        )}
+                      </g>
+                    );
+                  }
+
+                  if (object.type === "text") {
+                    const textWidth = object.content.length * object.fontSize * 0.6;
+
+                    return (
+                      <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                        {selected && (
+                          <rect
+                            x={object.x}
+                            y={object.y - object.fontSize}
+                            width={textWidth}
+                            height={object.fontSize * 1.2}
+                            fill="none"
+                            stroke="#8bbd45"
+                            strokeWidth="0.8"
+                            strokeDasharray="2 1"
+                          />
+                        )}
+                        <text
+                          x={object.x}
+                          y={object.y}
+                          fontSize={object.fontSize}
+                          fill={object.color}
+                          opacity={object.opacity ?? 1}
+                          fontFamily="'DM Sans', sans-serif"
+                        >
+                          {object.content}
+                        </text>
+                      </g>
+                    );
+                  }
+
+                  return (
+                    <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                      {selected && (
+                        <line
+                          x1={object.x1}
+                          y1={object.y1}
+                          x2={object.x2}
+                          y2={object.y2}
+                          stroke="#8bbd45"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                        />
+                      )}
+                      <line
+                        x1={object.x1}
+                        y1={object.y1}
+                        x2={object.x2}
+                        y2={object.y2}
+                        stroke={object.stroke ?? "#202820"}
+                        strokeWidth={object.strokeWidth ?? 0.7}
+                        strokeLinecap="round"
+                        opacity={object.opacity ?? 1}
+                      />
+                      {selected && (
+                        <>
+                          <circle cx={object.x1} cy={object.y1} r="1.8" fill="#8bbd45" />
+                          <circle cx={object.x2} cy={object.y2} r="1.8" fill="#8bbd45" />
+                        </>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {brushPoints.length > 0 && (
+                  <g
+                    pointerEvents="none"
+                    style={
+                      activeBlendMode !== "normal"
+                        ? { mixBlendMode: activeBlendMode }
+                        : undefined
+                    }
+                  >
+                    <path
+                      d={getSmoothBrushPath(brushPoints)}
+                      fill="none"
+                      stroke={brushColor}
+                      strokeWidth={brushSize}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      filter={
+                        brushMode === "shadow" && brushBlur > 0
+                          ? `url(#${getBlurFilterId(Number(brushBlur.toFixed(1)))})`
+                          : undefined
+                      }
+                      opacity={activeOpacity}
+                    />
+                  </g>
+                )}
+
+                {polygonPoints.length > 0 && polygonPreview && (
+                  <g pointerEvents="none">
+                    <polyline
+                      points={[
+                        ...polygonPoints,
+                        polygonPreview,
+                      ].map((point) => `${point.x},${point.y}`).join(" ")}
+                      fill="none"
+                      stroke="#8bbd45"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1"
+                      strokeLinejoin="round"
+                    />
+                    {polygonPoints.length >= 2 && (
+                      <line
+                        x1={polygonPreview.x}
+                        y1={polygonPreview.y}
+                        x2={polygonPoints[0].x}
+                        y2={polygonPoints[0].y}
+                        stroke="#8bbd45"
+                        strokeWidth="0.7"
+                        strokeDasharray="2 1"
+                      />
+                    )}
+                    {polygonPoints.map((point, index) => (
+                      <circle
+                        key={index}
+                        cx={point.x}
+                        cy={point.y}
+                        r="1.5"
+                        fill="#8bbd45"
+                      />
+                    ))}
+                    <circle
+                      cx={polygonPreview.x}
+                      cy={polygonPreview.y}
+                      r="1.2"
+                      fill="#8bbd45"
+                    />
+                  </g>
+                )}
+
+                {lineStart && linePreview && (
+                  <>
+                    <circle cx={lineStart.x} cy={lineStart.y} r="1.5" fill="#8bbd45" />
+                    <line
+                      x1={lineStart.x}
+                      y1={lineStart.y}
+                      x2={linePreview.x}
+                      y2={linePreview.y}
+                      stroke="#8bbd45"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1"
+                    />
+                    <circle cx={linePreview.x} cy={linePreview.y} r="1.2" fill="#8bbd45" />
+                  </>
+                )}
+
+                {activeTool === "arc" && arcStart && arcPreview && !arcEnd && (
+                  <>
+                    <circle cx={arcStart.x} cy={arcStart.y} r="1.5" fill="#8bbd45" />
+                    <line
+                      x1={arcStart.x}
+                      y1={arcStart.y}
+                      x2={arcPreview.x}
+                      y2={arcPreview.y}
+                      stroke="#8bbd45"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1"
+                    />
+                    <circle cx={arcPreview.x} cy={arcPreview.y} r="1.2" fill="#8bbd45" />
+                  </>
+                )}
+
+                {activeTool === "arc" && arcPreviewPath && arcStart && arcEnd && arcPreview && (
+                  <>
+                    <path
+                      d={arcPreviewPath}
+                      fill="none"
+                      stroke="#8bbd45"
+                      strokeWidth="0.7"
+                      strokeDasharray="2 1"
+                    />
+                    <circle cx={arcStart.x} cy={arcStart.y} r="1.5" fill="#8bbd45" />
+                    <circle cx={arcEnd.x} cy={arcEnd.y} r="1.5" fill="#8bbd45" />
+                    <circle cx={arcPreview.x} cy={arcPreview.y} r="1.2" fill="#8bbd45" />
+                  </>
+                )}
+
+                {shapeStart && shapePreview && activeTool === "rectangle" && (
+                  <rect
+                    x={Math.min(shapeStart.x, shapePreview.x)}
+                    y={Math.min(shapeStart.y, shapePreview.y)}
+                    width={Math.abs(shapePreview.x - shapeStart.x)}
+                    height={Math.abs(shapePreview.y - shapeStart.y)}
+                    fill="rgba(139,189,69,0.08)"
+                    stroke="#8bbd45"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 1"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {shapeStart && shapePreview && activeTool === "circle" && (
+                  <circle
+                    cx={shapeStart.x}
+                    cy={shapeStart.y}
+                    r={Math.hypot(
+                      shapePreview.x - shapeStart.x,
+                      shapePreview.y - shapeStart.y,
+                    )}
+                    fill="rgba(139,189,69,0.08)"
+                    stroke="#8bbd45"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 1"
+                    pointerEvents="none"
+                  />
+                )}
+              </svg>
+            </div>
+          </div>
+
+          <footer className="ws-bottom-bar">
+            <span>{width} × {height} mm</span>
+            <span>{objects.length} objek · {currentLayer?.name ?? "No Layer"} · {activeTool.toUpperCase()}</span>
+          </footer>
+        </section>
+
+        {!panelCollapsed && (
+          <nav className="ws-right-rail" aria-label="Menu Properti">
+            {([
+              { id: "layout", label: "Layout", icon: LayoutGrid },
+              { id: "grid", label: "Grid", icon: Grid3X3 },
+              { id: "palette", label: "Palet", icon: Palette },
+              { id: "brush", label: "Kuas", icon: Sparkles },
+              { id: "layers", label: "Layers", icon: LayersIcon },
+              { id: "inspector", label: "Objek", icon: SlidersHorizontal },
+              { id: "document", label: "Info", icon: FileText },
+            ] as const).map((item) => {
+              const Icon = item.icon;
+              const isActive = activeRightDrawer === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`ws-rail-btn ${isActive ? "active" : ""}`}
+                  title={item.label}
+                  aria-label={item.label}
+                  onClick={() =>
+                    setActiveRightDrawer((prev) =>
+                      prev === item.id ? null : item.id,
+                    )
+                  }
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        <aside className={`workspace-properties ws-floating-drawer ${activeRightDrawer ? "is-open" : ""}`}>
+          <div className="ws-drawer-topbar">
+            <span className="ws-panel-heading">
+              {activeRightDrawer === "layout"
+                ? "LAYOUT & KOMPOSISI"
+                : activeRightDrawer === "grid"
+                  ? "GRID & AUTO GRID"
+                  : activeRightDrawer === "palette"
+                    ? "PALET WARNA"
+                    : activeRightDrawer === "brush"
+                      ? "KUAS, SHADOW 3D & TITIK"
+                      : activeRightDrawer === "layers"
+                        ? "LAYERS"
+                        : activeRightDrawer === "inspector"
+                          ? "INSPECTOR & HISTORY"
+                          : "DOKUMEN"}
+            </span>
+            <button
+              type="button"
+              className="ws-drawer-close"
+              title="Tutup panel"
+              aria-label="Tutup panel"
+              onClick={() => setActiveRightDrawer(null)}
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {activeRightDrawer === "brush" && (
+            <section className="ws-property-section ws-brush-panel">
+              <div className="ws-layout-body">
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Mode Kuas (Tool Brush)</span>
+                  <div className="ws-layout-segmented">
+                    <button
+                      type="button"
+                      className={brushMode === "solid" ? "active" : ""}
+                      onClick={() => {
+                        setBrushMode("solid");
+                        setActiveTool("brush");
+                      }}
+                    >
+                      Pena Solid
+                    </button>
+                    <button
+                      type="button"
+                      className={brushMode === "shadow" ? "active" : ""}
+                      onClick={() => {
+                        setBrushMode("shadow");
+                        setActiveTool("brush");
+                      }}
+                    >
+                      Shadow 3D
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <div className="ws-autogrid-header">
+                    <span>Warna Kuas / Shadow</span>
+                    <label className="ws-palette-custom-picker">
+                      <input
+                        type="color"
+                        value={brushColor}
+                        onChange={(e) => setBrushColor(e.currentTarget.value)}
+                      />
+                      <span>{brushColor.toUpperCase()}</span>
+                    </label>
+                  </div>
+                  <div className="ws-shadow-presets">
+                    {["#000000", "#1a1a1a", "#4d4d4d", "#1e3a8a", "#7f1d1d", "#14532d", "#ffffff"].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        className={`ws-shadow-dot ${brushColor.toLowerCase() === hex ? "active" : ""}`}
+                        style={{ background: hex }}
+                        title={hex}
+                        onClick={() => setBrushColor(hex)}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <div className="ws-autogrid-header">
+                    <span>Ukuran Kuas</span>
+                    <strong>{brushSize} mm</strong>
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={1}
+                    max={20}
+                    step={0.5}
+                    value={brushSize}
+                    onChange={(e) => setBrushSize(Number(e.currentTarget.value))}
+                  />
+                </div>
+
+                {brushMode === "shadow" && (
+                  <div className="ws-layout-group">
+                    <div className="ws-autogrid-header">
+                      <span>Kelembutan Shadow (Blur)</span>
+                      <strong>{brushBlur} mm</strong>
+                    </div>
+                    <input
+                      type="range"
+                      className="ws-autogrid-slider"
+                      min={0.5}
+                      max={10}
+                      step={0.5}
+                      value={brushBlur}
+                      onChange={(e) => setBrushBlur(Number(e.currentTarget.value))}
+                    />
+                  </div>
+                )}
+
+                <div className="ws-layout-group">
+                  <div className="ws-autogrid-header">
+                    <span>Opasitas Kuas / Shadow</span>
+                    <strong>{Math.round(activeOpacity * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={Math.round(activeOpacity * 100)}
+                    onChange={(e) => setActiveOpacity(Number(e.currentTarget.value) / 100)}
+                  />
+                </div>
+
+                <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>Model Titik (Ilusi Optik)</span>
+                    <strong>{pointSize} mm</strong>
+                  </div>
+                  <div className="ws-point-shapes-grid">
+                    {([
+                      { id: "star4", label: "Bintang 4", glyph: "✦" },
+                      { id: "circle", label: "Bulat", glyph: "●" },
+                      { id: "diamond", label: "Diamond", glyph: "◆" },
+                      { id: "plus", label: "Plus", glyph: "✚" },
+                      { id: "square", label: "Kotak", glyph: "■" },
+                    ] as const).map((shape) => (
+                      <button
+                        key={shape.id}
+                        type="button"
+                        className={`ws-point-shape-btn ${pointShape === shape.id ? "active" : ""}`}
+                        onClick={() => {
+                          setPointShape(shape.id);
+                          setActiveTool("point");
+                        }}
+                        title={shape.label}
+                      >
+                        <span className="ws-point-glyph">{shape.glyph}</span>
+                        <span>{shape.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={0.8}
+                    max={10}
+                    step={0.2}
+                    value={pointSize}
+                    onChange={(e) => setPointSize(Number(e.currentTarget.value))}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
+          <div className={activeRightDrawer === "document" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible">
+            <details open>
+
+            <summary><span>Document</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+            <div className="ws-property"><span>Nama</span><strong>{name}</strong></div>
+            <div className="ws-property"><span>Ukuran</span><strong>{paperSize}</strong></div>
+            <div className="ws-property"><span>Orientasi</span><strong>{orientation}</strong></div>
+            <div className="ws-property"><span>Lebar</span><strong>{width} mm</strong></div>
+            <div className="ws-property"><span>Tinggi</span><strong>{height} mm</strong></div>
+          </div>
+            </details>
+          </section>
+
+          </div>
+          <div className={activeRightDrawer === "layout" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible ws-layout-panel">
+            <details open>
+              <summary><span>Layout</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content ws-layout-body">
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Meja Kerja Kanvas</span>
+                  <div className="ws-layout-segmented">
+                    <button
+                      type="button"
+                      className={canvasBackdrop === "dark" ? "active" : ""}
+                      onClick={() => setAndSaveCanvasBackdrop("dark")}
+                    >
+                      Dark
+                    </button>
+                    <button
+                      type="button"
+                      className={canvasBackdrop === "light" ? "active" : ""}
+                      onClick={() => setAndSaveCanvasBackdrop("light")}
+                    >
+                      Light
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Orientasi</span>
+                  <div className="ws-layout-segmented">
+                    <button
+                      type="button"
+                      className={orientation === "portrait" ? "active" : ""}
+                      onClick={() => handleChangeOrientation("portrait")}
+                    >
+                      Portrait
+                    </button>
+                    <button
+                      type="button"
+                      className={orientation === "landscape" ? "active" : ""}
+                      onClick={() => handleChangeOrientation("landscape")}
+                    >
+                      Landscape
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Ukuran Kertas</span>
+                  <div className="ws-layout-segmented">
+                    <button
+                      type="button"
+                      className={paperSize === "A4" ? "active" : ""}
+                      onClick={() => handleChangePaperSize("A4")}
+                    >
+                      A4
+                    </button>
+                    <button
+                      type="button"
+                      className={paperSize === "A3" ? "active" : ""}
+                      onClick={() => handleChangePaperSize("A3")}
+                    >
+                      A3
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <div className="ws-autogrid-header">
+                    <span>Margin Komposisi</span>
+                    <strong>{layoutMargin} mm</strong>
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={0}
+                    max={50}
+                    step={1}
+                    value={layoutMargin}
+                    onChange={(e) => setLayoutMargin(Number(e.currentTarget.value))}
+                  />
+                </div>
+
+                <div className="ws-layout-group">
+                  <div className="ws-autogrid-header">
+                    <span>Live Mirror (Simetri Langsung)</span>
+                    <strong>{mirrorMode === "off" ? "Off" : mirrorMode === "quad" ? "¼ Kuadran" : mirrorMode === "radial8" ? "8× Mandala" : mirrorMode === "horizontal" ? "½ H" : "½ V"}</strong>
+                  </div>
+                  <div className="ws-mirror-grid">
+                    {([
+                      { id: "off", label: "Off" },
+                      { id: "horizontal", label: "½ Kiri-Kanan" },
+                      { id: "vertical", label: "½ Atas-Bawah" },
+                      { id: "quad", label: "¼ Kuadran" },
+                      { id: "radial8", label: "⅛ Radial 8×" },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`ws-autogrid-preset-btn ${mirrorMode === m.id ? "active" : ""}`}
+                        onClick={() => setMirrorMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Preset Komposisi</span>
+                  <div className="ws-layout-presets">
+                    <button type="button" className="ws-layout-preset-card" onClick={() => applyCompositionPreset("grid2x2")}>
+                      <span className="ws-preset-icon">⊞</span>
+                      <span>2×2 Grid</span>
+                    </button>
+                    <button type="button" className="ws-layout-preset-card" onClick={() => applyCompositionPreset("grid3x3")}>
+                      <span className="ws-preset-icon">▦</span>
+                      <span>3×3 Grid</span>
+                    </button>
+                    <button type="button" className="ws-layout-preset-card" onClick={() => applyCompositionPreset("symmetry")}>
+                      <span className="ws-preset-icon">⧖</span>
+                      <span>Simetri</span>
+                    </button>
+                    <button type="button" className="ws-layout-preset-card" onClick={() => applyCompositionPreset("radial")}>
+                      <span className="ws-preset-icon">◎</span>
+                      <span>Radial</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>Gambar Referensi (Tracing)</span>
+                    <strong>{refImageUrl ? `${Math.round(refImageOpacity * 100)}%` : "Kosong"}</strong>
+                  </div>
+                  <input
+                    ref={refImageInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    style={{ display: "none" }}
+                    onChange={handleImportRefImage}
+                  />
+                  <button
+                    type="button"
+                    className="ws-autogrid-btn"
+                    onClick={() => refImageInputRef.current?.click()}
+                  >
+                    {refImageUrl ? "Ganti Gambar Referensi" : "+ Import Gambar (PNG / JPG)"}
+                  </button>
+                  {refImageUrl && (
+                    <>
+                      <div className="ws-autogrid-meta">{refImageName}</div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={Math.round(refImageOpacity * 100)}
+                        onChange={(e) => setRefImageOpacity(Number(e.currentTarget.value) / 100)}
+                      />
+                      <div className="ws-layout-segmented">
+                        <button
+                          type="button"
+                          className={refImageVisible ? "active" : ""}
+                          onClick={() => setRefImageVisible((v) => !v)}
+                        >
+                          {refImageVisible ? "Tampil" : "Sembunyi"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearRefImage}
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="ws-autogrid-btn"
+                  disabled={exportingPng}
+                  onClick={() => void handleExportFramedPng()}
+                >
+                  {exportingPng ? "Membuat Bingkai..." : "Export PNG + Bingkai Pameran"}
+                </button>
+
+                <button
+                  type="button"
+                  className="ws-autogrid-toggle-stroke-btn"
+                  onClick={() => setPanelCollapsed(true)}
+                >
+                  Masuk Focus Mode (Kanvas Penuh)
+                </button>
+              </div>
+            </details>
+          </section>
+
+          </div>
+          <div className={activeRightDrawer === "document" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible">
+            <details open>
+
+            <summary><span>Drawing Engine</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+            <div className="ws-property"><span>Base Grid</span><strong>{gridSpacing} {gridUnit}</strong></div>
+            <div className="ws-property"><span>Line mode</span><strong>{snapEnabled ? "Octilinear (snap)" : "Free"}</strong></div>
+            <div className="ws-property"><span>Objek</span><strong>{objects.length}</strong></div>
+            <div className="ws-property"><span>Tool aktif</span><strong>{activeTool}</strong></div>
+          </div>
+            </details>
+          </section>
+
+          </div>
+          <div className={activeRightDrawer === "grid" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible">
+            <details open>
+
+            <summary><span>Grid</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+                <label className="ws-property ws-property-toggle">
+                  <span>Tampilkan Grid</span>
+                  <input
+                    type="checkbox"
+                    checked={showGrid}
+                    onChange={(e) => setShowGrid(e.currentTarget.checked)}
+                  />
+                </label>
+                <label className="ws-property ws-property-toggle">
+                  <span>Snap to Grid</span>
+                  <input
+                    type="checkbox"
+                    checked={snapEnabled}
+                    onChange={(e) => setSnapEnabled(e.currentTarget.checked)}
+                  />
+                </label>
+                <label className="ws-property ws-property-edit">
+                  <span>Jarak Grid ({gridUnit})</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    value={gridSpacing}
+                    key={`gs-${gridUnit}`}
+                    onChange={(e) => handleGridSpacingChange(e.currentTarget.value)}
+                  />
+                </label>
+                <div className="ws-property">
+                  <span>Satuan</span>
+                  <select
+                    value={gridUnit}
+                    onChange={(e) => handleGridUnitChange(e.currentTarget.value as "mm" | "cm")}
+                  >
+                    <option value="mm">mm</option>
+                    <option value="cm">cm</option>
+                  </select>
+                </div>
+
+                <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>Auto Grid (Garis Nyata)</span>
+                    <strong>{autoGridSize} mm</strong>
+                  </div>
+
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={5}
+                    max={300}
+                    step={1}
+                    value={autoGridSize}
+                    onChange={(e) => setAutoGridSize(Number(e.currentTarget.value))}
+                  />
+
+                  <div className="ws-autogrid-presets">
+                    {autoGridPresets.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={`ws-autogrid-preset-btn ${autoGridSize === preset ? "active" : ""}`}
+                        onClick={() => setAutoGridSize(preset)}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+
+                  <label className="ws-property ws-property-edit">
+                    <span>Ukuran (5–300 mm)</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={300}
+                      step={1}
+                      value={autoGridSize}
+                      onChange={(e) => {
+                        const v = Number(e.currentTarget.value);
+                        if (Number.isFinite(v)) {
+                          setAutoGridSize(clamp(v, 5, 300));
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <label className="ws-property ws-property-edit">
+                    <span>Margin Tepi (mm)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.max(0, Math.floor(Math.min(width, height) / 2) - 1)}
+                      step={1}
+                      value={autoGridMargin}
+                      onChange={(e) => {
+                        const v = Number(e.currentTarget.value);
+                        if (Number.isFinite(v) && v >= 0) {
+                          setAutoGridMargin(v);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <label className="ws-property ws-property-toggle">
+                    <span>Buat di Layer Baru</span>
+                    <input
+                      type="checkbox"
+                      checked={autoGridNewLayer}
+                      onChange={(e) => setAutoGridNewLayer(e.currentTarget.checked)}
+                    />
+                  </label>
+
+                  <div className="ws-autogrid-meta">
+                    Estimasi {autoGridEstimatedCols} × {autoGridEstimatedRows} kotak · tap langsung untuk pilih/warnai
+                  </div>
+
+                  <button
+                    type="button"
+                    className="ws-autogrid-btn"
+                    disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
+                    onClick={generateAutoGrid}
+                  >
+                    + Buat Auto Grid ({autoGridSize} mm)
+                  </button>
+
+                  {editableStrokeObjects.length > 0 && (
+                    <button
+                      type="button"
+                      className="ws-autogrid-toggle-stroke-btn"
+                      onClick={toggleAllOutlines}
+                    >
+                      {hasVisibleOutlines
+                        ? "Sembunyikan Semua Garis"
+                        : "Tampilkan Semua Garis"}
+                    </button>
+                  )}
+                </div>
+          </div>
+            </details>
+          </section>
+
+          </div>
+          <div className={activeRightDrawer === "palette" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <ColorPalettePanel
+            activeFill={displayedFill}
+            activeStroke={displayedStroke}
+            activeStrokeWidth={displayedStrokeWidth}
+            activeOpacity={displayedOpacity}
+            activeBlendMode={displayedBlendMode}
+            canvasBackground={canvasBackground}
+            selectedCount={selectedIds.length}
+            disabled={selectedIds.length > 0 && getEditableSelectedIds().length === 0}
+            onApplyFill={applyFillColor}
+            onApplyStroke={applyStrokeColor}
+            onApplyStrokeWidth={applyStrokeWidthValue}
+            onApplyOpacity={applyOpacityValue}
+            onApplyBlendMode={applyBlendModeValue}
+            onApplyBackground={setCanvasBackground}
+            eyedropperActive={activeTool === "eyedropper"}
+            onToggleEyedropper={() =>
+              setActiveTool((t) => (t === "eyedropper" ? "select" : "eyedropper"))
+            }
+          />
+
+          </div>
+          <div className={activeRightDrawer === "layers" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible ws-layer-panel">
+            <details open>
+              <summary><span>Layers ({layers.length})</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+                <button className="ws-layer-add" onClick={addLayer}>＋ Tambah Layer</button>
+                <div className="ws-layer-actions">
+                  <button className="ws-layer-add" onClick={mergeLayerDown} title="Gabungkan Layer aktif ke Layer di bawahnya">Merge Down</button>
+                  <button className="ws-layer-add" onClick={mergeAllVisibleLayers} title="Gabungkan semua Layer yang terlihat">Merge All Visible</button>
+                </div>
+                <div className="ws-layer-list">
+                  {[...layers].sort((a, b) => b.order - a.order).map((layer) => {
+                    const count = objects.filter((object) => object.layerId === layer.id).length;
+                    return (
+                      <div
+                      key={layer.id}
+                      data-layer-id={layer.id}
+                      className={`ws-layer-row ${activeLayerId === layer.id ? "active" : ""} ${draggedLayerId === layer.id ? "is-dragging" : ""} ${dragOverLayerId === layer.id && draggedLayerId !== layer.id ? "drop-target" : ""}`}
+                    >
+                        <button
+                          type="button"
+                          className="ws-layer-drag-handle"
+                          title="Tahan dan geser untuk mengubah urutan Layer"
+                          aria-label={`Geser ${layer.name}`}
+                          onPointerDown={(event) => handleLayerDragStart(event, layer.id)}
+                          onPointerMove={handleLayerDragMove}
+                          onPointerUp={handleLayerDragEnd}
+                          onPointerCancel={handleLayerDragCancel}
+                        >
+                          ⠿
+                        </button>
+                        <button
+                          className="ws-layer-name"
+                          onClick={() => {
+                            setActiveLayerId(layer.id);
+                            clearSelection();
+                          }}
+                          title="Pilih Layer aktif"
+                        >
+                          <strong>{layer.name}</strong>
+                          <small>{count} objek</small>
+                        </button>
+                        <button title={layer.visible ? "Sembunyikan" : "Tampilkan"} onClick={() => toggleLayerVisibility(layer)}>
+                          {layer.visible ? "◉" : "○"}
+                        </button>
+                        <button title={layer.locked ? "Buka kunci" : "Kunci"} onClick={() => toggleLayerLock(layer)}>
+                          {layer.locked ? "🔒" : "🔓"}
+                        </button>
+                        <button title="Rename Layer" onClick={() => renameLayer(layer)}>✎</button>
+                        <button title="Hapus Layer" onClick={() => deleteLayer(layer)}>×</button>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="ws-property">
+                  <span>Layer aktif</span>
+                  <strong>{currentLayer?.name ?? "Tidak ada"}</strong>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          </div>
+          <div className={activeRightDrawer === "inspector" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
+          <section className="ws-property-section ws-collapsible">
+            <details open>
+
+            <summary><span>Selection Inspector</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+
+            {selectedObject ? (
+              <>
+                <div className="ws-property">
+                  <span>Jenis</span>
+                  <strong>{selectedObject.type}</strong>
+                </div>
+                {selectedIds.length > 1 && (
+                  <div className="ws-property">
+                    <span>Terpilih</span>
+                    <strong>{selectedIds.length} objek</strong>
+                  </div>
+                )}
+                <label className="ws-property ws-property-edit">
+                  <span>Layer</span>
+                  <select
+                    value={selectedObject.layerId ?? ""}
+                    onChange={(event) => moveSelectedToLayer(event.target.value)}
+                  >
+                    {layers.filter((layer) => layer.visible && !layer.locked).map((layer) => (
+                      <option key={layer.id} value={layer.id}>{layer.name}</option>
+                    ))}
+                  </select>
+                </label>
+
+                {selectedObject.type === "point" ? (
+                  <>
+                    <label className="ws-property ws-property-edit">
+                      <span>X (mm)</span>
+                      <input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x} key={`px-${selectedObject.id}-${selectedObject.x}`} onBlur={(e) => updateSelectedGeometry("x", e.currentTarget.value)} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Y (mm)</span>
+                      <input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y} key={`py-${selectedObject.id}-${selectedObject.y}`} onBlur={(e) => updateSelectedGeometry("y", e.currentTarget.value)} />
+                    </label>
+                  </>
+                ) : selectedObject.type === "line" ? (
+                  <>
+                    <label className="ws-property ws-property-edit"><span>X1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x1} key={`lx1-${selectedObject.id}-${selectedObject.x1}`} onBlur={(e) => updateSelectedGeometry("x1", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Y1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y1} key={`ly1-${selectedObject.id}-${selectedObject.y1}`} onBlur={(e) => updateSelectedGeometry("y1", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>X2 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x2} key={`lx2-${selectedObject.id}-${selectedObject.x2}`} onBlur={(e) => updateSelectedGeometry("x2", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Y2 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y2} key={`ly2-${selectedObject.id}-${selectedObject.y2}`} onBlur={(e) => updateSelectedGeometry("y2", e.currentTarget.value)} /></label>
+                    <div className="ws-property"><span>Panjang</span><strong>{getLineLength(selectedObject).toFixed(2)} mm</strong></div>
+                    <div className="ws-property"><span>Sudut</span><strong>{getLineAngle(selectedObject).toFixed(0)}°</strong></div>
+                  </>
+                ) : selectedObject.type === "rectangle" ? (
+                  <>
+                    <label className="ws-property ws-property-edit"><span>X (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x} key={`rx-${selectedObject.id}-${selectedObject.x}`} onBlur={(e) => updateSelectedGeometry("x", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Y (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y} key={`ry-${selectedObject.id}-${selectedObject.y}`} onBlur={(e) => updateSelectedGeometry("y", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Lebar (mm)</span><input type="number" min={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} step={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} defaultValue={selectedObject.width} key={`rw-${selectedObject.id}-${selectedObject.width}`} onBlur={(e) => updateSelectedGeometry("width", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Tinggi (mm)</span><input type="number" min={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} step={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} defaultValue={selectedObject.height} key={`rh-${selectedObject.id}-${selectedObject.height}`} onBlur={(e) => updateSelectedGeometry("height", e.currentTarget.value)} /></label>
+                  </>
+                ) : selectedObject.type === "circle" ? (
+                  <>
+                    <label className="ws-property ws-property-edit"><span>Pusat X (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.cx} key={`cx-${selectedObject.id}-${selectedObject.cx}`} onBlur={(e) => updateSelectedGeometry("cx", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Pusat Y (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.cy} key={`cy-${selectedObject.id}-${selectedObject.cy}`} onBlur={(e) => updateSelectedGeometry("cy", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Radius (mm)</span><input type="number" min={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} step={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} defaultValue={selectedObject.radius} key={`cr-${selectedObject.id}-${selectedObject.radius}`} onBlur={(e) => updateSelectedGeometry("radius", e.currentTarget.value)} /></label>
+                    <div className="ws-property"><span>Diameter</span><strong>{selectedObject.radius * 2} mm</strong></div>
+                  </>
+                ) : selectedObject.type === "polygon" ? (
+                  <>
+                    <div className="ws-property">
+                      <span>Jenis objek</span>
+                      <strong>Polygon</strong>
+                    </div>
+                    <div className="ws-property">
+                      <span>Jumlah vertex</span>
+                      <strong>{selectedObject.points.length} titik</strong>
+                    </div>
+                    <p className="ws-empty-selection">
+                      Pengeditan koordinat vertex akan tersedia pada tahap berikutnya.
+                    </p>
+                  </>
+                ) : selectedObject.type === "text" ? (
+                  <>
+                    <label className="ws-property ws-property-edit">
+                      <span>Konten</span>
+                      <textarea
+                        className="ws-text-input"
+                        defaultValue={selectedObject.content}
+                        key={`tcontent-${selectedObject.id}-${selectedObject.content}`}
+                        onBlur={(e) => updateSelectedText("content", e.currentTarget.value)}
+                        rows={2}
+                      />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Ukuran (mm)</span>
+                      <input type="number" min={4} step={1} defaultValue={selectedObject.fontSize} key={`tfs-${selectedObject.id}-${selectedObject.fontSize}`} onBlur={(e) => updateSelectedText("fontSize", e.currentTarget.value)} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Warna</span>
+                      <input type="color" className="ws-color-input" defaultValue={selectedObject.color} key={`tcol-${selectedObject.id}-${selectedObject.color}`} onBlur={(e) => updateSelectedText("color", e.currentTarget.value)} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>X (mm)</span>
+                      <input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x} key={`tx-${selectedObject.id}-${selectedObject.x}`} onBlur={(e) => updateSelectedGeometry("x", e.currentTarget.value)} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Y (mm)</span>
+                      <input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y} key={`ty-${selectedObject.id}-${selectedObject.y}`} onBlur={(e) => updateSelectedGeometry("y", e.currentTarget.value)} />
+                    </label>
+                  </>
+                ) : selectedObject.type === "arc" ? (
+                  <>
+                    <div className="ws-property">
+                      <span>Jenis objek</span>
+                      <strong>Arc</strong>
+                    </div>
+                    <label className="ws-property ws-property-edit"><span>X1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x1} key={`ax1-${selectedObject.id}-${selectedObject.x1}`} onBlur={(e) => updateSelectedArc("x1", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Y1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y1} key={`ay1-${selectedObject.id}-${selectedObject.y1}`} onBlur={(e) => updateSelectedArc("y1", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Xm (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.xm} key={`axm-${selectedObject.id}-${selectedObject.xm}`} onBlur={(e) => updateSelectedArc("xm", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Ym (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.ym} key={`aym-${selectedObject.id}-${selectedObject.ym}`} onBlur={(e) => updateSelectedArc("ym", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>X2 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x2} key={`ax2-${selectedObject.id}-${selectedObject.x2}`} onBlur={(e) => updateSelectedArc("x2", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit"><span>Y2 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y2} key={`ay2-${selectedObject.id}-${selectedObject.y2}`} onBlur={(e) => updateSelectedArc("y2", e.currentTarget.value)} /></label>
+                  </>
+                ) : (
+                  <>
+                    <div className="ws-property">
+                      <span>Jenis objek</span>
+                      <strong>{selectedObject.blur && selectedObject.blur > 0 ? "Shadow 3D" : "Brush"}</strong>
+                    </div>
+                    <div className="ws-property">
+                      <span>Titik jalur</span>
+                      <strong>{selectedObject.points.length}</strong>
+                    </div>
+                    <div className="ws-property">
+                      <span>Tebal</span>
+                      <strong>{selectedObject.strokeWidth} mm</strong>
+                    </div>
+                    <div className="ws-property">
+                      <span>Blur</span>
+                      <strong>{selectedObject.blur ?? 0} mm</strong>
+                    </div>
+                  </>
+                )}
+
+                <div className="ws-property ws-property-edit">
+                  <span>Rotasi (°)</span>
+                  <input
+                    type="number"
+                    step="0.1"
+                    defaultValue={getRotation(selectedObject)}
+                    key={`rot-${selectedObject.id}-${getRotation(selectedObject)}`}
+                    onBlur={(e) => updateSelectedRotation(e.currentTarget.value)}
+                  />
+                </div>
+                <div className="ws-selection-actions">
+                  <button onClick={() => adjustSelectedRotation(-15)}>−15°</button>
+                  <button onClick={() => adjustSelectedRotation(-1)}>−1°</button>
+                  <button onClick={() => adjustSelectedRotation(1)}>+1°</button>
+                  <button onClick={() => adjustSelectedRotation(15)}>+15°</button>
+                </div>
+                <div className="ws-property ws-property-edit">
+                  <span>Snap 15°</span>
+                  <input
+                    type="checkbox"
+                    className="ws-snap-input"
+                    checked={rotationSnap}
+                    onChange={(event) => setRotationSnap(event.target.checked)}
+                  />
+                </div>
+                <div className="ws-property">
+                  <span>Reset</span>
+                  <button className="ws-rotation-reset" onClick={resetSelectedRotation}>
+                    0°
+                  </button>
+                </div>
+
+                <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>Duplikasi Berpola (Irama)</span>
+                    <strong>{repeatCount}×</strong>
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={3}
+                    max={20}
+                    step={1}
+                    value={repeatCount}
+                    onChange={(e) => setRepeatCount(Number(e.currentTarget.value))}
+                  />
+                  <div className="ws-repeat-grid">
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={selectedLayer?.locked}
+                      onClick={() => handlePatternRepeat("radial")}
+                    >
+                      Radial
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={selectedLayer?.locked}
+                      onClick={() => handlePatternRepeat("linear")}
+                    >
+                      Gradasi
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={selectedLayer?.locked}
+                      onClick={() => handlePatternRepeat("spin")}
+                    >
+                      Putar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="ws-selection-actions">
+                  <button onClick={duplicateSelected}>
+                    <Copy size={15} /> Duplicate
+                  </button>
+                  <button onClick={deleteSelected} className="ws-delete-button">
+                    <Trash2 size={15} /> Delete
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="ws-empty-selection">
+                {activeTool === "select"
+                  ? "Klik titik atau garis untuk memilih objek."
+                  : activeTool === "point"
+                    ? "Klik kertas untuk menambahkan titik pada grid."
+                    : activeTool === "line"
+                      ? "Tarik garis mengikuti delapan arah Octilinear."
+                      : activeTool === "rectangle"
+                        ? "Tarik dari sudut pertama ke sudut berlawanan."
+                        : activeTool === "circle"
+                          ? "Mulai dari pusat lingkaran, lalu tarik untuk menentukan radius."
+                          : activeTool === "arc"
+                            ? "Klik tiga titik: awal, akhir, lalu titik kelengkungan."
+                          : activeTool === "text"
+                            ? "Klik kertas untuk menambahkan teks, lalu edit isi/ukuran/warna di panel."
+                          : "Pilih objek untuk melihat propertinya."}
+              </p>
+            )}
+          </div>
+            </details>
+          </section>
+
+          {showHistory && (
+            <section className="ws-property-section ws-history-panel ws-collapsible">
+            <details open>
+
+              <summary><span>History · {history.length} aksi</span><span className="ws-collapse-icon">🔼</span></summary>
+              <div className="ws-collapsible-content">
+
+              <div className="ws-history-buttons">
+                <button onClick={undo} disabled={!canUndo}>
+                  <Undo2 size={14} /> Undo
+                </button>
+                <button onClick={redo} disabled={!canRedo}>
+                  <Redo2 size={14} /> Redo
+                </button>
+              </div>
+
+              <div className="ws-history-list">
+                {history.map((entry, index) => (
+                  <button
+                    key={entry.id}
+                    className={`ws-history-entry ${index === historyIndex ? "current" : ""}`}
+                    onClick={() => {
+                      setHistoryIndex(index);
+                      setObjects(cloneObjects(entry.objects));
+                      clearSelection();
+                      cancelInteraction();
+                    }}
+                    title={`Kembali ke: ${entry.label}`}
+                  >
+                    <span className="ws-history-marker">
+                      {index === historyIndex ? "●" : "○"}
+                    </span>
+                    <span className="ws-history-label">{entry.label}</span>
+                    <span className="ws-history-time">{entry.time}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="ws-checkpoint-heading">
+                <Lock size={15} />
+                <strong>Checkpoints</strong>
+                <span>{checkpoints.length}</span>
+              </div>
+
+              {checkpoints.length === 0 ? (
+                <p className="ws-empty-selection">
+                  Belum ada checkpoint. Tekan ikon gembok untuk menyimpan kondisi desain.
+                </p>
+              ) : (
+                <div className="ws-checkpoint-list">
+                  {checkpoints.map((checkpoint) => (
+                    <div className="ws-checkpoint-item" key={checkpoint.id}>
+                      <div className="ws-checkpoint-info">
+                        <LockKeyhole size={15} />
+                        <div>
+                          <strong>{checkpoint.name}</strong>
+                          <span>{checkpoint.objects.length} objek</span>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => restoreCheckpoint(checkpoint)}
+                        title={`Restore ${checkpoint.name}`}
+                      >
+                        <RotateCcw size={15} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button className="ws-create-checkpoint" onClick={createCheckpoint}>
+                <LockKeyhole size={15} />
+                Buat Checkpoint
+              </button>
+            </div>
+            </details>
+          </section>
+          )}
+          </div>
+        </aside>
+      </section>
+    </main>
+  );
+}
+function getArcGeometry(
+  start: Coordinate,
+  middle: Coordinate,
+  end: Coordinate,
+) {
+  const determinant =
+    2 * (
+      start.x * (middle.y - end.y) +
+      middle.x * (end.y - start.y) +
+      end.x * (start.y - middle.y)
+    );
+
+  if (Math.abs(determinant) < 0.000001) return null;
+
+  const a =
+    start.x * start.x + start.y * start.y;
+  const b =
+    middle.x * middle.x + middle.y * middle.y;
+  const c =
+    end.x * end.x + end.y * end.y;
+
+  const cx =
+    (a * (middle.y - end.y) +
+      b * (end.y - start.y) +
+      c * (start.y - middle.y)) / determinant;
+
+  const cy =
+    (a * (end.x - middle.x) +
+      b * (start.x - end.x) +
+      c * (middle.x - start.x)) / determinant;
+
+  const radius = Math.hypot(start.x - cx, start.y - cy);
+  const startAngle = Math.atan2(start.y - cy, start.x - cx);
+  const middleAngle = Math.atan2(middle.y - cy, middle.x - cx);
+  const endAngle = Math.atan2(end.y - cy, end.x - cx);
+
+  const positive = (angle: number) =>
+    (angle + Math.PI * 2) % (Math.PI * 2);
+
+  const middleOffset = positive(middleAngle - startAngle);
+  const endOffset = positive(endAngle - startAngle);
+  const sweep = middleOffset <= endOffset ? 1 : 0;
+
+  return {
+    cx,
+    cy,
+    radius,
+    startAngle,
+    endAngle,
+    sweep,
+  };
+}
+
+function getArcPath(
+  start: Coordinate,
+  middle: Coordinate,
+  end: Coordinate,
+) {
+  const geometry = getArcGeometry(start, middle, end);
+  if (!geometry) return null;
+
+  const largeArc =
+    geometry.sweep === 1
+      ? positiveAngle(geometry.endAngle - geometry.startAngle) > Math.PI
+      : positiveAngle(geometry.startAngle - geometry.endAngle) > Math.PI;
+
+  return `M ${start.x} ${start.y} A ${geometry.radius} ${geometry.radius} 0 ${largeArc ? 1 : 0} ${geometry.sweep} ${end.x} ${end.y}`;
+}
+
+function positiveAngle(angle: number) {
+  return (angle + Math.PI * 2) % (Math.PI * 2);
+}
+
+function distanceToArc(
+  point: Coordinate,
+  start: Coordinate,
+  middle: Coordinate,
+  end: Coordinate,
+) {
+  const geometry = getArcGeometry(start, middle, end);
+  if (!geometry) return Infinity;
+
+  const pointAngle = Math.atan2(
+    point.y - geometry.cy,
+    point.x - geometry.cx,
+  );
+
+  const totalAngle =
+    geometry.sweep === 1
+      ? positiveAngle(geometry.endAngle - geometry.startAngle)
+      : positiveAngle(geometry.startAngle - geometry.endAngle);
+
+  const pointOffset =
+    geometry.sweep === 1
+      ? positiveAngle(pointAngle - geometry.startAngle)
+      : positiveAngle(geometry.startAngle - pointAngle);
+
+  const distance = Math.hypot(
+    point.x - geometry.cx,
+    point.y - geometry.cy,
+  );
+
+  if (pointOffset <= totalAngle) {
+    return Math.abs(distance - geometry.radius);
+  }
+
+  return Math.min(
+    Math.hypot(point.x - start.x, point.y - start.y),
+    Math.hypot(point.x - end.x, point.y - end.y),
+  );
+}

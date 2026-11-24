@@ -1,0 +1,418 @@
+.ws-palette-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ws-palette-scope {
+  font-size: 10px;
+  color: #89938c;
+  background: #141815;
+  border: 1px solid #292f2b;
+  border-radius: 6px;
+  padding: 5px 8px;
+  text-align: center;
+}
+
+.ws-palette-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: #111412;
+  padding: 3px;
+  border-radius: 7px;
+  border: 1px solid #292f2b;
+}
+
+.ws-palette-segmented button {
+  border: none;
+  background: transparent;
+  color: #89938c;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ws-palette-segmented button.active {
+  background: #252d27;
+  color: #e8ece9;
+  box-shadow: inset 0 0 0 1px #8bbd45;
+}
+
+.ws-palette-targets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.ws-palette-target-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  border: 1px solid #2f3732;
+  background: #171b18;
+  color: #b7c0ba;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ws-palette-target-btn.active {
+  border-color: #8bbd45;
+  background: #222a24;
+  color: #e8ece9;
+}
+
+.ws-palette-chip {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.ws-palette-chip.is-stroke {
+  background: transparent;
+  border-width: 2.5px;
+}
+
+.ws-palette-chip.is-none {
+  background: repeating-linear-gradient(
+    -45deg,
+    #292f2b,
+    #292f2b 3px,
+    #d65a5a 3px,
+    #d65a5a 5px
+  );
+  border-color: #5a635d;
+}
+
+.ws-palette-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #89938c;
+  margin-bottom: 5px;
+}
+
+.ws-palette-hex-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #d0d7d2;
+}
+
+.ws-palette-hue-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-palette-custom-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: #d0d7d2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.ws-palette-custom-picker input[type="color"] {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #3c493f;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ws-palette-hue-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.ws-palette-hue-dot {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ws-palette-hue-dot:hover {
+  transform: scale(1.08);
+}
+
+.ws-palette-hue-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 1.5px #8bbd45;
+}
+
+.ws-palette-steps-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-palette-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 2px;
+  padding: 4px;
+  background: #111412;
+  border: 1px solid #292f2b;
+  border-radius: 7px;
+}
+
+.ws-palette-swatch {
+  position: relative;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ws-palette-swatch:hover:not(:disabled) {
+  transform: translateY(-2px);
+  z-index: 2;
+}
+
+.ws-palette-swatch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-palette-swatch.is-center {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.ws-palette-swatch.active {
+  border-color: #8bbd45;
+  box-shadow: 0 0 0 1.5px #8bbd45;
+  transform: translateY(-2px);
+  z-index: 3;
+}
+
+.ws-palette-swatch-idx {
+  font-size: 7px;
+  line-height: 1;
+  padding-bottom: 2px;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+
+.ws-palette-none-btn {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px dashed #3c493f;
+  border-radius: 6px;
+  background: #171b18;
+  color: #b7c0ba;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ws-palette-none-btn.active {
+  border-style: solid;
+  border-color: #8bbd45;
+  color: #e8ece9;
+  background: #222a24;
+}
+
+.ws-palette-none-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-palette-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid #262c28;
+}
+
+.ws-palette-width-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.ws-palette-width-btn {
+  padding: 4px 2px;
+  font-size: 10px;
+  border: 1px solid #2f3732;
+  border-radius: 5px;
+  background: #171b18;
+  color: #b7c0ba;
+  cursor: pointer;
+}
+
+.ws-palette-width-btn.active {
+  border-color: #8bbd45;
+  background: #252d27;
+  color: #e8ece9;
+}
+
+.ws-palette-width-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-palette-opacity-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ws-palette-opacity-row input[type="range"] {
+  width: 100%;
+  accent-color: #8bbd45;
+  cursor: pointer;
+}
+
+/* --- v19: Adobe Color-Inspired Prominent 11-Step Palette Polish --- */
+.ws-palette-scope,
+.ws-palette-segmented,
+.ws-palette-steps-grid {
+  background: #14161b;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.ws-palette-segmented button.active {
+  background: #282c36;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.ws-palette-target-btn {
+  background: #1b1e25;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.ws-palette-target-btn.active {
+  background: #272b35;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.ws-palette-steps-grid {
+  gap: 2px;
+  padding: 5px;
+  border-radius: 10px;
+}
+
+.ws-palette-swatch {
+  height: 38px;
+  border-radius: 4px;
+}
+
+.ws-palette-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #60a5fa, 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* --- v23: Blend Mode selector --- */
+.ws-palette-blend-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ws-palette-blend-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.ws-palette-blend-hint {
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(96, 165, 250, 0.25);
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+
+/* --- v25: Eyedropper & Color Harmony Strip --- */
+.ws-palette-scope-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ws-palette-scope-row .ws-palette-scope {
+  flex: 1;
+}
+
+.ws-eyedropper-btn {
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #23262e;
+  color: #e5e7eb;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ws-eyedropper-btn.active {
+  background: #38bdf8;
+  color: #0c131a;
+  border-color: #7dd3fc;
+}
+
+.ws-harmony-box {
+  margin-top: 8px;
+}
+
+.ws-harmony-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ws-harmony-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #14161b;
+  color: #9ca3af;
+  font-size: 7.5px;
+  cursor: pointer;
+}
+
+.ws-harmony-btn:hover {
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.ws-harmony-swatch {
+  width: 100%;
+  height: 16px;
+  border-radius: 3px;
+}

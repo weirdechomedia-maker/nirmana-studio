@@ -1,0 +1,1269 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Plus,
+  FolderOpen,
+  BookOpen,
+  Lightbulb,
+  Settings,
+  Grid2X2,
+  CircleHelp,
+  Sparkles,
+  MoveRight,
+  Trash2,
+  RefreshCw,
+  Download,
+  Upload,
+  Coffee,
+  X,
+  ExternalLink,
+  Cloud,
+  LogOut,
+  LogIn,
+} from "lucide-react";
+import NewDocument from "./pages/NewDocument";
+import Workspace from "./pages/Workspace";
+import LearnNirmana from "./pages/LearnNirmana";
+import InspirationGallery from "./pages/InspirationGallery";
+import type { NirmanaDocument, Orientation, PaperSize } from "./types/document";
+import {
+  getAllDocuments,
+  getDocument,
+  deleteDocument,
+  saveDocument,
+} from "./storage/documentStorage";
+import { createNirmanaFile, readNirmanaFile } from "./engine/nirmanaFile";
+import { createDocumentSettings, createNirmanaDocument } from "./engine/documentFactory";
+import { generateUuid } from "./lib/uuid";
+import { getPointShapePath, getSmoothBrushPath } from "./lib/pointShapes";
+import { SUPPORT_CONFIG } from "./config/support";
+import {
+  backupProjectsToDrive,
+  restoreProjectsFromDrive,
+  signInWithGoogle,
+  signOutGoogle,
+  type GoogleAuthSession,
+} from "./lib/googleDriveSync";
+import "./styles/main.css";
+
+const menu = [
+  { label: "Beranda", icon: Grid2X2 },
+  { label: "Proyek Saya", icon: FolderOpen },
+  { label: "Belajar Nirmana", icon: BookOpen },
+  { label: "Inspirasi", icon: Lightbulb },
+];
+
+function getThumbnailArcPath(
+  p1: { x: number; y: number },
+  pm: { x: number; y: number },
+  p2: { x: number; y: number },
+): string | null {
+  const d =
+    2 * (p1.x * (pm.y - p2.y) + pm.x * (p2.y - p1.y) + p2.x * (p1.y - pm.y));
+  if (Math.abs(d) < 1e-6) return null;
+
+  const p1Sq = p1.x * p1.x + p1.y * p1.y;
+  const pmSq = pm.x * pm.x + pm.y * pm.y;
+  const p2Sq = p2.x * p2.x + p2.y * p2.y;
+
+  const cx =
+    (p1Sq * (pm.y - p2.y) + pmSq * (p2.y - p1.y) + p2Sq * (p1.y - pm.y)) / d;
+  const cy =
+    (p1Sq * (p2.x - pm.x) + pmSq * (p1.x - p2.x) + p2Sq * (pm.x - p1.x)) / d;
+  const r = Math.hypot(p1.x - cx, p1.y - cy);
+  if (!Number.isFinite(r) || r < 1e-6) return null;
+
+  const a1 = Math.atan2(p1.y - cy, p1.x - cx);
+  const am = Math.atan2(pm.y - cy, pm.x - cx);
+  const a2 = Math.atan2(p2.y - cy, p2.x - cx);
+  const pos = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+
+  const sweepCw = pos(a2 - a1);
+  const midCw = pos(am - a1);
+  const sweepFlag = midCw <= sweepCw ? 1 : 0;
+  const span = sweepFlag === 1 ? sweepCw : pos(a1 - a2);
+  const largeArcFlag = span > Math.PI ? 1 : 0;
+
+  return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArcFlag} ${sweepFlag} ${p2.x} ${p2.y}`;
+}
+
+function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
+  const { width, height } = project.settings;
+
+  const visibleIds = new Set(
+    project.layers.filter(layer => layer.visible).map(layer => layer.id)
+  );
+
+  const items = project.objects
+    .filter(object => visibleIds.has(object.layerId ?? ""))
+    .sort((a, b) => {
+      const ao = project.layers.find(layer => layer.id === a.layerId)?.order ?? 0;
+      const bo = project.layers.find(layer => layer.id === b.layerId)?.order ?? 0;
+      return ao - bo;
+    });
+
+  return (
+    <svg
+      className="project-thumbnail-svg"
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="xMidYMid meet"
+      role="img"
+      aria-label={`Preview ${project.settings.name}`}
+    >
+      <rect width={width} height={height} fill={project.settings.background || "#ffffff"} />
+
+      {items.map(object => {
+        const rotation = typeof object.rotation === "number" && Number.isFinite(object.rotation) ? object.rotation : 0;
+        const pivotX = typeof object.pivotX === "number" && Number.isFinite(object.pivotX) ? object.pivotX : 0;
+        const pivotY = typeof object.pivotY === "number" && Number.isFinite(object.pivotY) ? object.pivotY : 0;
+        const transform = rotation !== 0 ? `rotate(${rotation} ${pivotX} ${pivotY})` : undefined;
+        const opacity = object.opacity ?? 1;
+        const blendStyle =
+          object.blendMode && object.blendMode !== "normal"
+            ? ({ mixBlendMode: object.blendMode } as const)
+            : undefined;
+
+        if (object.type === "point") {
+          const fill = object.fill && object.fill !== "none" ? object.fill : "#202820";
+          const size = object.size ?? 1.5;
+          const shapePath = getPointShapePath(object.x, object.y, size, object.shape);
+          return shapePath ? (
+            <path key={object.id} d={shapePath} transform={transform} fill={fill} opacity={opacity} style={blendStyle} />
+          ) : (
+            <circle key={object.id} cx={object.x} cy={object.y} transform={transform}
+              r={size} fill={fill} opacity={opacity} style={blendStyle} />
+          );
+        }
+
+        if (object.type === "brush") {
+          const d = getSmoothBrushPath(object.points);
+          if (!d) return null;
+          return (
+            <path key={object.id} d={d} transform={transform}
+              fill="none"
+              stroke={object.stroke && object.stroke !== "none" ? object.stroke : "#202820"}
+              strokeWidth={object.strokeWidth}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={opacity} style={blendStyle}
+            />
+          );
+        }
+
+        if (object.type === "rectangle") {
+          return (
+            <rect key={object.id} transform={transform}
+              x={object.x} y={object.y}
+              width={object.width} height={object.height}
+              fill={object.fill ?? "none"} stroke={object.stroke ?? "#202820"}
+              strokeWidth={object.strokeWidth ?? 0.7} opacity={opacity} style={blendStyle} />
+          );
+        }
+
+        if (object.type === "polygon") {
+          const points = object.points
+            .map(point => `${point.x},${point.y}`)
+            .join(" ");
+
+          const polySeamless =
+            object.stroke === "none" && object.fill && object.fill !== "none";
+          return (
+            <polygon key={object.id} transform={transform}
+              points={points}
+              fill={object.fill ?? "none"}
+              stroke={polySeamless ? object.fill : (object.stroke ?? "#202820")}
+              strokeWidth={polySeamless ? 0.22 : (object.strokeWidth ?? 0.7)}
+              strokeLinejoin="round"
+              opacity={opacity} style={blendStyle}
+            />
+          );
+        }
+
+        if (object.type === "circle") {
+          return (
+            <circle key={object.id} transform={transform}
+              cx={object.cx} cy={object.cy} r={object.radius}
+              fill={object.fill ?? "none"} stroke={object.stroke ?? "#202820"}
+              strokeWidth={object.strokeWidth ?? 0.7} opacity={opacity} style={blendStyle} />
+          );
+        }
+
+        if (object.type === "arc") {
+          const arcPath = getThumbnailArcPath(
+            { x: object.x1, y: object.y1 },
+            { x: object.xm, y: object.ym },
+            { x: object.x2, y: object.y2 },
+          );
+          if (!arcPath) return null;
+          return (
+            <path key={object.id} transform={transform}
+              d={arcPath}
+              fill={object.fill ?? "none"}
+              stroke={object.stroke ?? "#202820"}
+              strokeWidth={object.strokeWidth ?? 0.7}
+              strokeLinecap="round"
+              opacity={opacity} style={blendStyle}
+            />
+          );
+        }
+
+        if (object.type === "text") {
+          return (
+            <text key={object.id} transform={transform}
+              x={object.x} y={object.y}
+              fontSize={object.fontSize}
+              fill={object.color}
+              opacity={opacity} style={blendStyle}
+              fontFamily="'DM Sans', sans-serif">
+              {object.content}
+            </text>
+          );
+        }
+
+        return (
+          <line key={object.id} transform={transform}
+            x1={object.x1} y1={object.y1}
+            x2={object.x2} y2={object.y2}
+            stroke={object.stroke ?? "#202820"} strokeWidth={object.strokeWidth ?? 0.7}
+            strokeLinecap="round" opacity={opacity} style={blendStyle} />
+        );
+      })}
+    </svg>
+  );
+}
+
+function App() {
+  const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
+  const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
+  const [newDocumentBackPage, setNewDocumentBackPage] = useState<"home" | "projects">("home");
+  const [document, setDocument] = useState<NirmanaDocument | null>(null);
+  const [projects, setProjects] = useState<NirmanaDocument[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState("");
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [activeModal, setActiveModal] = useState<"settings" | "help" | "donate" | "account" | null>(null);
+  const [googleSession, setGoogleSession] = useState<GoogleAuthSession | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncMessage, setSyncMessage] = useState("");
+  const [defaultBackdrop, setDefaultBackdrop] = useState<"dark" | "light">(() => {
+    try {
+      return window.localStorage.getItem("nirmana-canvas-backdrop") === "light"
+        ? "light"
+        : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  function handleChangeDefaultBackdrop(mode: "dark" | "light") {
+    setDefaultBackdrop(mode);
+    try {
+      window.localStorage.setItem("nirmana-canvas-backdrop", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  async function loadProjects() {
+    setProjectsLoading(true);
+    setProjectsError("");
+    try {
+      const saved = await getAllDocuments();
+      saved.sort((a, b) => b.settings.updatedAt.localeCompare(a.settings.updatedAt));
+      setProjects(saved);
+    } catch (error) {
+      console.error("Gagal memuat proyek:", error);
+      setProjectsError("Tidak dapat membaca dokumen tersimpan.");
+    } finally {
+      setProjectsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (page === "projects" || page === "home") void loadProjects();
+  }, [page]);
+
+  function startNewDocument(from: "home" | "projects") {
+    setNewDocumentBackPage(from);
+    setPage("new-document");
+  }
+
+  async function handleQuickStart(
+    paperSize: PaperSize,
+    orientation: Orientation,
+    title: string,
+  ) {
+    const settings = createDocumentSettings(paperSize, orientation, title);
+    const created = createNirmanaDocument(settings);
+    try {
+      await saveDocument(created);
+    } catch (error) {
+      console.error("Gagal menyimpan quick-start dokumen:", error);
+    }
+    setDocument(created);
+    setReturnPage("home");
+    setPage("workspace");
+  }
+
+  function handleExportProject(doc: NirmanaDocument) {
+    try {
+      const bytes = createNirmanaFile(doc);
+      const buffer = bytes.buffer.slice(
+        bytes.byteOffset,
+        bytes.byteOffset + bytes.byteLength
+      ) as ArrayBuffer;
+
+      const blob = new Blob([buffer], { type: "application/zip" });
+      const url = URL.createObjectURL(blob);
+      const anchor = window.document.createElement("a");
+
+      const safeName = doc.settings.name
+        .replace(/[\\/:*?"<>|]/g, "-")
+        .trim() || "nirmana-project";
+
+      anchor.href = url;
+      anchor.download = `${safeName}.nirmana`;
+      anchor.click();
+
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error("Gagal mengekspor proyek:", error);
+      window.alert("Proyek gagal diekspor.");
+    }
+  }
+
+  async function handleImportFile(file: File) {
+    setImporting(true);
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const imported = readNirmanaFile(buffer);
+
+      const existing = await getDocument(imported.id);
+
+      if (existing) {
+        imported.id = generateUuid();
+      }
+
+      await saveDocument(imported);
+      await loadProjects();
+
+      window.alert(
+        existing
+          ? "Proyek berhasil diimpor dengan ID baru karena ID sebelumnya sudah digunakan."
+          : "Proyek berhasil diimpor."
+      );
+    } catch (error) {
+      console.error("Gagal mengimpor proyek:", error);
+      window.alert(
+        error instanceof Error
+          ? `Import gagal: ${error.message}`
+          : "File gagal diimpor."
+      );
+    } finally {
+      setImporting(false);
+      if (importInputRef.current) {
+        importInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleDeleteProject(id: string, name: string) {
+    if (!window.confirm(`Hapus proyek "${name}" secara permanen?`)) return;
+    try {
+      await deleteDocument(id);
+      await loadProjects();
+    } catch (error) {
+      console.error("Gagal menghapus proyek:", error);
+      window.alert("Proyek gagal dihapus.");
+    }
+  }
+
+  function handleOpenProject(doc: NirmanaDocument) {
+    setDocument(doc);
+    setReturnPage("projects");
+    setPage("workspace");
+  }
+
+  function handleCreate(doc: NirmanaDocument) {
+    setDocument(doc);
+    setReturnPage(newDocumentBackPage);
+    setPage("workspace");
+  }
+
+  async function handleGoogleLogin() {
+    setAuthBusy(true);
+    setSyncMessage("");
+    try {
+      const session = await signInWithGoogle(SUPPORT_CONFIG.googleClientId);
+      setGoogleSession(session);
+      setSyncMessage(`Masuk sebagai ${session.user.email}. Siap backup ke Google Drive.`);
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : "Login Google gagal.");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  function handleGoogleLogout() {
+    signOutGoogle(googleSession?.accessToken);
+    setGoogleSession(null);
+    setSyncMessage("Berhasil keluar. Mode tamu (lokal) tetap aktif.");
+  }
+
+  async function handleCloudBackup() {
+    if (!googleSession) return;
+    setSyncBusy(true);
+    setSyncMessage("Mengunggah proyek ke Google Drive...");
+    try {
+      const allDocs = await getAllDocuments();
+      const result = await backupProjectsToDrive(googleSession.accessToken, allDocs);
+      setSyncMessage(
+        `Berhasil mencadangkan ${result.count} proyek ke folder "Nirmana Studio Cloud" di Google Drive.`,
+      );
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : "Backup ke Google Drive gagal.");
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleCloudRestore() {
+    if (!googleSession) return;
+    setSyncBusy(true);
+    setSyncMessage("Mengunduh backup dari Google Drive...");
+    try {
+      const remoteDocs = await restoreProjectsFromDrive(googleSession.accessToken);
+      let restoredCount = 0;
+      for (const remoteDoc of remoteDocs) {
+        const localDoc = await getDocument(remoteDoc.id);
+        if (
+          !localDoc ||
+          remoteDoc.settings.updatedAt > localDoc.settings.updatedAt
+        ) {
+          await saveDocument(remoteDoc);
+          restoredCount++;
+        }
+      }
+      await loadProjects();
+      setSyncMessage(
+        restoredCount > 0
+          ? `Berhasil memulihkan ${restoredCount} proyek dari Google Drive.`
+          : `Semua ${remoteDocs.length} proyek lokal sudah versi terbaru.`,
+      );
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : "Gagal memulihkan dari Google Drive.");
+    } finally {
+      setSyncBusy(false);
+    }
+  }
+
+  const accountButton = (
+    <button
+      type="button"
+      className={`avatar account-trigger ${googleSession ? "is-signed-in" : ""}`}
+      title={
+        googleSession
+          ? `${googleSession.user.name} (${googleSession.user.email}) — Cloud Sync`
+          : "Masuk dengan Google (Backup Google Drive)"
+      }
+      aria-label="Akun Google dan Cloud Sync"
+      onClick={() => setActiveModal("account")}
+    >
+      {googleSession?.user.picture ? (
+        <img
+          src={googleSession.user.picture}
+          alt={googleSession.user.name}
+          className="avatar-photo"
+          referrerPolicy="no-referrer"
+        />
+      ) : googleSession ? (
+        googleSession.user.name.charAt(0).toUpperCase()
+      ) : (
+        <Cloud size={15} />
+      )}
+    </button>
+  );
+
+  const studioModal = activeModal ? (
+    <div
+      className="studio-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      onClick={() => setActiveModal(null)}
+    >
+      <div className="studio-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div className="studio-modal-head">
+          <h3>
+            {activeModal === "donate"
+              ? "Donate for Dev"
+              : activeModal === "settings"
+                ? "Pengaturan Studio"
+                : activeModal === "account"
+                  ? "Akun Google & Cloud Sync"
+                  : "Panduan Cepat Nirmana Studio"}
+          </h3>
+          <button
+            type="button"
+            className="studio-modal-close"
+            aria-label="Tutup"
+            onClick={() => setActiveModal(null)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {activeModal === "account" && (
+          <div className="studio-modal-body">
+            {googleSession ? (
+              <>
+                <div className="account-profile-row">
+                  {googleSession.user.picture ? (
+                    <img
+                      src={googleSession.user.picture}
+                      alt={googleSession.user.name}
+                      className="account-profile-img"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="account-profile-fallback">
+                      {googleSession.user.name.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="account-profile-info">
+                    <strong>{googleSession.user.name}</strong>
+                    <span>{googleSession.user.email}</span>
+                  </div>
+                </div>
+
+                <p>
+                  Proyek Anda dicadangkan ke folder <strong>Nirmana Studio Cloud</strong> di Google Drive pribadi Anda agar bisa dibuka di HP maupun laptop.
+                </p>
+
+                <div className="studio-modal-actions">
+                  <button
+                    type="button"
+                    className="studio-modal-primary is-cloud"
+                    disabled={syncBusy}
+                    onClick={() => void handleCloudBackup()}
+                  >
+                    <Cloud size={16} />
+                    {syncBusy ? "Menyinkronkan..." : "Backup Semua Proyek ke Drive"}
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-modal-secondary"
+                    disabled={syncBusy}
+                    onClick={() => void handleCloudRestore()}
+                  >
+                    <Download size={15} /> Pulihkan Proyek dari Drive
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-modal-secondary is-danger"
+                    disabled={syncBusy}
+                    onClick={handleGoogleLogout}
+                  >
+                    <LogOut size={15} /> Keluar Akun Google
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="account-guest-banner">
+                  <Cloud size={19} />
+                  <span>Guest Mode aktif — Login Google opsional untuk backup lintas perangkat</span>
+                </div>
+                <p>
+                  Masuk dengan Google untuk mencadangkan dan memulihkan seluruh proyek Nirmana langsung ke <strong>Google Drive pribadi Anda</strong> (gratis, tanpa server pihak ketiga).
+                </p>
+
+                {SUPPORT_CONFIG.googleClientId ? (
+                  <button
+                    type="button"
+                    className="studio-modal-primary is-cloud"
+                    disabled={authBusy}
+                    onClick={() => void handleGoogleLogin()}
+                  >
+                    <LogIn size={16} />
+                    {authBusy ? "Menghubungkan Google..." : "Masuk dengan Google"}
+                  </button>
+                ) : (
+                  <div className="account-setup-note">
+                    <strong>Client ID Google belum dipasang.</strong>
+                    <span>
+                      Tambahkan <code>VITE_GOOGLE_CLIENT_ID</code> di Cloudflare Pages (lihat panduan di <code>GOOGLE_LOGIN_SETUP.md</code>) untuk mengaktifkan tombol Login Google.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+
+            {syncMessage && <div className="sync-status-note">{syncMessage}</div>}
+          </div>
+        )}
+
+        {activeModal === "donate" && (
+          <div className="studio-modal-body">
+            <div className="donate-hero-badge">
+              <Coffee size={20} />
+              <span>Traktir kopi untuk pengembangan fitur berikutnya</span>
+            </div>
+            <p>
+              Nirmana Studio gratis dipakai langsung di browser tanpa instalasi. Dukungan Anda membantu biaya server, domain <strong>{SUPPORT_CONFIG.appDomain}</strong>, serta pengembangan fitur Cloud Sync &amp; AI bersama ekosistem <strong>{SUPPORT_CONFIG.ecosystemName}</strong>.
+            </p>
+            <div className="studio-modal-actions">
+              <a
+                href={SUPPORT_CONFIG.donateUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-modal-primary"
+              >
+                <Coffee size={16} /> Dukung via {SUPPORT_CONFIG.donatePlatformLabel} <ExternalLink size={14} />
+              </a>
+              <a
+                href={SUPPORT_CONFIG.paypalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-modal-secondary"
+              >
+                Dukung via PayPal.Me <ExternalLink size={14} />
+              </a>
+              <a
+                href={SUPPORT_CONFIG.ecosystemUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-modal-secondary"
+              >
+                Kunjungi {SUPPORT_CONFIG.ecosystemName}
+              </a>
+            </div>
+          </div>
+        )}
+
+        {activeModal === "settings" && (
+          <div className="studio-modal-body">
+            <div className="settings-row">
+              <div>
+                <strong>Meja Kerja Kanvas Default</strong>
+                <span>Pilih latar di luar kertas saat membuka Workspace.</span>
+              </div>
+              <div className="settings-segmented">
+                <button
+                  type="button"
+                  className={defaultBackdrop === "dark" ? "active" : ""}
+                  onClick={() => handleChangeDefaultBackdrop("dark")}
+                >
+                  Dark
+                </button>
+                <button
+                  type="button"
+                  className={defaultBackdrop === "light" ? "active" : ""}
+                  onClick={() => handleChangeDefaultBackdrop("light")}
+                >
+                  Light
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div>
+                <strong>Penyimpanan Lokal</strong>
+                <span>{projects.length} proyek tersimpan aman di IndexedDB perangkat ini.</span>
+              </div>
+              <button
+                type="button"
+                className="studio-modal-secondary"
+                onClick={() => {
+                  setActiveModal(null);
+                  setPage("projects");
+                }}
+              >
+                Kelola Proyek
+              </button>
+            </div>
+
+            <div className="settings-meta">
+              Nirmana Studio v30 · {SUPPORT_CONFIG.appDomain} · Ekosistem {SUPPORT_CONFIG.ecosystemName}
+            </div>
+          </div>
+        )}
+
+        {activeModal === "help" && (
+          <div className="studio-modal-body">
+            <ul className="help-guide-list">
+              <li>
+                <strong>Cubit &amp; Geser 2 Jari:</strong> Perbesar, perkecil, atau geser kanvas langsung di HP tanpa pindah tool, atau gunakan kapsul Zoom di tengah bawah.
+              </li>
+              <li>
+                <strong>Auto Grid &amp; Fill Irisan:</strong> Buat grid 5–300 mm di drawer Grid, warnai tiap sel dengan Fill, lalu klik <em>Sembunyikan Semua Garis</em> untuk hasil bersih.
+              </li>
+              <li>
+                <strong>Live Mirror &amp; Shadow 3D:</strong> Aktifkan cermin ¼ Kuadran / 8× di drawer Layout agar gambar simetris otomatis, lalu tambahkan bayangan lewat tool Brush mode Shadow 3D.
+              </li>
+              <li>
+                <strong>Simpan &amp; Export:</strong> Gunakan tombol <strong>PNG / SVG / Bingkai Pameran</strong> untuk gambar siap cetak, dan unduh file <strong>.nirmana</strong> di Proyek Saya untuk cadangan yang bisa diedit ulang.
+              </li>
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  if (page === "new-document") {
+    return <NewDocument onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
+  }
+
+  if (page === "workspace" && document) {
+    return <Workspace document={document} onBack={() => setPage(returnPage)} />;
+  }
+
+
+  if (page === "projects") {
+    return (
+      <main className="app-shell">
+        <aside className="sidebar">
+          <div className="brand">
+            <div className="brand-mark">N</div>
+            <div><strong>nirmana</strong><span>by aispora</span></div>
+          </div>
+          <div className="nav-label">WORKSPACE</div>
+          <nav>
+            {menu.map(({ label, icon: Icon }, index) => (
+              <button
+                className={`nav-item ${index === 1 ? "active" : ""}`}
+                key={label}
+                onClick={() => setPage(index === 0 ? "home" : index === 1 ? "projects" : index === 2 ? "learn" : "inspiration")}
+              >
+                <Icon size={18} /><span>{label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-bottom">
+            <button
+              type="button"
+              className="nav-item nav-donate"
+              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              onClick={() => setActiveModal("donate")}
+            >
+              <Coffee size={18} /><span>Donate for Dev</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              title="Pengaturan"
+              onClick={() => setActiveModal("settings")}
+            >
+              <Settings size={18} /><span>Pengaturan</span>
+            </button>
+            <div
+              className="help-card is-clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => setActiveModal("help")}
+              onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
+            >
+              <CircleHelp size={20} />
+              <strong>Butuh bantuan?</strong>
+              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+            </div>
+            <div className="version">NIRMANA STUDIO · v30</div>
+          </div>
+        </aside>
+
+        <section className="main-area">
+          <header className="topbar">
+            <div className="breadcrumb">Workspace <span>/</span> Proyek Saya</div>
+            <div className="top-actions">
+              <span className="status"><i /> Local workspace</span>
+              {accountButton}
+            </div>
+          </header>
+
+          <div className="content projects-content">
+            <div className="projects-heading">
+              <div>
+                <span className="eyebrow">YOUR CREATIVE LIBRARY</span>
+                <h1>Proyek <em>saya.</em></h1>
+                <p>Semua dokumen tersimpan di perangkat ini.</p>
+              </div>
+              <div className="projects-actions">
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".nirmana,application/zip"
+                  hidden
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    if (file) void handleImportFile(file);
+                  }}
+                />
+                <button
+                  className="project-refresh"
+                  onClick={() => void loadProjects()}
+                  disabled={projectsLoading || importing}
+                >
+                  <RefreshCw size={16} /> Refresh
+                </button>
+                <button
+                  className="project-import"
+                  onClick={() => importInputRef.current?.click()}
+                  disabled={importing}
+                >
+                  <Upload size={16} /> {importing ? "Mengimpor..." : "Import"}
+                </button>
+                <button className="primary-button" onClick={() => startNewDocument("projects")}>
+                  <Plus size={18} /> Proyek baru
+                </button>
+              </div>
+            </div>
+
+            {projectsLoading ? (
+              <div className="projects-message">Memuat dokumen...</div>
+            ) : projectsError ? (
+              <div className="projects-message">
+                {projectsError}
+                <button className="project-retry" onClick={() => void loadProjects()}>Coba lagi</button>
+              </div>
+            ) : projects.length === 0 ? (
+              <div className="projects-empty">
+                <FolderOpen size={34} />
+                <h2>Belum ada proyek</h2>
+                <p>Dokumen yang kamu buat dan simpan akan muncul di sini.</p>
+                <button className="primary-button" onClick={() => startNewDocument("projects")}>
+                  <Plus size={18} /> Buat proyek pertama
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="projects-count">{projects.length} dokumen tersimpan</div>
+                <div className="projects-grid">
+                  {projects.map((project) => (
+                    <article className="project-card" key={project.id}>
+                      <div className="project-card-preview">
+                        <ProjectThumbnail project={project} />
+                        <span>{project.settings.paperSize}</span>
+                      </div>
+                      <div className="project-card-body">
+                        <h3>{project.settings.name}</h3>
+                        <p>{project.settings.width} × {project.settings.height} mm · {project.objects.length} objek</p>
+                        <span className="project-date">
+                          Diperbarui {new Date(project.settings.updatedAt).toLocaleString("id-ID")}
+                        </span>
+                        <div className="project-card-actions">
+                          <button onClick={() => handleOpenProject(project)}>Buka proyek</button>
+                          <button
+                            className="project-export"
+                            title="Export proyek"
+                            aria-label={`Export ${project.settings.name}`}
+                            onClick={() => handleExportProject(project)}
+                          >
+                            <Download size={16} />
+                          </button>
+                          <button
+                            className="project-delete"
+                            title="Hapus proyek"
+                            aria-label={`Hapus ${project.settings.name}`}
+                            onClick={() => void handleDeleteProject(project.id, project.settings.name)}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+        {studioModal}
+      </main>
+    );
+  }
+
+  if (page === "learn" || page === "inspiration") {
+    const activeIndex = page === "learn" ? 2 : 3;
+    const crumbLabel = page === "learn" ? "Belajar Nirmana" : "Inspirasi";
+
+    return (
+      <main className="app-shell">
+        <aside className="sidebar">
+          <div className="brand">
+            <div className="brand-mark">N</div>
+            <div><strong>nirmana</strong><span>by aispora</span></div>
+          </div>
+
+          <div className="nav-label">WORKSPACE</div>
+          <nav>
+            {menu.map(({ label, icon: Icon }, index) => (
+              <button
+                className={`nav-item ${index === activeIndex ? "active" : ""}`}
+                key={label}
+                onClick={() =>
+                  setPage(
+                    index === 0
+                      ? "home"
+                      : index === 1
+                        ? "projects"
+                        : index === 2
+                          ? "learn"
+                          : "inspiration",
+                  )
+                }
+              >
+                <Icon size={18} /><span>{label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="sidebar-bottom">
+            <button
+              type="button"
+              className="nav-item nav-donate"
+              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              onClick={() => setActiveModal("donate")}
+            >
+              <Coffee size={18} /><span>Donate for Dev</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              title="Pengaturan"
+              onClick={() => setActiveModal("settings")}
+            >
+              <Settings size={18} /><span>Pengaturan</span>
+            </button>
+            <div
+              className="help-card is-clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => setActiveModal("help")}
+              onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
+            >
+              <CircleHelp size={20} />
+              <strong>Butuh bantuan?</strong>
+              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+            </div>
+            <div className="version">NIRMANA STUDIO · v30</div>
+          </div>
+        </aside>
+
+        <section className="main-area">
+          <header className="topbar">
+            <div className="breadcrumb">Workspace <span>/</span> {crumbLabel}</div>
+            <div className="top-actions">
+              <span className="status"><i /> Local workspace</span>
+              {accountButton}
+            </div>
+          </header>
+
+          {page === "learn" ? (
+            <LearnNirmana
+              onStartPractice={(title) =>
+                void handleQuickStart("A4", "portrait", title)
+              }
+            />
+          ) : (
+            <InspirationGallery
+              onUseIdea={(paper, orientation, title) =>
+                void handleQuickStart(paper, orientation, title)
+              }
+            />
+          )}
+        </section>
+        {studioModal}
+      </main>
+    );
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark">N</div>
+          <div><strong>nirmana</strong><span>by aispora</span></div>
+        </div>
+
+        <div className="nav-label">WORKSPACE</div>
+        <nav>
+          {menu.map(({ label, icon: Icon }, index) => (
+            <button
+              className={`nav-item ${index === 0 ? "active" : ""}`}
+              key={label}
+              onClick={() => setPage(index === 0 ? "home" : index === 1 ? "projects" : index === 2 ? "learn" : "inspiration")}
+            >
+              <Icon size={18} /><span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+          <div className="sidebar-bottom">
+            <button
+              type="button"
+              className="nav-item nav-donate"
+              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              onClick={() => setActiveModal("donate")}
+            >
+              <Coffee size={18} /><span>Donate for Dev</span>
+            </button>
+            <button
+              type="button"
+              className="nav-item"
+              title="Pengaturan"
+              onClick={() => setActiveModal("settings")}
+            >
+              <Settings size={18} /><span>Pengaturan</span>
+            </button>
+            <div
+              className="help-card is-clickable"
+              role="button"
+              tabIndex={0}
+              onClick={() => setActiveModal("help")}
+              onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
+            >
+              <CircleHelp size={20} />
+              <strong>Butuh bantuan?</strong>
+              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+            </div>
+            <div className="version">NIRMANA STUDIO · v30</div>
+          </div>
+      </aside>
+
+      <section className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb">Workspace <span>/</span> Beranda</div>
+          <div className="top-actions">
+            <span className="status"><i /> Local workspace</span>
+            {accountButton}
+          </div>
+        </header>
+
+        <div className="content pro-home-content">
+          <section className="pro-hero-card">
+            <div className="pro-hero-glow" aria-hidden="true" />
+            <div className="pro-hero-copy">
+              <div className="pro-hero-badge">
+                <span className="pro-live-dot" />
+                <Sparkles size={12} />
+                <span>NIRMANA STUDIO · VECTOR &amp; OP-ART ENGINE</span>
+              </div>
+              <h1 className="pro-hero-title">
+                Ruang presisi untuk<br />
+                <em>berkarya Nirmana.</em>
+              </h1>
+              <p className="pro-hero-desc">
+                Bangun komposisi titik, garis, bidang, Auto Grid, palet 11 turunan warna, hingga efek shadow 3D &amp; ilusi optik langsung di browser.
+              </p>
+              <div className="pro-hero-actions">
+                <button className="primary-button pro-cta-primary" onClick={() => startNewDocument("home")}>
+                  <Plus size={18} /> Kanvas Baru <ArrowUpRight size={16} />
+                </button>
+                <button className="pro-cta-secondary" onClick={() => setPage("projects")}>
+                  <FolderOpen size={16} /> Proyek Saya
+                  {projects.length > 0 && <span className="pro-count-pill">{projects.length}</span>}
+                </button>
+              </div>
+            </div>
+
+            <div className="pro-hero-showcase" aria-label="Komposisi Geometris Nirmana Studio">
+              <div className="studio-hero-artwork">
+                <svg viewBox="0 0 360 240" className="studio-hero-svg" role="img" aria-label="Komposisi Nirmana Geometris">
+                  <defs>
+                    <pattern id="hero-micro-grid" width="18" height="18" patternUnits="userSpaceOnUse">
+                      <path d="M 18 0 L 0 0 0 18" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="0.7" />
+                    </pattern>
+                    <linearGradient id="hero-grad-coral" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#ff6b4a" />
+                      <stop offset="100%" stopColor="#e53935" />
+                    </linearGradient>
+                    <linearGradient id="hero-grad-cobalt" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#3b82f6" />
+                      <stop offset="100%" stopColor="#1d4ed8" />
+                    </linearGradient>
+                    <linearGradient id="hero-grad-amber" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#fbbf24" />
+                      <stop offset="100%" stopColor="#f59e0b" />
+                    </linearGradient>
+                    <linearGradient id="hero-grad-emerald" x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stopColor="#10b981" />
+                      <stop offset="100%" stopColor="#8bbd45" />
+                    </linearGradient>
+                  </defs>
+                  <rect width="360" height="240" fill="#181a1f" />
+                  <rect width="360" height="240" fill="url(#hero-micro-grid)" />
+                  {/* Concentric Bauhaus / Nirmana Radial Composition */}
+                  <circle cx="132" cy="120" r="88" fill="url(#hero-grad-cobalt)" opacity="0.92" />
+                  <path d="M 132 32 A 88 88 0 0 1 220 120 L 132 120 Z" fill="url(#hero-grad-amber)" />
+                  <path d="M 132 120 L 220 120 A 88 88 0 0 1 132 208 Z" fill="url(#hero-grad-coral)" />
+                  <circle cx="132" cy="120" r="56" fill="#181a1f" />
+                  <circle cx="132" cy="120" r="42" fill="url(#hero-grad-emerald)" />
+                  <path d="M 132 78 A 42 42 0 0 0 90 120 L 132 120 Z" fill="#f4f5f7" />
+                  <circle cx="132" cy="120" r="16" fill="#181a1f" />
+                  {/* Overlapping Geometric Grid & Op-Art Accents */}
+                  <rect x="216" y="34" width="108" height="108" fill="url(#hero-grad-coral)" opacity="0.92" />
+                  <rect x="216" y="34" width="54" height="54" fill="url(#hero-grad-amber)" />
+                  <rect x="270" y="88" width="54" height="54" fill="url(#hero-grad-cobalt)" />
+                  <polygon points="216,208 270,142 324,208" fill="url(#hero-grad-emerald)" />
+                  <circle cx="270" cy="88" r="7" fill="#ffffff" />
+                  <path d="M 216 88 L 324 88 M 270 34 L 270 142" stroke="#181a1f" strokeWidth="2" />
+                  <line x1="32" y1="208" x2="328" y2="32" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" strokeDasharray="4 4" />
+                  {/* Illusion 4-point star accents */}
+                  <path d="M 60 44 Q 63 51 70 54 Q 63 57 60 64 Q 57 57 50 54 Q 57 51 60 44 Z" fill="#fbbf24" />
+                  <path d="M 304 170 Q 307 177 314 180 Q 307 183 304 190 Q 301 183 294 180 Q 301 177 304 170 Z" fill="#ffffff" />
+                </svg>
+                <span className="studio-art-tag">COMPOSITION STUDY · NIRMANA</span>
+              </div>
+              <div className="pro-showcase-bar">
+                <div className="pro-swatch-strip is-spectrum" aria-hidden="true">
+                  {["#ef4444","#f97316","#f59e0b","#eab308","#8bbd45","#10b981","#06b6d4","#3b82f6","#6366f1","#8b5cf6","#ec4899"].map((c) => (
+                    <span key={c} style={{ background: c }} />
+                  ))}
+                </div>
+                <span className="pro-showcase-meta">11-STEP HARMONY</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="section-heading pro-section-head">
+            <div>
+              <span className="eyebrow">QUICK START</span>
+              <h2>Mulai Cepat</h2>
+            </div>
+            <span className="muted">1 klik langsung masuk kanvas</span>
+          </section>
+
+          <section className="pro-quickstart-grid">
+            <button
+              type="button"
+              className="pro-qs-card"
+              onClick={() => void handleQuickStart("A4", "portrait", "Nirmana A4 Portrait")}
+            >
+              <div className="pro-qs-thumb is-portrait" />
+              <div className="pro-qs-info">
+                <strong>A4 Portrait</strong>
+                <span>210 × 297 mm · Standar Dwimatra</span>
+              </div>
+              <ArrowUpRight size={15} className="pro-qs-arrow" />
+            </button>
+
+            <button
+              type="button"
+              className="pro-qs-card"
+              onClick={() => void handleQuickStart("A4", "landscape", "Nirmana A4 Landscape")}
+            >
+              <div className="pro-qs-thumb is-landscape" />
+              <div className="pro-qs-info">
+                <strong>A4 Landscape</strong>
+                <span>297 × 210 mm · Komposisi Lebar</span>
+              </div>
+              <ArrowUpRight size={15} className="pro-qs-arrow" />
+            </button>
+
+            <button
+              type="button"
+              className="pro-qs-card"
+              onClick={() => void handleQuickStart("A3", "portrait", "Nirmana A3 Studio")}
+            >
+              <div className="pro-qs-thumb is-a3" />
+              <div className="pro-qs-info">
+                <strong>A3 Studio</strong>
+                <span>297 × 420 mm · Kanvas Besar</span>
+              </div>
+              <ArrowUpRight size={15} className="pro-qs-arrow" />
+            </button>
+
+            <button
+              type="button"
+              className="pro-qs-card is-accent"
+              onClick={() => startNewDocument("home")}
+            >
+              <div className="pro-qs-thumb is-custom"><Plus size={18} /></div>
+              <div className="pro-qs-info">
+                <strong>Ukuran Custom</strong>
+                <span>Atur lebar &amp; tinggi bebas (mm)</span>
+              </div>
+              <ArrowUpRight size={15} className="pro-qs-arrow" />
+            </button>
+          </section>
+
+          {projects.length > 0 && (
+            <>
+              <section className="section-heading pro-section-head">
+                <div>
+                  <span className="eyebrow">RECENT WORKS</span>
+                  <h2>Lanjutkan Karya Terbaru</h2>
+                </div>
+                <button type="button" className="pro-link-btn" onClick={() => setPage("projects")}>
+                  Lihat semua ({projects.length}) <MoveRight size={15} />
+                </button>
+              </section>
+
+              <section className="pro-recent-grid">
+                {projects.slice(0, 4).map((project) => (
+                  <article
+                    className="pro-recent-card"
+                    key={project.id}
+                    onClick={() => handleOpenProject(project)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === "Enter" && handleOpenProject(project)}
+                  >
+                    <div className="pro-recent-preview">
+                      <ProjectThumbnail project={project} />
+                      <span className="pro-recent-badge">{project.settings.paperSize}</span>
+                    </div>
+                    <div className="pro-recent-meta">
+                      <strong>{project.settings.name}</strong>
+                      <span>
+                        {project.settings.width}×{project.settings.height} mm · {project.objects.length} objek
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </section>
+            </>
+          )}
+
+          <section className="section-heading pro-section-head">
+            <div>
+              <span className="eyebrow">STUDIO CAPABILITIES</span>
+              <h2>Alat Desain Lengkap</h2>
+            </div>
+            <span className="muted">Siap pakai tanpa instalasi</span>
+          </section>
+
+          <section className="pro-features-bento">
+            <div className="pro-feature-tile">
+              <span className="pro-feature-tag">01 · COLOR</span>
+              <h3>Palet 11 Turunan</h3>
+              <p>Mode Monochrome &amp; Warna dengan gradasi tint–shade presisi untuk harmoni Nirmana.</p>
+            </div>
+            <div className="pro-feature-tile">
+              <span className="pro-feature-tag">02 · GEOMETRY</span>
+              <h3>Auto Grid &amp; Fill Irisan</h3>
+              <p>Buat grid 5–300 mm otomatis dan warnai tiap ruang irisan dengan anti-celah halus.</p>
+            </div>
+            <div className="pro-feature-tile">
+              <span className="pro-feature-tag">03 · OP-ART</span>
+              <h3>Shadow 3D &amp; Titik Ilusi</h3>
+              <p>Kuas airbrush berbayang lembut dan 5 model titik (termasuk bintang 4 ilusi optik).</p>
+            </div>
+            <div className="pro-feature-tile">
+              <span className="pro-feature-tag">04 · EXPORT</span>
+              <h3>PNG 200 DPI &amp; SVG</h3>
+              <p>Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.</p>
+            </div>
+          </section>
+        </div>
+      </section>
+      {studioModal}
+    </main>
+  );
+}
+
+export default App;

@@ -1,0 +1,15 @@
+/**
+ * Konfigurasi tautan dukungan pengembangan (Donate for Dev) & Google OAuth.
+ * Catatan: Google OAuth Web Client ID bersifat publik (bukan API secret).
+ * Anda bisa mengisinya lewat environment variable VITE_GOOGLE_CLIENT_ID
+ * di Cloudflare Pages / .env.local, atau langsung di field default di bawah.
+ */
+export const SUPPORT_CONFIG = {
+  donateUrl: "https://ko-fi.com/nirmanastudio",
+  donatePlatformLabel: "Ko-fi",
+  paypalUrl: "https://paypal.me/bimsaljianshah",
+  ecosystemName: "Aispora",
+  ecosystemUrl: "https://aispora.my.id",
+  appDomain: "nirmana.aispora.my.id",
+  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? "",
+} as const;
