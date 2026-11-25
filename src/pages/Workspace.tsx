@@ -680,6 +680,9 @@ export default function Workspace({ document, onBack }: Props) {
   const [brushSize, setBrushSize] = useState<number>(4);
   const [brushBlur, setBrushBlur] = useState<number>(3);
   const [brushColor, setBrushColor] = useState<string>("#1a1a1a");
+  const [eraserMode, setEraserMode] = useState<"manual" | "object">("manual");
+  const [eraserSize, setEraserSize] = useState<number>(6);
+  const [eraserPoints, setEraserPoints] = useState<Coordinate[]>([]);
   const [pointShape, setPointShape] = useState<PointShape>("star4");
   const [pointSize, setPointSize] = useState<number>(2.5);
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
@@ -1715,7 +1718,7 @@ export default function Workspace({ document, onBack }: Props) {
       return;
     }
 
-    if (activeTool === "eraser") {
+    if (activeTool === "eraser" && eraserMode === "object") {
       const position = getRawCoordinate(event);
       const target = findObjectAt(position, event.currentTarget);
 
@@ -2063,6 +2066,14 @@ export default function Workspace({ document, onBack }: Props) {
       return;
     }
 
+    if (activeTool === "eraser" && eraserMode === "manual") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const start = getRawCoordinate(event);
+      setEraserPoints([start]);
+      return;
+    }
+
     if (activeTool === "line") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -2204,6 +2215,14 @@ export default function Workspace({ document, onBack }: Props) {
       const last = brushPoints[brushPoints.length - 1];
       if (Math.hypot(position.x - last.x, position.y - last.y) >= 0.6) {
         setBrushPoints((prev) => [...prev, position]);
+      }
+      return;
+    }
+
+    if (activeTool === "eraser" && eraserMode === "manual" && eraserPoints.length > 0) {
+      const last = eraserPoints[eraserPoints.length - 1];
+      if (Math.hypot(position.x - last.x, position.y - last.y) >= 0.5) {
+        setEraserPoints((prev) => [...prev, position]);
       }
       return;
     }
@@ -2362,6 +2381,40 @@ export default function Workspace({ document, onBack }: Props) {
             : "Goresan kuas dibuat",
       );
       setBrushPoints([]);
+      return;
+    }
+
+    if (activeTool === "eraser" && eraserMode === "manual" && eraserPoints.length > 0) {
+      const end = getRawCoordinate(event);
+      let pts =
+        Math.hypot(
+          end.x - eraserPoints[eraserPoints.length - 1].x,
+          end.y - eraserPoints[eraserPoints.length - 1].y,
+        ) >= 0.3
+          ? [...eraserPoints, end]
+          : eraserPoints;
+      if (pts.length === 1) {
+        pts = [pts[0], { x: pts[0].x + 0.1, y: pts[0].y + 0.1 }];
+      }
+      const eraseObj: DocumentObject = {
+        id: generateUuid(),
+        type: "brush",
+        layerId: activeLayerId,
+        points: pts,
+        stroke: canvasBackground,
+        strokeWidth: eraserSize,
+        blur: 0,
+        opacity: 1,
+        blendMode: "normal",
+      };
+      const mirroredErase = expandObjectWithMirror(eraseObj, mirrorMode, width, height, generateUuid);
+      commitObjects(
+        [...objects, ...mirroredErase],
+        mirroredErase.length > 1
+          ? `Hapus manual (${mirroredErase.length}× Mirror)`
+          : "Hapus manual",
+      );
+      setEraserPoints([]);
       return;
     }
 
@@ -2571,6 +2624,7 @@ export default function Workspace({ document, onBack }: Props) {
     setArcEnd(null);
     setArcPreview(null);
     setBrushPoints([]);
+    setEraserPoints([]);
     panStateRef.current = null;
     setIsPanning(false);
     clearSelection();
@@ -2580,7 +2634,7 @@ export default function Workspace({ document, onBack }: Props) {
   function handleToolChange(tool: Tool) {
     cancelInteraction();
     if (tool === activeTool) {
-      if (tool === "brush" || tool === "point") {
+      if (tool === "brush" || tool === "point" || tool === "eraser") {
         setActiveRightDrawer((prev) => (prev === "brush" ? null : "brush"));
       }
       return;
@@ -3814,7 +3868,7 @@ export default function Workspace({ document, onBack }: Props) {
             >
               <svg
                 style={{ isolation: "isolate" }}
-                className={`ws-paper ${activeTool === "point" || activeTool === "line" || activeTool === "polygon" || activeTool === "arc" || activeTool === "text" || activeTool === "fill" || activeTool === "brush" ? "drawing-mode" : ""} ${activeTool === "hand" ? (isPanning ? "pan-mode is-panning" : "pan-mode") : ""}`}
+                className={`ws-paper ${activeTool === "point" || activeTool === "line" || activeTool === "polygon" || activeTool === "arc" || activeTool === "text" || activeTool === "fill" || activeTool === "brush" || (activeTool === "eraser" && eraserMode === "manual") ? "drawing-mode" : ""} ${activeTool === "hand" ? (isPanning ? "pan-mode is-panning" : "pan-mode") : ""}`}
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox={`0 0 ${width} ${height}`}
                 role="img"
@@ -4331,6 +4385,28 @@ export default function Workspace({ document, onBack }: Props) {
                   );
                 })}
 
+                {eraserPoints.length > 0 && (
+                  <g pointerEvents="none">
+                    <path
+                      d={getSmoothBrushPath(eraserPoints)}
+                      fill="none"
+                      stroke={canvasBackground}
+                      strokeWidth={eraserSize}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <circle
+                      cx={eraserPoints[eraserPoints.length - 1].x}
+                      cy={eraserPoints[eraserPoints.length - 1].y}
+                      r={eraserSize / 2}
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeWidth={0.5}
+                      strokeDasharray="1.5 1.5"
+                    />
+                  </g>
+                )}
+
                 {brushPoints.length > 0 && (
                   <g
                     pointerEvents="none"
@@ -4491,7 +4567,7 @@ export default function Workspace({ document, onBack }: Props) {
               { id: "layout", label: "Layout", icon: LayoutGrid },
               { id: "grid", label: "Grid", icon: Grid3X3 },
               { id: "palette", label: "Palet", icon: Palette },
-              { id: "brush", label: activeTool === "point" ? "Titik" : "Kuas", icon: Sparkles },
+              { id: "brush", label: activeTool === "eraser" ? "Hapus" : activeTool === "point" ? "Titik" : "Kuas", icon: Sparkles },
               { id: "layers", label: "Layers", icon: LayersIcon },
               { id: "inspector", label: "Objek", icon: SlidersHorizontal },
               { id: "document", label: "Info", icon: FileText },
@@ -4529,9 +4605,11 @@ export default function Workspace({ document, onBack }: Props) {
                   : activeRightDrawer === "palette"
                     ? "PALET WARNA"
                     : activeRightDrawer === "brush"
-                      ? activeTool === "point"
-                        ? "MODEL TITIK (ILUSI OPTIK)"
-                        : "KUAS & SHADOW 3D"
+                      ? activeTool === "eraser"
+                        ? "PENGHAPUS (ERASER)"
+                        : activeTool === "point"
+                          ? "MODEL TITIK (ILUSI OPTIK)"
+                          : "KUAS & SHADOW 3D"
                       : activeRightDrawer === "layers"
                         ? "LAYERS"
                         : activeRightDrawer === "inspector"
@@ -4555,21 +4633,72 @@ export default function Workspace({ document, onBack }: Props) {
                 <div className="ws-layout-segmented ws-tool-context-tabs">
                   <button
                     type="button"
-                    className={activeTool !== "point" ? "active" : ""}
+                    className={activeTool !== "point" && activeTool !== "eraser" ? "active" : ""}
                     onClick={() => setActiveTool("brush")}
                   >
-                    Kuas &amp; Shadow
+                    Kuas
                   </button>
                   <button
                     type="button"
                     className={activeTool === "point" ? "active" : ""}
                     onClick={() => setActiveTool("point")}
                   >
-                    Model Titik
+                    Titik
+                  </button>
+                  <button
+                    type="button"
+                    className={activeTool === "eraser" ? "active" : ""}
+                    onClick={() => setActiveTool("eraser")}
+                  >
+                    Hapus
                   </button>
                 </div>
 
-                {activeTool !== "point" ? (
+                {activeTool === "eraser" ? (
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Mode Penghapus</span>
+                  <div className="ws-layout-segmented">
+                    <button
+                      type="button"
+                      className={eraserMode === "manual" ? "active" : ""}
+                      onClick={() => setEraserMode("manual")}
+                    >
+                      Hapus Manual
+                    </button>
+                    <button
+                      type="button"
+                      className={eraserMode === "object" ? "active" : ""}
+                      onClick={() => setEraserMode("object")}
+                    >
+                      Hapus 1 Objek
+                    </button>
+                  </div>
+                  {eraserMode === "manual" ? (
+                    <div className="ws-layout-group" style={{ marginTop: 10 }}>
+                      <div className="ws-autogrid-header">
+                        <span>Ukuran Penghapus</span>
+                        <strong>{eraserSize} mm</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={1}
+                        max={30}
+                        step={0.5}
+                        value={eraserSize}
+                        onChange={(e) => setEraserSize(Number(e.currentTarget.value))}
+                      />
+                      <span className="ws-layout-label" style={{ opacity: 0.78, fontWeight: 400 }}>
+                        Gosok area yang ingin dihapus (mendukung Mirror &amp; Undo).
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="ws-layout-label" style={{ marginTop: 8, opacity: 0.78, fontWeight: 400 }}>
+                      Ketuk 1 objek (garis, bidang, atau titik) untuk menghapusnya utuh.
+                    </span>
+                  )}
+                </div>
+                ) : activeTool !== "point" ? (
                 <>
                 <div className="ws-layout-group">
                   <span className="ws-layout-label">Mode Kuas (Tool Brush)</span>
