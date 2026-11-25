@@ -1,0 +1,392 @@
+import type { DocumentObject, PolygonPoint } from "../types/document";
+type Coordinate = PolygonPoint;
+
+export type DistortionMode = "bulge" | "pinch" | "swirl";
+export type GridStyle = "square" | "diagonal" | "isometric" | "radial";
+
+function distortPoint(
+  pt: Coordinate,
+  mode: DistortionMode,
+  strength: number,
+  cx: number,
+  cy: number,
+  maxR: number,
+): Coordinate {
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-4 || dist >= maxR) return pt;
+
+  const norm = dist / maxR; // 0..1
+  const falloff = (1 - norm) * (1 - norm);
+
+  if (mode === "swirl") {
+    const angle = strength * 1.65 * falloff;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+    return {
+      x: Number((cx + dx * cosA - dy * sinA).toFixed(2)),
+      y: Number((cy + dx * sinA + dy * cosA).toFixed(2)),
+    };
+  }
+
+  // bulge pushes outward (>1), pinch pulls inward (<1)
+  const factor =
+    mode === "bulge"
+      ? 1 + strength * 0.55 * falloff
+      : Math.max(0.25, 1 - strength * 0.52 * falloff);
+
+  return {
+    x: Number((cx + dx * factor).toFixed(2)),
+    y: Number((cy + dy * factor).toFixed(2)),
+  };
+}
+
+function subdivideLine(
+  p1: Coordinate,
+  p2: Coordinate,
+  segments = 8,
+): Coordinate[] {
+  const pts: Coordinate[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    pts.push({
+      x: p1.x + (p2.x - p1.x) * t,
+      y: p1.y + (p2.y - p1.y) * t,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Menerapkan efek distorsi geometris Op-Art (Bulge / Pinch / Swirl)
+ * pada objek terpilih (atau semua objek di layer aktif jika tidak ada seleksi).
+ */
+export function applyOpArtDistortion(
+  objects: DocumentObject[],
+  targetIds: Set<string>,
+  mode: DistortionMode,
+  strength: number,
+  canvasWidth: number,
+  canvasHeight: number,
+): DocumentObject[] {
+  const cx = canvasWidth / 2;
+  const cy = canvasHeight / 2;
+  const maxR = Math.hypot(cx, cy) * 0.92;
+  const warp = (pt: Coordinate) =>
+    distortPoint(pt, mode, strength, cx, cy, maxR);
+
+  return objects.map((obj) => {
+    if (!targetIds.has(obj.id)) return obj;
+
+    if (obj.type === "point") {
+      const p = warp({ x: obj.x, y: obj.y });
+      return { ...obj, x: p.x, y: p.y };
+    }
+
+    if (obj.type === "line") {
+      const pts = subdivideLine(
+        { x: obj.x1, y: obj.y1 },
+        { x: obj.x2, y: obj.y2 },
+        10,
+      ).map(warp);
+      return {
+        id: obj.id,
+        type: "brush",
+        layerId: obj.layerId,
+        points: pts,
+        stroke: obj.stroke ?? "#202820",
+        strokeWidth: obj.strokeWidth ?? 0.7,
+        blur: 0,
+        opacity: obj.opacity ?? 1,
+        blendMode: obj.blendMode,
+      };
+    }
+
+    if (obj.type === "rectangle") {
+      const corners: PolygonPoint[] = [
+        { x: obj.x, y: obj.y },
+        { x: obj.x + obj.width * 0.5, y: obj.y },
+        { x: obj.x + obj.width, y: obj.y },
+        { x: obj.x + obj.width, y: obj.y + obj.height * 0.5 },
+        { x: obj.x + obj.width, y: obj.y + obj.height },
+        { x: obj.x + obj.width * 0.5, y: obj.y + obj.height },
+        { x: obj.x, y: obj.y + obj.height },
+        { x: obj.x, y: obj.y + obj.height * 0.5 },
+      ].map(warp);
+      return {
+        id: obj.id,
+        type: "polygon",
+        layerId: obj.layerId,
+        points: corners,
+        fill: obj.fill,
+        stroke: obj.stroke,
+        strokeWidth: obj.strokeWidth,
+        opacity: obj.opacity,
+        blendMode: obj.blendMode,
+      };
+    }
+
+    if (obj.type === "polygon") {
+      return { ...obj, points: obj.points.map(warp) };
+    }
+
+    if (obj.type === "brush") {
+      return { ...obj, points: obj.points.map(warp) };
+    }
+
+    if (obj.type === "circle") {
+      const c = warp({ x: obj.cx, y: obj.cy });
+      const edge = warp({ x: obj.cx + obj.radius, y: obj.cy });
+      const newR = Math.max(0.5, Number(Math.hypot(edge.x - c.x, edge.y - c.y).toFixed(2)));
+      return { ...obj, cx: c.x, cy: c.y, radius: newR };
+    }
+
+    if (obj.type === "arc") {
+      const p1 = warp({ x: obj.x1, y: obj.y1 });
+      const pm = warp({ x: obj.xm, y: obj.ym });
+      const p2 = warp({ x: obj.x2, y: obj.y2 });
+      return { ...obj, x1: p1.x, y1: p1.y, xm: pm.x, ym: pm.y, x2: p2.x, y2: p2.y };
+    }
+
+    if (obj.type === "text") {
+      const p = warp({ x: obj.x, y: obj.y });
+      return { ...obj, x: p.x, y: p.y };
+    }
+
+    return obj;
+  });
+}
+
+function getObjectBBox(obj: DocumentObject): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (obj.type === "point") {
+    const r = obj.size ?? 1.5;
+    return { minX: obj.x - r, minY: obj.y - r, maxX: obj.x + r, maxY: obj.y + r };
+  }
+  if (obj.type === "rectangle") {
+    return { minX: obj.x, minY: obj.y, maxX: obj.x + obj.width, maxY: obj.y + obj.height };
+  }
+  if (obj.type === "circle") {
+    return { minX: obj.cx - obj.radius, minY: obj.cy - obj.radius, maxX: obj.cx + obj.radius, maxY: obj.cy + obj.radius };
+  }
+  if (obj.type === "line") {
+    return { minX: Math.min(obj.x1, obj.x2), minY: Math.min(obj.y1, obj.y2), maxX: Math.max(obj.x1, obj.x2), maxY: Math.max(obj.y1, obj.y2) };
+  }
+  if (obj.type === "arc") {
+    return {
+      minX: Math.min(obj.x1, obj.xm, obj.x2),
+      minY: Math.min(obj.y1, obj.ym, obj.y2),
+      maxX: Math.max(obj.x1, obj.xm, obj.x2),
+      maxY: Math.max(obj.y1, obj.ym, obj.y2),
+    };
+  }
+  if (obj.type === "polygon" || obj.type === "brush") {
+    if (obj.points.length === 0) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of obj.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { minX, minY, maxX, maxY };
+  }
+  return null;
+}
+
+function translateObject(obj: DocumentObject, dx: number, dy: number, newId: string): DocumentObject {
+  if (obj.type === "point") return { ...obj, id: newId, x: obj.x + dx, y: obj.y + dy };
+  if (obj.type === "rectangle") return { ...obj, id: newId, x: obj.x + dx, y: obj.y + dy };
+  if (obj.type === "circle") return { ...obj, id: newId, cx: obj.cx + dx, cy: obj.cy + dy };
+  if (obj.type === "line") return { ...obj, id: newId, x1: obj.x1 + dx, y1: obj.y1 + dy, x2: obj.x2 + dx, y2: obj.y2 + dy };
+  if (obj.type === "arc") return { ...obj, id: newId, x1: obj.x1 + dx, y1: obj.y1 + dy, xm: obj.xm + dx, ym: obj.ym + dy, x2: obj.x2 + dx, y2: obj.y2 + dy };
+  if (obj.type === "polygon") return { ...obj, id: newId, points: obj.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  if (obj.type === "brush") return { ...obj, id: newId, points: obj.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  return { ...obj, id: newId, x: obj.x + dx, y: obj.y + dy };
+}
+
+/**
+ * Auto Pattern Generator: menyusun bentuk dasar terpilih secara matematis
+ * mengisi seluruh kanvas mengikuti ukuran Base Grid yang aktif.
+ */
+export function generateAutoTilePattern(
+  selectedObjects: DocumentObject[],
+  canvasWidth: number,
+  canvasHeight: number,
+  gridSpacingMm: number,
+  genId: () => string,
+): DocumentObject[] {
+  if (selectedObjects.length === 0) return [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const obj of selectedObjects) {
+    const b = getObjectBBox(obj);
+    if (!b) continue;
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!Number.isFinite(minX)) return [];
+
+  const sp = gridSpacingMm > 0 ? gridSpacingMm : 10;
+  const rawW = Math.max(sp, maxX - minX);
+  const rawH = Math.max(sp, maxY - minY);
+  const stepX = Math.max(sp, Math.ceil(rawW / sp) * sp);
+  const stepY = Math.max(sp, Math.ceil(rawH / sp) * sp);
+
+  const created: DocumentObject[] = [];
+  const maxObjects = 420;
+
+  for (let y = 0; y < canvasHeight; y += stepY) {
+    for (let x = 0; x < canvasWidth; x += stepX) {
+      const dx = x - minX;
+      const dy = y - minY;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      for (const obj of selectedObjects) {
+        if (created.length >= maxObjects) return created;
+        created.push(translateObject(obj, dx, dy, genId()));
+      }
+    }
+  }
+  return created;
+}
+
+/**
+ * Radial Fan / Sunburst Generator: menyebarkan garis dari titik pusat kanvas ke sekeliling.
+ */
+export function generateRadialFanLines(
+  canvasWidth: number,
+  canvasHeight: number,
+  spokeCount: number,
+  stroke: string,
+  strokeWidth: number,
+  layerId: string,
+  genId: () => string,
+): DocumentObject[] {
+  const cx = canvasWidth / 2;
+  const cy = canvasHeight / 2;
+  const radius = Math.min(cx, cy) * 0.92;
+  const count = Math.max(4, Math.min(72, Math.round(spokeCount)));
+  const lines: DocumentObject[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    lines.push({
+      id: genId(),
+      type: "line",
+      layerId,
+      x1: Number(cx.toFixed(2)),
+      y1: Number(cy.toFixed(2)),
+      x2: Number((cx + Math.cos(angle) * radius).toFixed(2)),
+      y2: Number((cy + Math.sin(angle) * radius).toFixed(2)),
+      stroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+  return lines;
+}
+
+/**
+ * Smart Endpoint Snapping: mencari titik ujung / sudut objek terdekat agar garis & kurva
+ * dapat menempel mulus pada objek yang sudah ada.
+ */
+export function findSmartSnapPoint(
+  raw: Coordinate,
+  objects: DocumentObject[],
+  toleranceMm = 3.5,
+): Coordinate | null {
+  let best: Coordinate | null = null;
+  let bestDist = toleranceMm;
+
+  const check = (x: number, y: number) => {
+    const d = Math.hypot(raw.x - x, raw.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { x, y };
+    }
+  };
+
+  for (const obj of objects) {
+    if (obj.type === "line") {
+      check(obj.x1, obj.y1);
+      check(obj.x2, obj.y2);
+    } else if (obj.type === "arc") {
+      check(obj.x1, obj.y1);
+      check(obj.xm, obj.ym);
+      check(obj.x2, obj.y2);
+    } else if (obj.type === "rectangle") {
+      check(obj.x, obj.y);
+      check(obj.x + obj.width, obj.y);
+      check(obj.x, obj.y + obj.height);
+      check(obj.x + obj.width, obj.y + obj.height);
+    } else if (obj.type === "point") {
+      check(obj.x, obj.y);
+    } else if (obj.type === "circle") {
+      check(obj.cx, obj.cy);
+    } else if (obj.type === "polygon") {
+      for (const p of obj.points) check(p.x, p.y);
+    }
+  }
+  return best;
+}
+
+export interface AlignmentGuides {
+  verticalX: number | null;
+  horizontalY: number | null;
+}
+
+/**
+ * Smart Alignment Guides: menghitung garis bantu sejajar pusat kanvas / objek lain saat drag.
+ */
+export function computeAlignmentGuides(
+  draggedIds: Set<string>,
+  objects: DocumentObject[],
+  canvasWidth: number,
+  canvasHeight: number,
+  toleranceMm = 2.5,
+): AlignmentGuides {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const obj of objects) {
+    if (!draggedIds.has(obj.id)) continue;
+    const b = getObjectBBox(obj);
+    if (!b) continue;
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!Number.isFinite(minX)) return { verticalX: null, horizontalY: null };
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  let verticalX: number | null = null;
+  let horizontalY: number | null = null;
+
+  if (Math.abs(cx - canvasWidth / 2) <= toleranceMm) verticalX = canvasWidth / 2;
+  if (Math.abs(cy - canvasHeight / 2) <= toleranceMm) horizontalY = canvasHeight / 2;
+
+  if (verticalX === null || horizontalY === null) {
+    for (const obj of objects) {
+      if (draggedIds.has(obj.id)) continue;
+      const b = getObjectBBox(obj);
+      if (!b) continue;
+      const ocx = (b.minX + b.maxX) / 2;
+      const ocy = (b.minY + b.maxY) / 2;
+      if (verticalX === null) {
+        if (Math.abs(cx - ocx) <= toleranceMm) verticalX = ocx;
+        else if (Math.abs(minX - b.minX) <= toleranceMm) verticalX = b.minX;
+        else if (Math.abs(maxX - b.maxX) <= toleranceMm) verticalX = b.maxX;
+      }
+      if (horizontalY === null) {
+        if (Math.abs(cy - ocy) <= toleranceMm) horizontalY = ocy;
+        else if (Math.abs(minY - b.minY) <= toleranceMm) horizontalY = b.minY;
+        else if (Math.abs(maxY - b.maxY) <= toleranceMm) horizontalY = b.maxY;
+      }
+      if (verticalX !== null && horizontalY !== null) break;
+    }
+  }
+
+  return { verticalX, horizontalY };
+}

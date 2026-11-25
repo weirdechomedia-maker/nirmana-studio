@@ -63,6 +63,16 @@ import {
   getPointShapePath,
   getSmoothBrushPath,
 } from "../lib/pointShapes";
+import {
+  applyOpArtDistortion,
+  computeAlignmentGuides,
+  findSmartSnapPoint,
+  generateAutoTilePattern,
+  generateRadialFanLines,
+  type AlignmentGuides,
+  type DistortionMode,
+  type GridStyle,
+} from "../lib/nirmanaAdvanced";
 import ColorPalettePanel from "../components/ColorPalettePanel";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
@@ -683,6 +693,10 @@ export default function Workspace({ document, onBack }: Props) {
   const [eraserMode, setEraserMode] = useState<"manual" | "object">("manual");
   const [eraserSize, setEraserSize] = useState<number>(6);
   const [eraserPoints, setEraserPoints] = useState<Coordinate[]>([]);
+  const [gridStyle, setGridStyle] = useState<GridStyle>("square");
+  const [radialSpokes, setRadialSpokes] = useState<number>(16);
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null });
+  const [drawCrosshair, setDrawCrosshair] = useState<Coordinate | null>(null);
   const [pointShape, setPointShape] = useState<PointShape>("star4");
   const [pointSize, setPointSize] = useState<number>(2.5);
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
@@ -1539,6 +1553,8 @@ export default function Workspace({ document, onBack }: Props) {
   // ON → kelipatan gridSpacing (dalam mm) dengan clamp batas dokumen.
   function snapToGrid(point: Coordinate): Coordinate {
     if (!snapEnabled) return point;
+    const smartPt = findSmartSnapPoint(point, objects, Math.max(2.8, gridSpacingMm * 0.35));
+    if (smartPt) return smartPt;
     const sp = gridSpacingMm;
     if (!(sp > 0) || !isFinite(sp)) return point;
     const maxX = Math.floor(width / sp) * sp;
@@ -2228,17 +2244,23 @@ export default function Workspace({ document, onBack }: Props) {
     }
 
     if (activeTool === "polygon" && polygonPoints.length > 0) {
-      setPolygonPreview(snapToGrid(position));
+      const snapped = snapToGrid(position);
+      setPolygonPreview(snapped);
+      setDrawCrosshair(snapped);
       return;
     }
 
     if (activeTool === "line" && lineStart) {
-      setLinePreview(getOctilinearEnd(lineStart, position));
+      const endPt = getOctilinearEnd(lineStart, position);
+      setLinePreview(endPt);
+      setDrawCrosshair(endPt);
       return;
     }
 
     if (activeTool === "arc" && arcStart) {
-      setArcPreview(snapToGrid(position));
+      const snapped = snapToGrid(position);
+      setArcPreview(snapped);
+      setDrawCrosshair(snapped);
       return;
     }
 
@@ -2246,7 +2268,9 @@ export default function Workspace({ document, onBack }: Props) {
       (activeTool === "rectangle" || activeTool === "circle") &&
       shapeStart
     ) {
-      setShapePreview(snapToGrid(position));
+      const snapped = snapToGrid(position);
+      setShapePreview(snapped);
+      setDrawCrosshair(snapped);
       return;
     }
 
@@ -2325,17 +2349,21 @@ export default function Workspace({ document, onBack }: Props) {
       dy = clamp(dy, -minY, height - maxY);
     }
 
-    setObjects(
-      dragState.originalObjects.map((object) =>
-        dragState.selectedIds.includes(object.id)
-          ? translateObjectScreen(object, dx, dy)
-          : object,
-      ),
+    const movedObjects = dragState.originalObjects.map((object) =>
+      dragState.selectedIds.includes(object.id)
+        ? translateObjectScreen(object, dx, dy)
+        : object,
+    );
+    setObjects(movedObjects);
+    setAlignmentGuides(
+      computeAlignmentGuides(new Set(dragState.selectedIds), movedObjects, width, height, 2.5),
     );
   }
 
   function handlePointerUp(event: PointerEvent<SVGSVGElement>) {
     pointerDownRef.current = false;
+    setDrawCrosshair(null);
+    setAlignmentGuides({ verticalX: null, horizontalY: null });
 
     if (panStateRef.current) {
       panStateRef.current = null;
@@ -2625,10 +2653,44 @@ export default function Workspace({ document, onBack }: Props) {
     setArcPreview(null);
     setBrushPoints([]);
     setEraserPoints([]);
+    setDrawCrosshair(null);
+    setAlignmentGuides({ verticalX: null, horizontalY: null });
     panStateRef.current = null;
     setIsPanning(false);
     clearSelection();
     setDragState(null);
+  }
+
+  function handleApplyDistortion(mode: DistortionMode) {
+    const visibleLayerIds = new Set(layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+    const targetIds = new Set(
+      selectedIds.length > 0
+        ? selectedIds
+        : objects.filter((o) => !o.layerId || visibleLayerIds.has(o.layerId)).map((o) => o.id),
+    );
+    if (targetIds.size === 0) return;
+    const next = applyOpArtDistortion(objects, targetIds, mode, 0.72, width, height);
+    const label = mode === "bulge" ? "Distorsi Cembung (Bulge)" : mode === "pinch" ? "Distorsi Cekung (Pinch)" : "Distorsi Pusaran (Swirl)";
+    commitObjects(next, label);
+  }
+
+  function handleAutoTilePattern() {
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    const baseObjs =
+      selectedIds.length > 0
+        ? objects.filter((o) => selectedIds.includes(o.id))
+        : objects.slice(-1);
+    if (baseObjs.length === 0) return;
+    const tiled = generateAutoTilePattern(baseObjs, width, height, gridSpacingMm, generateUuid);
+    if (tiled.length === 0) return;
+    commitObjects([...objects, ...tiled], `Auto Pattern (${tiled.length} objek)`);
+  }
+
+  function handleGenerateRadialFan() {
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    const strokeCol = activeStroke !== "none" ? activeStroke : "#202820";
+    const lines = generateRadialFanLines(width, height, radialSpokes, strokeCol, activeStrokeWidth, activeLayerId, generateUuid);
+    commitObjects([...objects, ...lines], `Pola Radial Kipas (${lines.length} garis)`);
   }
 
   function handleToolChange(tool: Tool) {
@@ -3587,8 +3649,10 @@ export default function Workspace({ document, onBack }: Props) {
     const midX = (t0.clientX + t1.clientX) / 2;
     const midY = (t0.clientY + t1.clientY) / 2;
 
-    const ratio = dist / pinch.startDist;
-    const nextZoom = clamp(Number((pinch.startZoom * ratio).toFixed(3)), 0.15, 4);
+    if (Math.abs(dist - pinch.startDist) < 2) return;
+    const rawRatio = dist / pinch.startDist;
+    const dampedRatio = 1 + (rawRatio - 1) * 0.68;
+    const nextZoom = clamp(Number((pinch.startZoom * dampedRatio).toFixed(3)), 0.2, 4);
 
     setZoomMode("manual");
     setZoom(nextZoom);
@@ -3755,7 +3819,44 @@ export default function Workspace({ document, onBack }: Props) {
               <span>{paperSize}</span>
               <span className="ws-info-separator">/</span>
               <span>{orientation}</span>
-              <span className="ws-grid-description">BASE GRID {gridSpacing} {gridUnit.toUpperCase()}</span>
+              <label className="ws-topbar-grid-select" title="Atur cepat ukuran Base Grid">
+                <span>GRID</span>
+                <select
+                  value={gridSpacing}
+                  onChange={(e) => handleGridSpacingChange(e.currentTarget.value)}
+                  aria-label="Ukuran Base Grid"
+                >
+                  {[5, 10, 15, 20, 25, 30].map((v) => (
+                    <option key={v} value={v}>
+                      {v} {gridUnit}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="ws-grid-style-btn"
+                title="Ganti Pola Grid (Kotak / Diagonal / Isometrik / Radial)"
+                onClick={() =>
+                  setGridStyle((prev) =>
+                    prev === "square"
+                      ? "diagonal"
+                      : prev === "diagonal"
+                        ? "isometric"
+                        : prev === "isometric"
+                          ? "radial"
+                          : "square",
+                  )
+                }
+              >
+                {gridStyle === "square"
+                  ? "Kotak"
+                  : gridStyle === "diagonal"
+                    ? "Diagonal"
+                    : gridStyle === "isometric"
+                      ? "Isometrik"
+                      : `Radial ${radialSpokes}`}
+              </button>
               {mirrorMode !== "off" && (
                 <span className="ws-mirror-badge">
                   MIRROR {mirrorMode === "quad" ? "¼" : mirrorMode === "radial8" ? "8×" : mirrorMode === "horizontal" ? "H" : "V"}
@@ -3921,13 +4022,69 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 )}
 
-                {showGrid && (
+                {showGrid && gridStyle === "square" && (
                   <rect
                     width={width}
                     height={height}
                     fill="url(#nirmana-grid)"
                     pointerEvents="none"
                   />
+                )}
+                {showGrid && gridStyle === "diagonal" && (
+                  <g pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
+                    {Array.from({ length: Math.ceil((width + height) / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
+                      const d = i * Math.max(4, gridSpacingMm);
+                      return (
+                        <g key={`diag-${i}`}>
+                          <line x1={d} y1={0} x2={0} y2={d} />
+                          <line x1={width - d} y1={0} x2={width} y2={d} />
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+                {showGrid && gridStyle === "isometric" && (
+                  <g pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
+                    {Array.from({ length: Math.ceil(height / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
+                      const y = i * Math.max(4, gridSpacingMm);
+                      return <line key={`isoh-${i}`} x1={0} y1={y} x2={width} y2={y} />;
+                    })}
+                    {Array.from({ length: Math.ceil((width + height * 1.8) / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
+                      const x = -height + i * Math.max(4, gridSpacingMm);
+                      const dx = height * 0.57735;
+                      return (
+                        <g key={`isod-${i}`}>
+                          <line x1={x} y1={0} x2={x + dx} y2={height} />
+                          <line x1={x + dx} y1={0} x2={x} y2={height} />
+                        </g>
+                      );
+                    })}
+                  </g>
+                )}
+                {showGrid && gridStyle === "radial" && (
+                  <g pointerEvents="none" stroke="#d5ddd9" strokeWidth="0.28" fill="none">
+                    {Array.from({ length: Math.ceil(Math.hypot(width / 2, height / 2) / Math.max(5, gridSpacingMm)) }, (_, i) => (
+                      <circle
+                        key={`rc-${i}`}
+                        cx={width / 2}
+                        cy={height / 2}
+                        r={(i + 1) * Math.max(5, gridSpacingMm)}
+                      />
+                    ))}
+                    {Array.from({ length: radialSpokes }, (_, i) => {
+                      const a = (i / radialSpokes) * Math.PI * 2;
+                      const rad = Math.hypot(width / 2, height / 2);
+                      return (
+                        <line
+                          key={`rs-${i}`}
+                          x1={width / 2}
+                          y1={height / 2}
+                          x2={width / 2 + Math.cos(a) * rad}
+                          y2={height / 2 + Math.sin(a) * rad}
+                        />
+                      );
+                    })}
+                  </g>
                 )}
 
                 {mirrorMode !== "off" && (
@@ -4551,13 +4708,91 @@ export default function Workspace({ document, onBack }: Props) {
                     pointerEvents="none"
                   />
                 )}
+                {alignmentGuides.verticalX !== null && (
+                  <line
+                    x1={alignmentGuides.verticalX}
+                    y1={0}
+                    x2={alignmentGuides.verticalX}
+                    y2={height}
+                    stroke="#ec4899"
+                    strokeWidth={0.45}
+                    strokeDasharray="2 2"
+                    pointerEvents="none"
+                  />
+                )}
+                {alignmentGuides.horizontalY !== null && (
+                  <line
+                    x1={0}
+                    y1={alignmentGuides.horizontalY}
+                    x2={width}
+                    y2={alignmentGuides.horizontalY}
+                    stroke="#ec4899"
+                    strokeWidth={0.45}
+                    strokeDasharray="2 2"
+                    pointerEvents="none"
+                  />
+                )}
+                {drawCrosshair && (
+                  <g pointerEvents="none">
+                    <line
+                      x1={drawCrosshair.x - 5}
+                      y1={drawCrosshair.y}
+                      x2={drawCrosshair.x + 5}
+                      y2={drawCrosshair.y}
+                      stroke="#8bbd45"
+                      strokeWidth={0.45}
+                    />
+                    <line
+                      x1={drawCrosshair.x}
+                      y1={drawCrosshair.y - 5}
+                      x2={drawCrosshair.x}
+                      y2={drawCrosshair.y + 5}
+                      stroke="#8bbd45"
+                      strokeWidth={0.45}
+                    />
+                    <circle
+                      cx={drawCrosshair.x}
+                      cy={drawCrosshair.y}
+                      r={1.6}
+                      fill="none"
+                      stroke="#8bbd45"
+                      strokeWidth={0.45}
+                    />
+                    <g transform={`translate(${Math.min(width - 26, Math.max(4, drawCrosshair.x - 10))}, ${Math.max(8, drawCrosshair.y - 10)})`}>
+                      <rect x={-1} y={-4.5} width={24} height={6} rx={1.5} fill="rgba(17,20,18,0.82)" />
+                      <text x={11} y={-0.6} textAnchor="middle" fontSize="3.2" fill="#d8f36a" fontFamily="monospace">
+                        {Math.round(drawCrosshair.x)},{Math.round(drawCrosshair.y)}
+                      </text>
+                    </g>
+                  </g>
+                )}
               </svg>
             </div>
           </div>
 
           <footer className="ws-bottom-bar">
-            <span>{width} × {height} mm</span>
-            <span>{objects.length} objek · {currentLayer?.name ?? "No Layer"} · {activeTool.toUpperCase()}</span>
+            <span className="ws-tool-hint">
+              {activeTool === "select"
+                ? "Pilih & geser objek (garis bantu sejajar muncul otomatis)"
+                : activeTool === "hand"
+                  ? "Geser kanvas bebas · cubit 2 jari untuk zoom stabil"
+                  : activeTool === "arc"
+                    ? "Ketuk awal → lengkung → akhir (menempel ujung garis)"
+                    : activeTool === "line"
+                      ? "Tarik garis lurus / diagonal 45° (otomatis menempel titik)"
+                      : activeTool === "eraser"
+                        ? eraserMode === "manual"
+                          ? `Hapus Manual ${eraserSize} mm · ketuk 2× Eraser untuk atur`
+                          : "Hapus 1 Objek · ketuk objek utuh untuk menghapus"
+                        : activeTool === "brush"
+                          ? `Kuas ${brushMode === "shadow" ? "Shadow 3D" : "Solid"} ${brushSize} mm · ketuk 2× untuk atur`
+                          : activeTool === "point"
+                            ? `Titik ${pointShape} ${pointSize} mm · ketuk 2× untuk ubah`
+                            : activeTool === "fill"
+                              ? "Ketuk ruang tertutup untuk mengisi warna otomatis"
+                              : `${width} × ${height} mm · ${objects.length} objek`}
+            </span>
+            <span>{objects.length} obj · {activeTool.toUpperCase()}</span>
           </footer>
         </section>
 
@@ -4967,6 +5202,65 @@ export default function Workspace({ document, onBack }: Props) {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Generator Pola &amp; Distorsi Op-Art</span>
+                  <div className="ws-mirror-grid">
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Susun bentuk terpilih otomatis memenuhi kanvas sesuai Base Grid"
+                      onClick={handleAutoTilePattern}
+                    >
+                      Auto Tile Grid
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Buat garis radial kipas dari pusat kanvas"
+                      onClick={handleGenerateRadialFan}
+                    >
+                      Radial Kipas ({radialSpokes})
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Efek cembung 3D (Bulge)"
+                      onClick={() => handleApplyDistortion("bulge")}
+                    >
+                      Cembung (Bulge)
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Efek cekung (Pinch)"
+                      onClick={() => handleApplyDistortion("pinch")}
+                    >
+                      Cekung (Pinch)
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Efek pusaran Op-Art (Swirl)"
+                      onClick={() => handleApplyDistortion("swirl")}
+                    >
+                      Pusaran (Swirl)
+                    </button>
+                  </div>
+                  <div className="ws-autogrid-header" style={{ marginTop: 6 }}>
+                    <span>Jumlah Garis Radial</span>
+                    <strong>{radialSpokes}</strong>
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={8}
+                    max={48}
+                    step={4}
+                    value={radialSpokes}
+                    onChange={(e) => setRadialSpokes(Number(e.currentTarget.value))}
+                  />
                 </div>
 
                 <div className="ws-layout-group">

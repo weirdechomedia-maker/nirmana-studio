@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { BlendMode } from "../types/document";
 import "./ColorPalettePanel.css";
 
-export type PaletteMode = "monochrome" | "color";
+export type PaletteMode = "monochrome" | "color" | "hotcold";
 export type PaletteTarget = "fill" | "stroke" | "background";
 
 export interface ColorPalettePanelProps {
@@ -56,6 +56,33 @@ export const BASE_HUES: readonly { name: string; hex: string }[] = [
 ];
 
 const STROKE_WIDTH_PRESETS = [0.4, 0.7, 1.2, 2, 3];
+
+export const BASIC_PRIMARY_COLORS: readonly { name: string; hex: string }[] = [
+  { name: "Merah", hex: "#e53935" },
+  { name: "Kuning", hex: "#fdd835" },
+  { name: "Hijau", hex: "#43a047" },
+  { name: "Biru", hex: "#1e88e5" },
+  { name: "Hitam", hex: "#111111" },
+  { name: "Putih", hex: "#ffffff" },
+];
+
+export const HOT_COLORS: readonly { label: string; hex: string }[] = [
+  { label: "Merah Tua", hex: "#991b1b" },
+  { label: "Merah", hex: "#ef4444" },
+  { label: "Oranye", hex: "#f97316" },
+  { label: "Amber", hex: "#f59e0b" },
+  { label: "Kuning", hex: "#facc15" },
+  { label: "Krem Hangat", hex: "#fef08a" },
+];
+
+export const COLD_COLORS: readonly { label: string; hex: string }[] = [
+  { label: "Navy", hex: "#1e3a8a" },
+  { label: "Biru", hex: "#2563eb" },
+  { label: "Langit", hex: "#0ea5e9" },
+  { label: "Cyan", hex: "#06b6d4" },
+  { label: "Teal", hex: "#14b8a6" },
+  { label: "Ungu Dingin", hex: "#6366f1" },
+];
 
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
@@ -264,6 +291,34 @@ export default function ColorPalettePanel({
             >
               Warna
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "hotcold"}
+              className={mode === "hotcold" ? "active" : ""}
+              onClick={() => setMode("hotcold")}
+            >
+              Hot &amp; Cold
+            </button>
+          </div>
+
+          <div className="ws-basic-colors-row" aria-label="Warna Dasar Cepat">
+            {BASIC_PRIMARY_COLORS.map((c) => (
+              <button
+                key={c.hex}
+                type="button"
+                className={`ws-basic-color-chip ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                style={{ background: c.hex }}
+                title={`${c.name} (${c.hex.toUpperCase()})`}
+                aria-label={c.name}
+                onClick={() => {
+                  handleSelectSwatch(c.hex);
+                  if (mode === "color" && c.hex !== "#111111" && c.hex !== "#ffffff") {
+                    setBaseHue(c.hex);
+                  }
+                }}
+              />
+            ))}
           </div>
 
           {/* Target Penerapan: Isi / Garis / Latar */}
@@ -365,7 +420,44 @@ export default function ColorPalettePanel({
             </div>
           )}
 
-          {/* 11 Turunan Warna */}
+          {mode === "hotcold" ? (
+            <div className="ws-hotcold-box">
+              <div className="ws-hotcold-group">
+                <div className="ws-palette-subhead">
+                  <span>Warna Panas (Hot)</span>
+                </div>
+                <div className="ws-hotcold-grid">
+                  {HOT_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      className={`ws-hotcold-swatch ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                      style={{ background: c.hex }}
+                      title={`${c.label} (${c.hex.toUpperCase()})`}
+                      onClick={() => handleSelectSwatch(c.hex)}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="ws-hotcold-group">
+                <div className="ws-palette-subhead">
+                  <span>Warna Dingin (Cold)</span>
+                </div>
+                <div className="ws-hotcold-grid">
+                  {COLD_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      className={`ws-hotcold-swatch ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                      style={{ background: c.hex }}
+                      title={`${c.label} (${c.hex.toUpperCase()})`}
+                      onClick={() => handleSelectSwatch(c.hex)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
           <div className="ws-palette-steps-box">
             <div className="ws-palette-subhead">
               <span>
@@ -415,6 +507,7 @@ export default function ColorPalettePanel({
               </button>
             )}
           </div>
+          )}
 
           {/* Ketebalan Garis & Opasitas */}
           <div className="ws-palette-controls">

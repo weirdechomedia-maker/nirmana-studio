@@ -1602,3 +1602,57 @@
     gap: 6px;
   }
 }
+
+/* v32: Topbar Base Grid Quick Selector, Grid Style & Tool Hint Bar */
+.ws-topbar-grid-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.ws-topbar-grid-select select {
+  background: transparent;
+  border: 0;
+  color: #d8f36a;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+
+.ws-topbar-grid-select select option {
+  background: #181a1f;
+  color: #f3f4f6;
+}
+
+.ws-grid-style-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ws-grid-style-btn:hover {
+  border-color: #d8f36a;
+  color: #d8f36a;
+}
+
+.ws-tool-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 72%;
+  color: #cbd5e1;
+}

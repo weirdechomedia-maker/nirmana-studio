@@ -416,3 +416,54 @@
   height: 16px;
   border-radius: 3px;
 }
+
+/* v32: Basic Colors & Nirmana Hot & Cold */
+.ws-basic-colors-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.ws-basic-color-chip {
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ws-basic-color-chip.active {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px #d8f36a;
+}
+
+.ws-hotcold-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ws-hotcold-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-hotcold-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.ws-hotcold-swatch {
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ws-hotcold-swatch.active {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #d8f36a;
+}
