@@ -248,6 +248,7 @@ function App() {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [activeModal, setActiveModal] = useState<"settings" | "help" | "donate" | "account" | null>(null);
+  const [showDonateQris, setShowDonateQris] = useState(false);
   const [googleSession, setGoogleSession] = useState<GoogleAuthSession | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -549,7 +550,7 @@ function App() {
       className="studio-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      onClick={() => setActiveModal(null)}
+      onClick={() => { setActiveModal(null); setShowDonateQris(false); }}
     >
       <div className="studio-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="studio-modal-head">
@@ -566,7 +567,7 @@ function App() {
             type="button"
             className="studio-modal-close"
             aria-label="Tutup"
-            onClick={() => setActiveModal(null)}
+            onClick={() => { setActiveModal(null); setShowDonateQris(false); }}
           >
             <X size={16} />
           </button>
@@ -668,38 +669,47 @@ function App() {
               <Coffee size={20} />
               <span>Traktir kopi untuk pengembangan fitur berikutnya</span>
             </div>
-            <div className="donate-qris-card">
-              <img
-                src={SUPPORT_CONFIG.qrisImageUrl}
-                alt={`QRIS ${SUPPORT_CONFIG.qrisDisplayName}`}
-                className="donate-qris-img"
-              />
-              <div className="donate-qris-caption">
-                <strong>QRIS {SUPPORT_CONFIG.qrisDisplayName}</strong>
-                <span>
-                  Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet lainnya.
-                  {" "}Atas nama terdaftar sementara: <em>{SUPPORT_CONFIG.qrisRegisteredName}</em>.
-                </span>
-              </div>
-              <a
-                href={SUPPORT_CONFIG.qrisImageUrl}
-                download="QRIS-Aispora-Nirmana.png"
-                className="studio-modal-secondary"
-              >
-                <Download size={15} /> Simpan Gambar QRIS
-              </a>
-            </div>
             <p>
               Nirmana Studio gratis dipakai langsung di browser tanpa instalasi. Dukungan Anda membantu biaya server, domain <strong>{SUPPORT_CONFIG.appDomain}</strong>, serta pengembangan fitur Cloud Sync &amp; AI bersama ekosistem <strong>{SUPPORT_CONFIG.ecosystemName}</strong>.
             </p>
             <div className="studio-modal-actions">
+              <button
+                type="button"
+                className="studio-modal-primary"
+                onClick={() => setShowDonateQris((v) => !v)}
+              >
+                <Coffee size={16} /> {showDonateQris ? "Sembunyikan QRIS" : "Dukung via QRIS (GoPay / Bank / E-Wallet)"}
+              </button>
+              {showDonateQris && (
+                <div className="donate-qris-card">
+                  <img
+                    src={SUPPORT_CONFIG.qrisImageUrl}
+                    alt={`QRIS ${SUPPORT_CONFIG.qrisDisplayName}`}
+                    className="donate-qris-img"
+                  />
+                  <div className="donate-qris-caption">
+                    <strong>QRIS {SUPPORT_CONFIG.qrisDisplayName}</strong>
+                    <span>
+                      Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet lainnya.
+                      {" "}Atas nama terdaftar sementara: <em>{SUPPORT_CONFIG.qrisRegisteredName}</em>.
+                    </span>
+                  </div>
+                  <a
+                    href={SUPPORT_CONFIG.qrisImageUrl}
+                    download="QRIS-Aispora-Nirmana.png"
+                    className="studio-modal-secondary"
+                  >
+                    <Download size={15} /> Simpan Gambar QRIS
+                  </a>
+                </div>
+              )}
               <a
                 href={SUPPORT_CONFIG.donateUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="studio-modal-primary"
+                className="studio-modal-secondary"
               >
-                <Coffee size={16} /> Dukung via {SUPPORT_CONFIG.donatePlatformLabel} <ExternalLink size={14} />
+                <Coffee size={15} /> Dukung via {SUPPORT_CONFIG.donatePlatformLabel} <ExternalLink size={14} />
               </a>
               <a
                 href={SUPPORT_CONFIG.paypalUrl}

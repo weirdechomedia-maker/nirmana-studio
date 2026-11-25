@@ -1329,7 +1329,8 @@ body {
   width: 100%;
   max-width: 440px;
   max-height: 88vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: #1b1d22;
@@ -1370,6 +1371,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  flex: 1;
+  min-height: 0;
   font-size: 13px;
   line-height: 1.55;
   color: #d1d5db;
@@ -1648,7 +1653,7 @@ body {
 
 .donate-qris-img {
   width: 100%;
-  max-width: 240px;
+  max-width: 210px;
   height: auto;
   border-radius: 12px;
   display: block;
