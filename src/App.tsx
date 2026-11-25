@@ -469,14 +469,14 @@ function App() {
   async function handleCloudBackup() {
     if (!googleSession) return;
     setSyncBusy(true);
-    setSyncMessage("Mengunggah proyek ke Google Drive...");
+    setSyncMessage("Mengunggah backup JSON & pratinjau PNG ke Google Drive...");
     try {
       const allDocs = await getAllDocuments();
       const result = await runGoogleDriveAction((token) =>
         backupProjectsToDrive(token, allDocs),
       );
       setSyncMessage(
-        `Berhasil mencadangkan ${result.count} proyek ke folder "Nirmana Studio Cloud" di Google Drive.`,
+        `Berhasil mencadangkan ${result.count} proyek (JSON + ${result.pngCount} gambar PNG) ke folder "Nirmana Studio Cloud" di Google Drive.`,
       );
     } catch (error) {
       setSyncMessage(error instanceof Error ? error.message : "Backup ke Google Drive gagal.");
@@ -667,6 +667,27 @@ function App() {
             <div className="donate-hero-badge">
               <Coffee size={20} />
               <span>Traktir kopi untuk pengembangan fitur berikutnya</span>
+            </div>
+            <div className="donate-qris-card">
+              <img
+                src={SUPPORT_CONFIG.qrisImageUrl}
+                alt={`QRIS ${SUPPORT_CONFIG.qrisDisplayName}`}
+                className="donate-qris-img"
+              />
+              <div className="donate-qris-caption">
+                <strong>QRIS {SUPPORT_CONFIG.qrisDisplayName}</strong>
+                <span>
+                  Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet lainnya.
+                  {" "}Atas nama terdaftar sementara: <em>{SUPPORT_CONFIG.qrisRegisteredName}</em>.
+                </span>
+              </div>
+              <a
+                href={SUPPORT_CONFIG.qrisImageUrl}
+                download="QRIS-Aispora-Nirmana.png"
+                className="studio-modal-secondary"
+              >
+                <Download size={15} /> Simpan Gambar QRIS
+              </a>
             </div>
             <p>
               Nirmana Studio gratis dipakai langsung di browser tanpa instalasi. Dukungan Anda membantu biaya server, domain <strong>{SUPPORT_CONFIG.appDomain}</strong>, serta pengembangan fitur Cloud Sync &amp; AI bersama ekosistem <strong>{SUPPORT_CONFIG.ecosystemName}</strong>.

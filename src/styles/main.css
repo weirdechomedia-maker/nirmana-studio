@@ -1328,6 +1328,8 @@ body {
 .studio-modal-card {
   width: 100%;
   max-width: 440px;
+  max-height: 88vh;
+  overflow-y: auto;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: #1b1d22;
@@ -1629,4 +1631,45 @@ body {
   border: 1px solid rgba(52, 211, 153, 0.3);
   color: #a7f3d0;
   font-size: 11.5px;
+}
+
+/* v31: Donate QRIS Card */
+.donate-qris-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  text-align: center;
+}
+
+.donate-qris-img {
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  border-radius: 12px;
+  display: block;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.donate-qris-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.donate-qris-caption strong {
+  color: #f8fafc;
+  font-size: 13px;
+}
+
+.donate-qris-caption em {
+  font-style: normal;
+  color: #d8f36a;
 }

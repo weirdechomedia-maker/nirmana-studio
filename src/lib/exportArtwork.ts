@@ -202,7 +202,7 @@ export function buildCleanSvgString(doc: NirmanaDocument): string {
   return parts.join("\n");
 }
 
-function getSafeFilename(name: string): string {
+export function getSafeFilename(name: string): string {
   return (
     name
       .trim()
@@ -229,10 +229,11 @@ export function exportDocumentAsSvg(doc: NirmanaDocument): void {
   triggerDownload(blob, `${getSafeFilename(doc.settings.name)}.svg`);
 }
 
-export async function exportDocumentAsPng(
+export async function renderDocumentToPngBlob(
   doc: NirmanaDocument,
   dpi = 200,
-): Promise<void> {
+  maxDim = 4096,
+): Promise<Blob> {
   const svgString = buildCleanSvgString(doc);
   const { width, height } = doc.settings;
 
@@ -240,7 +241,6 @@ export async function exportDocumentAsPng(
   let pixelW = Math.max(1, Math.round(width * pxPerMm));
   let pixelH = Math.max(1, Math.round(height * pxPerMm));
 
-  const maxDim = 4096;
   if (pixelW > maxDim || pixelH > maxDim) {
     const scale = maxDim / Math.max(pixelW, pixelH);
     pixelW = Math.max(1, Math.round(pixelW * scale));
@@ -270,17 +270,23 @@ export async function exportDocumentAsPng(
     ctx.fillRect(0, 0, pixelW, pixelH);
     ctx.drawImage(img, 0, 0, pixelW, pixelH);
 
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
         else reject(new Error("Gagal membuat file PNG."));
       }, "image/png");
     });
-
-    triggerDownload(pngBlob, `${getSafeFilename(doc.settings.name)}.png`);
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
+}
+
+export async function exportDocumentAsPng(
+  doc: NirmanaDocument,
+  dpi = 200,
+): Promise<void> {
+  const pngBlob = await renderDocumentToPngBlob(doc, dpi, 4096);
+  triggerDownload(pngBlob, `${getSafeFilename(doc.settings.name)}.png`);
 }
 
 /**

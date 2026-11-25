@@ -1536,3 +1536,69 @@
   background: rgba(255, 255, 255, 0.16);
   margin: 0 2px;
 }
+
+/* v31: Mobile UX Overhaul — Compact Bottom Sheet, Clean Topbar, Scrollable Stage Toolbar */
+.ws-tool-context-tabs {
+  margin-bottom: 4px;
+}
+
+@media (max-width: 760px) {
+  .workspace-properties.ws-floating-drawer {
+    top: auto !important;
+    bottom: 52px;
+    left: 64px;
+    right: 64px;
+    width: auto !important;
+    max-height: 46vh !important;
+    border-radius: 16px;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45);
+  }
+
+  .ws-stage-toolbar {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .ws-stage-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ws-stage-toolbar > * {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .ws-brand-name,
+  .ws-brand-subtitle {
+    display: none !important;
+  }
+
+  .workspace-brand {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .ws-document-name {
+    flex: 1;
+    min-width: 0;
+    align-items: flex-start;
+    padding: 0 4px;
+  }
+
+  .ws-document-name strong {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ws-status {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+}

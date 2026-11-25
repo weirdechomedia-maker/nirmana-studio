@@ -1,4 +1,5 @@
 import type { NirmanaDocument } from "../types/document";
+import { getSafeFilename, renderDocumentToPngBlob } from "./exportArtwork";
 
 export interface GoogleUserProfile {
   name: string;
@@ -329,10 +330,108 @@ async function findBackupFileId(
   return data.files?.[0]?.id ?? null;
 }
 
+async function findProjectPngFileId(
+  accessToken: string,
+  folderId: string,
+  projectId: string,
+  filename: string,
+): Promise<string | null> {
+  const safeId = projectId.replace(/'/g, "");
+  const qByProp = encodeURIComponent(
+    `'${folderId}' in parents and mimeType='image/png' and appProperties has { key='nirmanaProjectId' and value='${safeId}' } and trashed=false`,
+  );
+  const resProp = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${qByProp}&fields=files(id)&pageSize=1`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (resProp.ok) {
+    const data = (await resProp.json()) as { files?: { id: string }[] };
+    if (data.files && data.files.length > 0) return data.files[0].id;
+  }
+
+  const safeName = filename.replace(/'/g, "");
+  const qByName = encodeURIComponent(
+    `name='${safeName}' and '${folderId}' in parents and mimeType='image/png' and trashed=false`,
+  );
+  const resName = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${qByName}&fields=files(id)&pageSize=1`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!resName.ok) return null;
+  const nameData = (await resName.json()) as { files?: { id: string }[] };
+  return nameData.files?.[0]?.id ?? null;
+}
+
+async function uploadProjectPngToDrive(
+  accessToken: string,
+  folderId: string,
+  doc: NirmanaDocument,
+): Promise<boolean> {
+  const pngBlob = await renderDocumentToPngBlob(doc, 140, 1400);
+  const filename = `${getSafeFilename(doc.settings.name || "untitled-nirmana")}.png`;
+  const existingId = await findProjectPngFileId(
+    accessToken,
+    folderId,
+    doc.id,
+    filename,
+  );
+
+  if (existingId) {
+    const patchRes = await fetch(
+      `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=media`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "image/png",
+        },
+        body: pngBlob,
+      },
+    );
+    return patchRes.ok;
+  }
+
+  const boundary = "nirmana_png_boundary_2026";
+  const metadata = JSON.stringify({
+    name: filename,
+    parents: [folderId],
+    mimeType: "image/png",
+    appProperties: {
+      nirmanaProjectId: doc.id,
+    },
+  });
+  const multipartBlob = new Blob([
+    `--${boundary}
+Content-Type: application/json; charset=UTF-8
+
+${metadata}
+--${boundary}
+Content-Type: image/png
+
+`,
+    pngBlob,
+    `
+--${boundary}--`,
+  ]);
+
+  const createRes = await fetch(
+    "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBlob,
+    },
+  );
+  return createRes.ok;
+}
+
 export async function backupProjectsToDrive(
   accessToken: string,
   documents: NirmanaDocument[],
-): Promise<{ count: number; updatedAt: string }> {
+): Promise<{ count: number; pngCount: number; updatedAt: string }> {
   const folderId = await findOrCreateCloudFolder(accessToken);
   const existingFileId = await findBackupFileId(accessToken, folderId);
 
@@ -397,7 +496,17 @@ export async function backupProjectsToDrive(
     }
   }
 
-  return { count: documents.length, updatedAt: now };
+  let pngCount = 0;
+  for (const doc of documents) {
+    try {
+      const ok = await uploadProjectPngToDrive(accessToken, folderId, doc);
+      if (ok) pngCount++;
+    } catch (err) {
+      console.warn("[googleDriveSync] Gagal mengunggah PNG proyek:", doc.id, err);
+    }
+  }
+
+  return { count: documents.length, pngCount, updatedAt: now };
 }
 
 export async function restoreProjectsFromDrive(

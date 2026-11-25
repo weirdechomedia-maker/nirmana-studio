@@ -2036,6 +2036,9 @@ export default function Workspace({ document, onBack }: Props) {
 
   function handlePointerDown(event: PointerEvent<SVGSVGElement>) {
     if (pinchStateRef.current) return;
+    if (activeRightDrawer !== null) {
+      setActiveRightDrawer(null);
+    }
     if (activeTool === "hand") {
       const area = canvasAreaRef.current;
       if (!area) return;
@@ -2576,12 +2579,17 @@ export default function Workspace({ document, onBack }: Props) {
 
   function handleToolChange(tool: Tool) {
     cancelInteraction();
+    if (tool === activeTool) {
+      if (tool === "brush" || tool === "point") {
+        setActiveRightDrawer((prev) => (prev === "brush" ? null : "brush"));
+      }
+      return;
+    }
     if (tool === "fill" && activeFill === "none") {
       setActiveFill("#4d4d4d");
     }
-    if (tool === "brush" || tool === "point") {
-      setActiveRightDrawer("brush");
-    }
+    // Auto-close panel saat berpindah tool agar kanvas langsung lega di HP/desktop.
+    setActiveRightDrawer(null);
     setActiveTool(tool);
   }
 
@@ -4483,7 +4491,7 @@ export default function Workspace({ document, onBack }: Props) {
               { id: "layout", label: "Layout", icon: LayoutGrid },
               { id: "grid", label: "Grid", icon: Grid3X3 },
               { id: "palette", label: "Palet", icon: Palette },
-              { id: "brush", label: "Kuas", icon: Sparkles },
+              { id: "brush", label: activeTool === "point" ? "Titik" : "Kuas", icon: Sparkles },
               { id: "layers", label: "Layers", icon: LayersIcon },
               { id: "inspector", label: "Objek", icon: SlidersHorizontal },
               { id: "document", label: "Info", icon: FileText },
@@ -4521,7 +4529,9 @@ export default function Workspace({ document, onBack }: Props) {
                   : activeRightDrawer === "palette"
                     ? "PALET WARNA"
                     : activeRightDrawer === "brush"
-                      ? "KUAS, SHADOW 3D & TITIK"
+                      ? activeTool === "point"
+                        ? "MODEL TITIK (ILUSI OPTIK)"
+                        : "KUAS & SHADOW 3D"
                       : activeRightDrawer === "layers"
                         ? "LAYERS"
                         : activeRightDrawer === "inspector"
@@ -4542,6 +4552,25 @@ export default function Workspace({ document, onBack }: Props) {
           {activeRightDrawer === "brush" && (
             <section className="ws-property-section ws-brush-panel">
               <div className="ws-layout-body">
+                <div className="ws-layout-segmented ws-tool-context-tabs">
+                  <button
+                    type="button"
+                    className={activeTool !== "point" ? "active" : ""}
+                    onClick={() => setActiveTool("brush")}
+                  >
+                    Kuas &amp; Shadow
+                  </button>
+                  <button
+                    type="button"
+                    className={activeTool === "point" ? "active" : ""}
+                    onClick={() => setActiveTool("point")}
+                  >
+                    Model Titik
+                  </button>
+                </div>
+
+                {activeTool !== "point" ? (
+                <>
                 <div className="ws-layout-group">
                   <span className="ws-layout-label">Mode Kuas (Tool Brush)</span>
                   <div className="ws-layout-segmented">
@@ -4644,6 +4673,8 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 </div>
 
+                </>
+                ) : (
                 <div className="ws-autogrid-box">
                   <div className="ws-autogrid-header">
                     <span>Model Titik (Ilusi Optik)</span>
@@ -4682,6 +4713,7 @@ export default function Workspace({ document, onBack }: Props) {
                     onChange={(e) => setPointSize(Number(e.currentTarget.value))}
                   />
                 </div>
+                )}
               </div>
             </section>
           )}
