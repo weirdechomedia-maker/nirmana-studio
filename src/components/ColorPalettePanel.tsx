@@ -494,19 +494,20 @@ export default function ColorPalettePanel({
               })}
             </div>
 
-            {target !== "background" && (
-              <button
-                type="button"
-                className={`ws-palette-none-btn ${
-                  currentColor === "none" ? "active" : ""
-                }`}
-                disabled={disabled}
-                onClick={() => handleSelectSwatch("none")}
-              >
-                Tanpa {target === "fill" ? "Isi (Transparan)" : "Garis"}
-              </button>
-            )}
           </div>
+          )}
+
+          {target !== "background" && (
+            <button
+              type="button"
+              className={`ws-palette-none-btn ${
+                currentColor === "none" ? "active" : ""
+              }`}
+              disabled={disabled}
+              onClick={() => handleSelectSwatch("none")}
+            >
+              Tanpa {target === "fill" ? "Isi (Transparan)" : "Garis"}
+            </button>
           )}
 
           {/* Ketebalan Garis & Opasitas */}

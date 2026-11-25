@@ -1843,7 +1843,40 @@ export default function Workspace({ document, onBack }: Props) {
       }
 
       const regionPoints = findEnclosedRegionAt(position, objects, layers);
-      if (!regionPoints || regionPoints.length < 3) return;
+      if (!regionPoints || regionPoints.length < 3) {
+        const directTarget = [...objects].reverse().find((obj) => {
+          if (obj.layerId && !visibleLayerIds.has(obj.layerId)) return false;
+          const layer = layers.find((l) => l.id === obj.layerId);
+          if (layer && layer.locked) return false;
+          if (obj.type === "circle") {
+            return Math.hypot(position.x - obj.cx, position.y - obj.cy) <= obj.radius;
+          }
+          if (obj.type === "rectangle") {
+            return (
+              position.x >= obj.x &&
+              position.x <= obj.x + obj.width &&
+              position.y >= obj.y &&
+              position.y <= obj.y + obj.height
+            );
+          }
+          if (obj.type === "polygon") {
+            return pointInPolygon(position, obj.points);
+          }
+          return false;
+        });
+        if (!directTarget) return;
+        const next = objects.map((obj) =>
+          obj.id === directTarget.id
+            ? { ...obj, fill: activeFill, opacity: activeOpacity }
+            : obj,
+        );
+        commitObjects(
+          next,
+          activeFill === "none" ? "Isi bidang dihapus" : "Bidang diisi warna",
+        );
+        clearSelection();
+        return;
+      }
 
       const targetArea = polygonArea(regionPoints);
       const existingFillIndex = objects.findIndex((obj) => {
@@ -1925,7 +1958,7 @@ export default function Workspace({ document, onBack }: Props) {
           type: "polygon",
           layerId: activeLayerId,
           points: polygonPoints.map((point) => ({ ...point })),
-          fill: activeFill,
+          fill: "none",
           stroke: activeStroke,
           strokeWidth: activeStrokeWidth,
           opacity: activeOpacity,
@@ -2055,7 +2088,15 @@ export default function Workspace({ document, onBack }: Props) {
 
   function handlePointerDown(event: PointerEvent<SVGSVGElement>) {
     if (pinchStateRef.current) return;
-    if (activeRightDrawer !== null) {
+    if (
+      activeRightDrawer !== null &&
+      (activeTool === "brush" ||
+        activeTool === "line" ||
+        activeTool === "rectangle" ||
+        activeTool === "circle" ||
+        activeTool === "hand" ||
+        (activeTool === "eraser" && eraserMode === "manual"))
+    ) {
       setActiveRightDrawer(null);
     }
     if (activeTool === "hand") {
@@ -2499,7 +2540,7 @@ export default function Workspace({ document, onBack }: Props) {
             y: Math.min(shapeStart.y, end.y),
             width: rectWidth,
             height: rectHeight,
-            fill: activeFill,
+            fill: "none",
             stroke: activeStroke,
             strokeWidth: activeStrokeWidth,
             opacity: activeOpacity,
@@ -2535,7 +2576,7 @@ export default function Workspace({ document, onBack }: Props) {
             cx: shapeStart.x,
             cy: shapeStart.y,
             radius,
-            fill: activeFill,
+            fill: "none",
             stroke: activeStroke,
             strokeWidth: activeStrokeWidth,
             opacity: activeOpacity,
