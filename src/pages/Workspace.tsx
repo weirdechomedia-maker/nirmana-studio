@@ -67,12 +67,18 @@ import {
   applyOpArtDistortion,
   computeAlignmentGuides,
   findSmartSnapPoint,
+  generateAuto3DShadows,
   generateAutoTilePattern,
   generateRadialFanLines,
+  smartGroupObjectsByColor,
   type AlignmentGuides,
   type DistortionMode,
   type GridStyle,
 } from "../lib/nirmanaAdvanced";
+import {
+  traceImageToVectorObjects,
+  type VectorTraceMode,
+} from "../lib/imageToVector";
 import ColorPalettePanel from "../components/ColorPalettePanel";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
@@ -703,6 +709,9 @@ export default function Workspace({ document, onBack }: Props) {
   const [refImageName, setRefImageName] = useState<string>("");
   const [refImageOpacity, setRefImageOpacity] = useState<number>(0.35);
   const [refImageVisible, setRefImageVisible] = useState<boolean>(true);
+  const [traceMode, setTraceMode] = useState<VectorTraceMode>("contour");
+  const [traceSensitivity, setTraceSensitivity] = useState<number>(3);
+  const [tracingImage, setTracingImage] = useState<boolean>(false);
   const refImageInputRef = useRef<HTMLInputElement | null>(null);
   const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
   const [zoom, setZoom] = useState(1);
@@ -2725,6 +2734,87 @@ export default function Workspace({ document, onBack }: Props) {
     const tiled = generateAutoTilePattern(baseObjs, width, height, gridSpacingMm, generateUuid);
     if (tiled.length === 0) return;
     commitObjects([...objects, ...tiled], `Auto Pattern (${tiled.length} objek)`);
+  }
+
+  async function handleTraceRefImageToVector() {
+    if (!refImageUrl || tracingImage) return;
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    setTracingImage(true);
+    try {
+      const traced = await traceImageToVectorObjects(refImageUrl, {
+        mode: traceMode,
+        sensitivity: traceSensitivity,
+        canvasWidth: width,
+        canvasHeight: height,
+        gridSpacingMm,
+        layerId: activeLayerId,
+        strokeColor: activeStroke !== "none" ? activeStroke : "#202820",
+        strokeWidth: activeStrokeWidth,
+        pointShape,
+        genId: generateUuid,
+      });
+      if (traced.length > 0) {
+        const modeLabel =
+          traceMode === "contour"
+            ? "Garis Kontur"
+            : traceMode === "grid-rect"
+              ? "Mozaik Grid"
+              : "Titik Halftone";
+        commitObjects(
+          [...objects, ...traced],
+          `Konversi Gambar → ${modeLabel} (${traced.length} vektor)`,
+        );
+        setRefImageVisible(false);
+        setActiveRightDrawer(null);
+      }
+    } catch (err) {
+      console.warn("[imageToVector] Gagal mengonversi gambar:", err);
+    } finally {
+      setTracingImage(false);
+    }
+  }
+
+  function handleAuto3DShadows() {
+    const visibleLayerIds = new Set(layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+    const targetIds = new Set(
+      selectedIds.length > 0
+        ? selectedIds
+        : objects.filter((o) => !o.layerId || visibleLayerIds.has(o.layerId)).map((o) => o.id),
+    );
+    if (targetIds.size === 0) return;
+
+    let shadowLayer = layers.find((l) => l.name === "Bayangan 3D");
+    let nextLayers = layers;
+    if (!shadowLayer) {
+      shadowLayer = {
+        id: generateUuid(),
+        name: "Bayangan 3D",
+        visible: true,
+        locked: false,
+        order: -1,
+      };
+      nextLayers = [shadowLayer, ...layers].map((l, idx) => ({ ...l, order: idx }));
+      setLayers(nextLayers);
+    }
+
+    const shadows = generateAuto3DShadows(
+      objects,
+      targetIds,
+      shadowLayer.id,
+      3.2,
+      42,
+      generateUuid,
+    );
+    if (shadows.length === 0) return;
+    commitObjects([...shadows, ...objects], `Simulasi Kedalaman 3D (${shadows.length} bayangan)`);
+  }
+
+  function handleSmartGroupByColor() {
+    if (objects.length === 0) return;
+    const grouped = smartGroupObjectsByColor(objects, generateUuid);
+    setLayers(grouped.layers);
+    setActiveLayerId(grouped.layers[grouped.layers.length - 1].id);
+    commitObjects(grouped.objects, `Smart Grouping (${grouped.layers.length} layer warna)`);
   }
 
   function handleGenerateRadialFan() {
@@ -5288,6 +5378,14 @@ export default function Workspace({ document, onBack }: Props) {
                     >
                       Pusaran (Swirl)
                     </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      title="Tambahkan bayangan jatuh 3D otomatis di belakang objek"
+                      onClick={handleAuto3DShadows}
+                    >
+                      Simulasi 3D
+                    </button>
                   </div>
                   <div className="ws-autogrid-header" style={{ marginTop: 6 }}>
                     <span>Jumlah Garis Radial</span>
@@ -5343,7 +5441,7 @@ export default function Workspace({ document, onBack }: Props) {
                     className="ws-autogrid-btn"
                     onClick={() => refImageInputRef.current?.click()}
                   >
-                    {refImageUrl ? "Ganti Gambar Referensi" : "+ Import Gambar (PNG / JPG)"}
+                    {refImageUrl ? "Ganti Screenshot / Gambar" : "+ Upload Screenshot / Gambar"}
                   </button>
                   {refImageUrl && (
                     <>
@@ -5370,6 +5468,54 @@ export default function Workspace({ document, onBack }: Props) {
                           onClick={handleClearRefImage}
                         >
                           Hapus
+                        </button>
+                      </div>
+
+                      <div className="ws-layout-group" style={{ marginTop: 8 }}>
+                        <span className="ws-layout-label">Analisis Visual → Pola Vektor</span>
+                        <div className="ws-layout-segmented">
+                          <button
+                            type="button"
+                            className={traceMode === "contour" ? "active" : ""}
+                            onClick={() => setTraceMode("contour")}
+                          >
+                            Kontur
+                          </button>
+                          <button
+                            type="button"
+                            className={traceMode === "grid-rect" ? "active" : ""}
+                            onClick={() => setTraceMode("grid-rect")}
+                          >
+                            Grid
+                          </button>
+                          <button
+                            type="button"
+                            className={traceMode === "grid-dot" ? "active" : ""}
+                            onClick={() => setTraceMode("grid-dot")}
+                          >
+                            Titik
+                          </button>
+                        </div>
+                        <div className="ws-autogrid-header" style={{ marginTop: 4 }}>
+                          <span>Detail Deteksi</span>
+                          <strong>Level {traceSensitivity}</strong>
+                        </div>
+                        <input
+                          type="range"
+                          className="ws-autogrid-slider"
+                          min={1}
+                          max={5}
+                          step={1}
+                          value={traceSensitivity}
+                          onChange={(e) => setTraceSensitivity(Number(e.currentTarget.value))}
+                        />
+                        <button
+                          type="button"
+                          className="ws-autogrid-btn"
+                          disabled={tracingImage}
+                          onClick={() => void handleTraceRefImageToVector()}
+                        >
+                          {tracingImage ? "Menganalisis Gambar..." : "Konversi ke Pola Dasar Vektor"}
                         </button>
                       </div>
                     </>
@@ -5591,6 +5737,15 @@ export default function Workspace({ document, onBack }: Props) {
                   <button className="ws-layer-add" onClick={mergeLayerDown} title="Gabungkan Layer aktif ke Layer di bawahnya">Merge Down</button>
                   <button className="ws-layer-add" onClick={mergeAllVisibleLayers} title="Gabungkan semua Layer yang terlihat">Merge All Visible</button>
                 </div>
+                <button
+                  type="button"
+                  className="ws-layer-add"
+                  style={{ marginTop: 4 }}
+                  onClick={handleSmartGroupByColor}
+                  title="Kelompokkan semua objek vektor secara otomatis ke layer berdasarkan warnanya"
+                >
+                  ✦ Smart Grouping (Kelompokkan per Warna)
+                </button>
                 <div className="ws-layer-list">
                   {[...layers].sort((a, b) => b.order - a.order).map((layer) => {
                     const count = objects.filter((object) => object.layerId === layer.id).length;

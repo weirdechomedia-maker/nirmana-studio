@@ -1,4 +1,4 @@
-import type { DocumentObject, PolygonPoint } from "../types/document";
+import type { DocumentLayer, DocumentObject, PolygonPoint } from "../types/document";
 type Coordinate = PolygonPoint;
 
 export type DistortionMode = "bulge" | "pinch" | "swirl";
@@ -389,4 +389,137 @@ export function computeAlignmentGuides(
   }
 
   return { verticalX, horizontalY };
+}
+
+/**
+ * Simulasi Kedalaman 3D Otomatis: membuat bayangan jatuh lembut searah cahaya
+ * di belakang objek untuk meninjau dimensi & ilusi optik 3D sebelum diekspor.
+ */
+export function generateAuto3DShadows(
+  objects: DocumentObject[],
+  targetIds: Set<string>,
+  shadowLayerId: string,
+  depthMm = 3.2,
+  lightAngleDeg = 42,
+  genId: () => string,
+): DocumentObject[] {
+  const rad = (lightAngleDeg * Math.PI) / 180;
+  const dx = Number((Math.cos(rad) * depthMm).toFixed(2));
+  const dy = Number((Math.sin(rad) * depthMm).toFixed(2));
+  const shadows: DocumentObject[] = [];
+
+  for (const obj of objects) {
+    if (!targetIds.has(obj.id)) continue;
+    const base = translateObject(obj, dx, dy, genId());
+
+    if (base.type === "rectangle" || base.type === "circle" || base.type === "polygon") {
+      const hasFill = base.fill && base.fill !== "none";
+      shadows.push({
+        ...base,
+        layerId: shadowLayerId,
+        fill: hasFill ? "#0f172a" : "none",
+        stroke: hasFill ? "none" : "#0f172a",
+        strokeWidth: hasFill ? 0 : (base.strokeWidth ?? 0.9) + 0.6,
+        opacity: 0.24,
+        blendMode: "multiply",
+      });
+    } else if (base.type === "point") {
+      shadows.push({
+        ...base,
+        layerId: shadowLayerId,
+        fill: "#0f172a",
+        opacity: 0.26,
+        blendMode: "multiply",
+      });
+    } else if (base.type === "line") {
+      shadows.push({
+        id: base.id,
+        type: "brush",
+        layerId: shadowLayerId,
+        points: [
+          { x: base.x1, y: base.y1 },
+          { x: base.x2, y: base.y2 },
+        ],
+        stroke: "#0f172a",
+        strokeWidth: (base.strokeWidth ?? 0.8) + 0.8,
+        blur: 1.4,
+        opacity: 0.26,
+        blendMode: "multiply",
+      });
+    } else if (base.type === "brush") {
+      shadows.push({
+        ...base,
+        layerId: shadowLayerId,
+        stroke: "#0f172a",
+        blur: Math.max(1.4, base.blur ?? 0),
+        opacity: 0.24,
+        blendMode: "multiply",
+      });
+    } else if (base.type === "arc") {
+      shadows.push({
+        ...base,
+        layerId: shadowLayerId,
+        stroke: "#0f172a",
+        fill: "none",
+        strokeWidth: (base.strokeWidth ?? 0.8) + 0.8,
+        opacity: 0.24,
+        blendMode: "multiply",
+      });
+    }
+  }
+  return shadows;
+}
+
+/**
+ * Smart Grouping: merapikan objek vektor ke layer terpisah secara otomatis
+ * berdasarkan warna utama (fill atau stroke) agar manajemen layer rapi.
+ */
+export function smartGroupObjectsByColor(
+  objects: DocumentObject[],
+  genId: () => string,
+): { layers: DocumentLayer[]; objects: DocumentObject[] } {
+  const colorKeyFor = (obj: DocumentObject): string => {
+    if ("fill" in obj && obj.fill && obj.fill !== "none") {
+      return obj.fill.trim().toUpperCase();
+    }
+    if ("stroke" in obj && obj.stroke && obj.stroke !== "none") {
+      return `Garis ${obj.stroke.trim().toUpperCase()}`;
+    }
+    if (obj.type === "text") {
+      return `Teks ${obj.color.trim().toUpperCase()}`;
+    }
+    return "Lainnya";
+  };
+
+  const layerByKey = new Map<string, DocumentLayer>();
+  const newLayers: DocumentLayer[] = [];
+
+  const updatedObjects = objects.map((obj) => {
+    const key = colorKeyFor(obj);
+    let layer = layerByKey.get(key);
+    if (!layer) {
+      layer = {
+        id: genId(),
+        name: key.startsWith("#") ? `Grup ${key}` : key,
+        visible: true,
+        locked: false,
+        order: newLayers.length,
+      };
+      layerByKey.set(key, layer);
+      newLayers.push(layer);
+    }
+    return { ...obj, layerId: layer.id };
+  });
+
+  if (newLayers.length === 0) {
+    newLayers.push({
+      id: genId(),
+      name: "Layer 1",
+      visible: true,
+      locked: false,
+      order: 0,
+    });
+  }
+
+  return { layers: newLayers, objects: updatedObjects };
 }
