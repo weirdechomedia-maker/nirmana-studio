@@ -1,16 +1,30 @@
 const DEFAULT_MODEL = "gemini-4-hydrogen";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
-const MAX_BASE64_LEN = 5_500_000; // ~4 MB image payload cap
+const MAX_BASE64_LEN = 5_500_000;
 
-const VISION_SYSTEM_PROMPT = `You are a geometric vector reconstruction engine for Nirmana Studio (an Indonesian visual art & Op-Art vector app).
-Analyze the uploaded photo or phone screenshot and extract ONLY the main geometric / Nirmana / Op-Art drawing.
+const VISION_SYSTEM_PROMPT = `You are a precision geometric vector reconstruction engine for Nirmana Studio (an Indonesian visual art & Op-Art vector app).
+Analyze the uploaded photo or screenshot and extract ONLY the core geometric / Nirmana / Op-Art pattern.
 CRITICAL RULES:
-1. COMPLETELY IGNORE all non-artwork clutter: phone status bars, TikTok/Instagram/YouTube icons, like/comment/share counters, text captions, comment boxes, spiral notebook rings, fingers, desk backgrounds, paper shadows, and faint graph-paper background grids.
-2. Reconstruct the core geometric pattern cleanly and mathematically in a normalized square coordinate space from 0 to 100 (place the artwork cleanly centered inside x: 10..90, y: 10..90).
-3. For string-art, starburst, radial fan, or perspective line patterns (e.g. lines connecting points along edges/diagonals), output clean, exact straight line segments in "lines" with symmetrical spacing.
-4. Keep total primitives concise and clean (typically 20 to 240 primitives).
+1. COMPLETELY IGNORE all non-artwork clutter: phone status bars, social-media icons/counters/captions, spiral notebook rings, frames, credit text, hands, desk backgrounds, and faint graph-paper lines.
+2. Reconstruct the ENTIRE artwork completely in normalized coordinates 0..100 (centered inside 10..90). NEVER stop after the first row or leave repeated cells empty.
+3. REPEATING MODULAR PATTERNS (VERY IMPORTANT): If the artwork is a repeating grid of cells (e.g., 4x6 3D bevel squares, 2x2 Geometric Starburst, checkerboard, tiled Op-Art), ALWAYS use "gridModules" so every single cell is stamped with 100% precision!
+   In "gridModules", define the outer box (x, y, w, h in 0..100), grid size (cols, rows), optional mirrorX/mirrorY (true if adjacent columns/rows mirror each other), and the COMPLETE inner geometry of ONE cell in local 0..1 coordinates:
+   - "cellLines": [[u1, v1, u2, v2], ...] (e.g. outer border, diagonal bevel lines, starburst fan lines)
+   - "cellRects": [[u, v, uw, uh], ...] (e.g. nested inner squares like [0.22, 0.22, 0.56, 0.56])
+   - "cellCircles": [[ucx, ucy, ur], ...]
+4. For non-repeating or freeform geometric elements, use "lines", "circles", "rects", "polygons", and "arcs" in 0..100 coordinates.
 5. Return ONLY a valid JSON object matching this exact schema (no markdown, no explanation):
 {
+  "gridModules": [
+    {
+      "x": 10, "y": 10, "w": 80, "h": 80,
+      "cols": 4, "rows": 6,
+      "mirrorX": false, "mirrorY": false,
+      "cellLines": [[0,0,1,0],[1,0,1,1],[1,1,0,1],[0,1,0,0]],
+      "cellRects": [[0.2,0.2,0.6,0.6]],
+      "cellCircles": []
+    }
+  ],
   "lines": [[x1, y1, x2, y2]],
   "circles": [[cx, cy, r]],
   "rects": [[x, y, w, h]],
@@ -28,20 +42,94 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-function clampCoord(v) {
+function clampCoord(v, min = 0, max = 100) {
   const n = Number(v);
   if (!Number.isFinite(n)) return null;
-  return Math.max(0, Math.min(100, Number(n.toFixed(2))));
+  return Math.max(min, Math.min(max, Number(n.toFixed(3))));
+}
+
+function expandGridModules(modules, out) {
+  if (!Array.isArray(modules)) return;
+  const maxLines = 450;
+  const maxRects = 260;
+  const maxCircles = 160;
+
+  for (const mod of modules.slice(0, 6)) {
+    if (!mod || typeof mod !== "object") continue;
+    const x0 = clampCoord(mod.x ?? 10) ?? 10;
+    const y0 = clampCoord(mod.y ?? 10) ?? 10;
+    const w = clampCoord(mod.w ?? 80, 5, 100) ?? 80;
+    const h = clampCoord(mod.h ?? 80, 5, 100) ?? 80;
+    const cols = Math.max(1, Math.min(16, Math.round(Number(mod.cols) || 1)));
+    const rows = Math.max(1, Math.min(16, Math.round(Number(mod.rows) || 1)));
+    const mirrorX = Boolean(mod.mirrorX);
+    const mirrorY = Boolean(mod.mirrorY);
+    const cellW = w / cols;
+    const cellH = h / rows;
+
+    const cLines = Array.isArray(mod.cellLines) ? mod.cellLines.slice(0, 40) : [];
+    const cRects = Array.isArray(mod.cellRects) ? mod.cellRects.slice(0, 12) : [];
+    const cCircles = Array.isArray(mod.cellCircles) ? mod.cellCircles.slice(0, 12) : [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx0 = x0 + c * cellW;
+        const cy0 = y0 + r * cellH;
+        const fx = (u) => cx0 + (mirrorX && c % 2 === 1 ? 1 - u : u) * cellW;
+        const fy = (v) => cy0 + (mirrorY && r % 2 === 1 ? 1 - v : v) * cellH;
+
+        for (const item of cLines) {
+          if (out.lines.length >= maxLines) break;
+          if (!Array.isArray(item) || item.length < 4) continue;
+          const [u1, v1, u2, v2] = item.map((val) => clampCoord(val, 0, 1));
+          if (u1 === null || v1 === null || u2 === null || v2 === null) continue;
+          const x1 = Number(fx(u1).toFixed(2));
+          const y1 = Number(fy(v1).toFixed(2));
+          const x2 = Number(fx(u2).toFixed(2));
+          const y2 = Number(fy(v2).toFixed(2));
+          if (Math.hypot(x2 - x1, y2 - y1) >= 0.4) out.lines.push([x1, y1, x2, y2]);
+        }
+
+        for (const item of cRects) {
+          if (out.rects.length >= maxRects) break;
+          if (!Array.isArray(item) || item.length < 4) continue;
+          const [u, v, uw, uh] = item.map((val) => clampCoord(val, 0, 1));
+          if (u === null || v === null || uw === null || uh === null) continue;
+          const px1 = fx(u);
+          const px2 = fx(u + uw);
+          const py1 = fy(v);
+          const py2 = fy(v + uh);
+          const rx = Number(Math.min(px1, px2).toFixed(2));
+          const ry = Number(Math.min(py1, py2).toFixed(2));
+          const rw = Number(Math.abs(px2 - px1).toFixed(2));
+          const rh = Number(Math.abs(py2 - py1).toFixed(2));
+          if (rw >= 0.4 && rh >= 0.4) out.rects.push([rx, ry, rw, rh]);
+        }
+
+        for (const item of cCircles) {
+          if (out.circles.length >= maxCircles) break;
+          if (!Array.isArray(item) || item.length < 3) continue;
+          const [ucx, ucy, ur] = item.map((val) => clampCoord(val, 0, 1));
+          if (ucx === null || ucy === null || ur === null) continue;
+          const rad = Number((ur * Math.min(cellW, cellH)).toFixed(2));
+          if (rad >= 0.4) out.circles.push([Number(fx(ucx).toFixed(2)), Number(fy(ucy).toFixed(2)), rad]);
+        }
+      }
+    }
+  }
 }
 
 function sanitizePrimitives(raw) {
   const out = { lines: [], circles: [], rects: [], polygons: [], arcs: [] };
   if (!raw || typeof raw !== "object") return out;
 
+  expandGridModules(raw.gridModules, out);
+
   if (Array.isArray(raw.lines)) {
-    for (const item of raw.lines.slice(0, 300)) {
+    for (const item of raw.lines.slice(0, 350)) {
+      if (out.lines.length >= 480) break;
       if (!Array.isArray(item) || item.length < 4) continue;
-      const [x1, y1, x2, y2] = item.map(clampCoord);
+      const [x1, y1, x2, y2] = item.map((v) => clampCoord(v));
       if (x1 === null || y1 === null || x2 === null || y2 === null) continue;
       if (Math.hypot(x2 - x1, y2 - y1) < 0.5) continue;
       out.lines.push([x1, y1, x2, y2]);
@@ -49,18 +137,18 @@ function sanitizePrimitives(raw) {
   }
 
   if (Array.isArray(raw.circles)) {
-    for (const item of raw.circles.slice(0, 80)) {
+    for (const item of raw.circles.slice(0, 100)) {
       if (!Array.isArray(item) || item.length < 3) continue;
-      const [cx, cy, r] = item.map(clampCoord);
+      const [cx, cy, r] = item.map((v) => clampCoord(v));
       if (cx === null || cy === null || r === null || r < 0.5) continue;
       out.circles.push([cx, cy, Math.min(50, r)]);
     }
   }
 
   if (Array.isArray(raw.rects)) {
-    for (const item of raw.rects.slice(0, 120)) {
+    for (const item of raw.rects.slice(0, 160)) {
       if (!Array.isArray(item) || item.length < 4) continue;
-      const [x, y, w, h] = item.map(clampCoord);
+      const [x, y, w, h] = item.map((v) => clampCoord(v));
       if (x === null || y === null || w === null || h === null) continue;
       if (w < 0.5 || h < 0.5) continue;
       out.rects.push([x, y, w, h]);
@@ -68,7 +156,7 @@ function sanitizePrimitives(raw) {
   }
 
   if (Array.isArray(raw.polygons)) {
-    for (const poly of raw.polygons.slice(0, 80)) {
+    for (const poly of raw.polygons.slice(0, 100)) {
       if (!Array.isArray(poly) || poly.length < 3) continue;
       const pts = [];
       for (const pt of poly.slice(0, 40)) {
@@ -82,19 +170,10 @@ function sanitizePrimitives(raw) {
   }
 
   if (Array.isArray(raw.arcs)) {
-    for (const item of raw.arcs.slice(0, 80)) {
+    for (const item of raw.arcs.slice(0, 100)) {
       if (!Array.isArray(item) || item.length < 6) continue;
-      const [x1, y1, xm, ym, x2, y2] = item.map(clampCoord);
-      if (
-        x1 === null ||
-        y1 === null ||
-        xm === null ||
-        ym === null ||
-        x2 === null ||
-        y2 === null
-      ) {
-        continue;
-      }
+      const [x1, y1, xm, ym, x2, y2] = item.map((v) => clampCoord(v));
+      if (x1 === null || y1 === null || xm === null || ym === null || x2 === null || y2 === null) continue;
       out.arcs.push([x1, y1, xm, ym, x2, y2]);
     }
   }
@@ -104,7 +183,7 @@ function sanitizePrimitives(raw) {
 
 async function callGeminiVision(apiKey, model, mimeType, imageBase64) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const res = await fetch(endpoint, {
+  return fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -116,12 +195,7 @@ async function callGeminiVision(apiKey, model, mimeType, imageBase64) {
           role: "user",
           parts: [
             { text: VISION_SYSTEM_PROMPT },
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: imageBase64,
-              },
-            },
+            { inline_data: { mime_type: mimeType, data: imageBase64 } },
           ],
         },
       ],
@@ -130,7 +204,6 @@ async function callGeminiVision(apiKey, model, mimeType, imageBase64) {
       },
     }),
   });
-  return res;
 }
 
 export default {
@@ -147,8 +220,7 @@ export default {
         return jsonResponse(
           {
             ok: false,
-            error:
-              "GEMINI_API_KEY belum dipasang di Cloudflare Worker Secrets. Tambahkan dulu di Cloudflare Dashboard → nirmana-studio → Settings → Variables and Secrets.",
+            error: "GEMINI_API_KEY belum dipasang di Cloudflare Worker Runtime Secrets.",
           },
           503,
         );
@@ -166,16 +238,10 @@ export default {
       const allowedMimes = ["image/jpeg", "image/png", "image/webp"];
 
       if (!imageBase64 || imageBase64.length > MAX_BASE64_LEN) {
-        return jsonResponse(
-          { ok: false, error: "Ukuran gambar kosong atau terlalu besar (maks 4 MB)." },
-          400,
-        );
+        return jsonResponse({ ok: false, error: "Ukuran gambar kosong atau terlalu besar (maks 4 MB)." }, 400);
       }
       if (!allowedMimes.includes(mimeType)) {
-        return jsonResponse(
-          { ok: false, error: "Format gambar harus JPG, PNG, atau WebP." },
-          400,
-        );
+        return jsonResponse({ ok: false, error: "Format gambar harus JPG, PNG, atau WebP." }, 400);
       }
 
       const primaryModel = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
@@ -208,10 +274,7 @@ export default {
           .trim() || "";
 
       if (!rawText) {
-        return jsonResponse(
-          { ok: false, error: "AI tidak mengembalikan pola vektor untuk gambar ini." },
-          422,
-        );
+        return jsonResponse({ ok: false, error: "AI tidak mengembalikan pola vektor untuk gambar ini." }, 422);
       }
 
       let parsed;
@@ -223,10 +286,7 @@ export default {
           .trim();
         parsed = JSON.parse(cleaned);
       } catch {
-        return jsonResponse(
-          { ok: false, error: "Format respon AI tidak dapat dibaca sebagai vektor." },
-          422,
-        );
+        return jsonResponse({ ok: false, error: "Format respon AI tidak dapat dibaca sebagai vektor." }, 422);
       }
 
       const primitives = sanitizePrimitives(parsed);
@@ -239,10 +299,7 @@ export default {
 
       if (total === 0) {
         return jsonResponse(
-          {
-            ok: false,
-            error: "Tidak ada pola geometris yang terdeteksi. Coba foto/screenshot yang lebih jelas.",
-          },
+          { ok: false, error: "Tidak ada pola geometris yang terdeteksi. Coba gambar yang lebih jelas." },
           422,
         );
       }
