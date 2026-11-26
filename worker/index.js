@@ -181,7 +181,7 @@ export default {
       const primaryModel = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
       let geminiRes = await callGeminiVision(apiKey, primaryModel, mimeType, imageBase64);
 
-      if (!geminiRes.ok && geminiRes.status === 404 && primaryModel !== FALLBACK_MODEL) {
+      if (!geminiRes.ok && [404, 429, 500, 502, 503, 504].includes(geminiRes.status) && primaryModel !== FALLBACK_MODEL) {
         geminiRes = await callGeminiVision(apiKey, FALLBACK_MODEL, mimeType, imageBase64);
       }
 
