@@ -76,6 +76,7 @@ import {
   type GridStyle,
 } from "../lib/nirmanaAdvanced";
 import {
+  aiTraceImageToVectorObjects,
   traceImageToVectorObjects,
   type VectorTraceMode,
 } from "../lib/imageToVector";
@@ -712,6 +713,8 @@ export default function Workspace({ document, onBack }: Props) {
   const [traceMode, setTraceMode] = useState<VectorTraceMode>("contour");
   const [traceSensitivity, setTraceSensitivity] = useState<number>(3);
   const [tracingImage, setTracingImage] = useState<boolean>(false);
+  const [aiTraceBusy, setAiTraceBusy] = useState<boolean>(false);
+  const [aiTraceError, setAiTraceError] = useState<string | null>(null);
   const refImageInputRef = useRef<HTMLInputElement | null>(null);
   const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
   const [zoom, setZoom] = useState(1);
@@ -2734,6 +2737,39 @@ export default function Workspace({ document, onBack }: Props) {
     const tiled = generateAutoTilePattern(baseObjs, width, height, gridSpacingMm, generateUuid);
     if (tiled.length === 0) return;
     commitObjects([...objects, ...tiled], `Auto Pattern (${tiled.length} objek)`);
+  }
+
+  async function handleAiVisionTrace() {
+    if (!refImageUrl || aiTraceBusy) return;
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    setAiTraceBusy(true);
+    setAiTraceError(null);
+    try {
+      const vectors = await aiTraceImageToVectorObjects(refImageUrl, {
+        canvasWidth: width,
+        canvasHeight: height,
+        layerId: activeLayerId,
+        strokeColor: activeStroke !== "none" ? activeStroke : "#202820",
+        strokeWidth: activeStrokeWidth,
+        genId: generateUuid,
+      });
+      if (vectors.length > 0) {
+        commitObjects(
+          [...objects, ...vectors],
+          `AI Vision → Pola Vektor (${vectors.length} objek)`,
+        );
+        setRefImageVisible(false);
+        setActiveRightDrawer(null);
+      } else {
+        setAiTraceError("Tidak ada pola geometris yang terdeteksi dari gambar ini.");
+      }
+    } catch (err) {
+      setAiTraceError(
+        err instanceof Error ? err.message : "Gagal menganalisis gambar dengan AI.",
+      );
+    } finally {
+      setAiTraceBusy(false);
+    }
   }
 
   async function handleTraceRefImageToVector() {
@@ -5472,7 +5508,25 @@ export default function Workspace({ document, onBack }: Props) {
                       </div>
 
                       <div className="ws-layout-group" style={{ marginTop: 8 }}>
-                        <span className="ws-layout-label">Analisis Visual → Pola Vektor</span>
+                        <span className="ws-layout-label">AI Vision (Baca Pola Bersih)</span>
+                        <button
+                          type="button"
+                          className="ws-autogrid-btn"
+                          style={{ background: "#8bbd45", color: "#111412", fontWeight: 700 }}
+                          disabled={aiTraceBusy || tracingImage}
+                          onClick={() => void handleAiVisionTrace()}
+                        >
+                          {aiTraceBusy ? "AI Membaca Pola..." : "✦ AI Baca Pola (Gemini Vision)"}
+                        </button>
+                        {aiTraceError && (
+                          <div style={{ fontSize: 11, color: "#fca5a5", lineHeight: 1.4, marginTop: 4 }}>
+                            {aiTraceError}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="ws-layout-group" style={{ marginTop: 8 }}>
+                        <span className="ws-layout-label">Mode Offline (Tanpa AI)</span>
                         <div className="ws-layout-segmented">
                           <button
                             type="button"

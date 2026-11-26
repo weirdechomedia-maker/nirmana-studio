@@ -1,8 +1,10 @@
 {
   "name": "nirmana-studio",
+  "main": "worker/index.js",
   "compatibility_date": "2026-11-24",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   }
 }

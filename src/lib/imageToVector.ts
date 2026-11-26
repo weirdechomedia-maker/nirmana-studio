@@ -325,3 +325,175 @@ export async function traceImageToVectorObjects(
 
   return objects;
 }
+
+export interface AiVisionTraceOptions {
+  canvasWidth: number;
+  canvasHeight: number;
+  layerId: string;
+  strokeColor: string;
+  strokeWidth: number;
+  genId: () => string;
+}
+
+interface AiPrimitivesPayload {
+  lines?: number[][];
+  circles?: number[][];
+  rects?: number[][];
+  polygons?: number[][][];
+  arcs?: number[][];
+}
+
+/**
+ * Mengirim screenshot/foto referensi (dikompresi max 1024px JPEG) ke endpoint
+ * Cloudflare Worker /api/ai-trace (Gemini Vision) agar UI medsos/ring buku diabaikan
+ * dan hanya pola geometris bersihnya yang diubah menjadi objek vektor.
+ */
+export async function aiTraceImageToVectorObjects(
+  imageUrl: string,
+  options: AiVisionTraceOptions,
+): Promise<DocumentObject[]> {
+  const img = await loadImageElement(imageUrl);
+  const naturalW = img.naturalWidth || img.width;
+  const naturalH = img.naturalHeight || img.height;
+  if (!naturalW || !naturalH) {
+    throw new Error("Gambar referensi kosong atau tidak valid.");
+  }
+
+  const maxSide = 1024;
+  const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
+  const targetW = Math.max(64, Math.round(naturalW * scale));
+  const targetH = Math.max(64, Math.round(naturalH * scale));
+
+  const off = document.createElement("canvas");
+  off.width = targetW;
+  off.height = targetH;
+  const ctx = off.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  const dataUrl = off.toDataURL("image/jpeg", 0.85);
+  const commaIdx = dataUrl.indexOf(",");
+  const imageBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+
+  const res = await fetch("/api/ai-trace", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      imageBase64,
+      mimeType: "image/jpeg",
+      canvasWidth: options.canvasWidth,
+      canvasHeight: options.canvasHeight,
+    }),
+  });
+
+  const json = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: string;
+    primitives?: AiPrimitivesPayload;
+  } | null;
+
+  if (!res.ok || !json?.ok || !json.primitives) {
+    throw new Error(
+      json?.error || `Gagal menganalisis gambar dengan AI (HTTP ${res.status}).`,
+    );
+  }
+
+  // Petakan ruang persegi 0..100 secara proporsional & terpusat ke kanvas (mm).
+  const { canvasWidth, canvasHeight, layerId, strokeColor, strokeWidth, genId } = options;
+  const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
+  const boxSize = Math.min(canvasWidth, canvasHeight) * 0.88;
+  const padX = (canvasWidth - boxSize) / 2;
+  const padY = (canvasHeight - boxSize) / 2;
+  const mapX = (nx: number) => Number((padX + (nx / 100) * boxSize).toFixed(2));
+  const mapY = (ny: number) => Number((padY + (ny / 100) * boxSize).toFixed(2));
+  const mapLen = (nl: number) => Number(((nl / 100) * boxSize).toFixed(2));
+
+  const objects: DocumentObject[] = [];
+  const prim = json.primitives;
+
+  for (const item of prim.lines ?? []) {
+    if (item.length < 4) continue;
+    objects.push({
+      id: genId(),
+      type: "line",
+      layerId,
+      x1: mapX(item[0]),
+      y1: mapY(item[1]),
+      x2: mapX(item[2]),
+      y2: mapY(item[3]),
+      stroke: safeStroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+
+  for (const item of prim.circles ?? []) {
+    if (item.length < 3) continue;
+    objects.push({
+      id: genId(),
+      type: "circle",
+      layerId,
+      cx: mapX(item[0]),
+      cy: mapY(item[1]),
+      radius: Math.max(0.5, mapLen(item[2])),
+      fill: "none",
+      stroke: safeStroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+
+  for (const item of prim.rects ?? []) {
+    if (item.length < 4) continue;
+    objects.push({
+      id: genId(),
+      type: "rectangle",
+      layerId,
+      x: mapX(item[0]),
+      y: mapY(item[1]),
+      width: Math.max(0.5, mapLen(item[2])),
+      height: Math.max(0.5, mapLen(item[3])),
+      fill: "none",
+      stroke: safeStroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+
+  for (const poly of prim.polygons ?? []) {
+    if (poly.length < 3) continue;
+    objects.push({
+      id: genId(),
+      type: "polygon",
+      layerId,
+      points: poly.map((pt) => ({ x: mapX(pt[0]), y: mapY(pt[1]) })),
+      fill: "none",
+      stroke: safeStroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+
+  for (const item of prim.arcs ?? []) {
+    if (item.length < 6) continue;
+    objects.push({
+      id: genId(),
+      type: "arc",
+      layerId,
+      x1: mapX(item[0]),
+      y1: mapY(item[1]),
+      xm: mapX(item[2]),
+      ym: mapY(item[3]),
+      x2: mapX(item[4]),
+      y2: mapY(item[5]),
+      fill: "none",
+      stroke: safeStroke,
+      strokeWidth,
+      opacity: 1,
+    });
+  }
+
+  return objects;
+}
