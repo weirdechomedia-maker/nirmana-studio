@@ -348,10 +348,21 @@ interface AiPrimitivesPayload {
  * Cloudflare Worker /api/ai-trace (Gemini Vision) agar UI medsos/ring buku diabaikan
  * dan hanya pola geometris bersihnya yang diubah menjadi objek vektor.
  */
+export interface AiRecommendedGrid {
+  style: "square" | "diagonal" | "isometric" | "radial";
+  spacingMm: number;
+  radialSpokes?: number;
+}
+
+export interface AiTraceResult {
+  objects: DocumentObject[];
+  recommendedGrid?: AiRecommendedGrid;
+}
+
 export async function aiTraceImageToVectorObjects(
   imageUrl: string,
   options: AiVisionTraceOptions,
-): Promise<DocumentObject[]> {
+): Promise<AiTraceResult> {
   const img = await loadImageElement(imageUrl);
   const naturalW = img.naturalWidth || img.width;
   const naturalH = img.naturalHeight || img.height;
@@ -392,6 +403,7 @@ export async function aiTraceImageToVectorObjects(
     ok?: boolean;
     error?: string;
     primitives?: AiPrimitivesPayload;
+    recommendedGrid?: AiRecommendedGrid;
   } | null;
 
   if (!res.ok || !json?.ok || !json.primitives) {
@@ -495,5 +507,5 @@ export async function aiTraceImageToVectorObjects(
     });
   }
 
-  return objects;
+  return { objects, recommendedGrid: json.recommendedGrid };
 }

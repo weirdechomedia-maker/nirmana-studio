@@ -2745,7 +2745,7 @@ export default function Workspace({ document, onBack }: Props) {
     setAiTraceBusy(true);
     setAiTraceError(null);
     try {
-      const vectors = await aiTraceImageToVectorObjects(refImageUrl, {
+      const aiResult = await aiTraceImageToVectorObjects(refImageUrl, {
         canvasWidth: width,
         canvasHeight: height,
         layerId: activeLayerId,
@@ -2753,10 +2753,20 @@ export default function Workspace({ document, onBack }: Props) {
         strokeWidth: activeStrokeWidth,
         genId: generateUuid,
       });
-      if (vectors.length > 0) {
+      if (aiResult.recommendedGrid) {
+        const rg = aiResult.recommendedGrid;
+        setShowGrid(true);
+        setGridStyle(rg.style);
+        const convertedSpacing = gridUnit === "cm" ? rg.spacingMm / 10 : rg.spacingMm;
+        if (convertedSpacing > 0) setGridSpacing(convertedSpacing);
+        if (rg.radialSpokes && rg.radialSpokes >= 8 && rg.radialSpokes <= 48) {
+          setRadialSpokes(rg.radialSpokes);
+        }
+      }
+      if (aiResult.objects.length > 0) {
         commitObjects(
-          [...objects, ...vectors],
-          `AI Vision → Pola Vektor (${vectors.length} objek)`,
+          [...objects, ...aiResult.objects],
+          `AI Vision → Pola Vektor + Grid (${aiResult.objects.length} objek)`,
         );
         setRefImageVisible(false);
         setActiveRightDrawer(null);

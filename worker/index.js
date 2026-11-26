@@ -13,8 +13,10 @@ CRITICAL RULES:
    - "cellRects": [[u, v, uw, uh], ...] (e.g. nested inner squares like [0.22, 0.22, 0.56, 0.56])
    - "cellCircles": [[ucx, ucy, ur], ...]
 4. For non-repeating or freeform geometric elements, use "lines", "circles", "rects", "polygons", and "arcs" in 0..100 coordinates.
-5. Return ONLY a valid JSON object matching this exact schema (no markdown, no explanation):
+5. Also include "recommendedGrid" specifying the best matching canvas grid ("style": "square"|"diagonal"|"isometric"|"radial", "spacingMm": 5|10|15|20|25|30, "radialSpokes": 8..48).
+6. Return ONLY a valid JSON object matching this exact schema (no markdown, no explanation):
 {
+  "recommendedGrid": { "style": "square", "spacingMm": 10, "radialSpokes": 16 },
   "gridModules": [
     {
       "x": 10, "y": 10, "w": 80, "h": 80,
@@ -304,7 +306,21 @@ export default {
         );
       }
 
-      return jsonResponse({ ok: true, primitives, total });
+      const rawGrid = parsed?.recommendedGrid;
+      const allowedStyles = ["square", "diagonal", "isometric", "radial"];
+      const allowedSpacings = [5, 10, 15, 20, 25, 30];
+      let recommendedGrid = undefined;
+      if (rawGrid && typeof rawGrid === "object") {
+        const style = allowedStyles.includes(rawGrid.style) ? rawGrid.style : "square";
+        const rawSp = Number(rawGrid.spacingMm) || 10;
+        const spacingMm = allowedSpacings.reduce((best, cur) =>
+          Math.abs(cur - rawSp) < Math.abs(best - rawSp) ? cur : best, 10
+        );
+        const radialSpokes = Math.max(8, Math.min(48, Math.round((Number(rawGrid.radialSpokes) || 16) / 4) * 4));
+        recommendedGrid = { style, spacingMm, radialSpokes };
+      }
+
+      return jsonResponse({ ok: true, primitives, total, recommendedGrid });
     }
 
     return env.ASSETS.fetch(request);
