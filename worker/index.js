@@ -1,5 +1,5 @@
-const DEFAULT_MODEL = "gemini-3.5-flash-lite";
-const FALLBACK_MODEL = "gemini-3.6-flash";
+const DEFAULT_MODEL = "gemini-4-hydrogen";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const MAX_BASE64_LEN = 5_500_000; // ~4 MB image payload cap
 
 const VISION_SYSTEM_PROMPT = `You are a geometric vector reconstruction engine for Nirmana Studio (an Indonesian visual art & Op-Art vector app).
@@ -127,7 +127,6 @@ async function callGeminiVision(apiKey, model, mimeType, imageBase64) {
       ],
       generationConfig: {
         responseMimeType: "application/json",
-        temperature: 0.2,
       },
     }),
   });
