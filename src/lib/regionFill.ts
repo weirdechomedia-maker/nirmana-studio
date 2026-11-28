@@ -148,7 +148,8 @@ function extractBoundarySegments(
   for (const obj of objects) {
     if (obj.layerId && !visibleLayerIds.has(obj.layerId)) continue;
     // Skip non-boundary objects and stroke-less bucket-fill polygons
-    if (obj.type === "point" || obj.type === "text" || obj.type === "brush") continue;
+    if (obj.type === "point" || obj.type === "text") continue;
+    if (obj.type === "brush" && ((obj.blur ?? 0) > 0 || obj.stroke === "none")) continue;
     if (obj.type === "polygon" && obj.stroke === "none") continue;
 
     const rot =
@@ -194,6 +195,8 @@ function extractBoundarySegments(
         36,
       ).map(xform);
       pushPoly(pts, false);
+    } else if (obj.type === "brush" && obj.points.length >= 2) {
+      pushPoly(obj.points.map(xform), false);
     }
   }
 

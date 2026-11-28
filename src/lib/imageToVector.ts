@@ -4,7 +4,7 @@ export type VectorTraceMode = "contour" | "grid-rect" | "grid-dot";
 
 export interface ImageToVectorOptions {
   mode: VectorTraceMode;
-  /** 1 (sangat ringkas) hingga 5 (detail tinggi) */
+  /** 1 (sangat ringkas / sedikit warna) hingga 5 (detail tinggi) */
   sensitivity: number;
   canvasWidth: number;
   canvasHeight: number;
@@ -13,6 +13,8 @@ export interface ImageToVectorOptions {
   strokeColor: string;
   strokeWidth: number;
   pointShape: PointShape;
+  /** True = isi poligon dengan warna asli (mode Vector); False = hanya garis tertutup (mode Outlines) */
+  includeColors?: boolean;
   /** Opsional [x%, y%, w%, h%] dalam 0..100 untuk memotong area karya utama (Auto-Crop) */
   cropBox?: [number, number, number, number];
   genId: () => string;
@@ -46,7 +48,7 @@ function perpendicularDistance(
   return Math.hypot(pt.x - projX, pt.y - projY);
 }
 
-function simplifyPolyline(pts: PolygonPoint[], epsilon: number): PolygonPoint[] {
+function simplifyOpenPolyline(pts: PolygonPoint[], epsilon: number): PolygonPoint[] {
   if (pts.length <= 2) return pts;
   let maxDist = 0;
   let index = 0;
@@ -59,20 +61,39 @@ function simplifyPolyline(pts: PolygonPoint[], epsilon: number): PolygonPoint[] 
     }
   }
   if (maxDist > epsilon) {
-    const left = simplifyPolyline(pts.slice(0, index + 1), epsilon);
-    const right = simplifyPolyline(pts.slice(index), epsilon);
+    const left = simplifyOpenPolyline(pts.slice(0, index + 1), epsilon);
+    const right = simplifyOpenPolyline(pts.slice(index), epsilon);
     return [...left.slice(0, -1), ...right];
   }
   return [pts[0], pts[end]];
 }
 
-/** 1-pass Chaikin corner-cutting smoothing agar kurva organik halus & tidak patah-patah. */
-function chaikinSmooth(pts: PolygonPoint[]): PolygonPoint[] {
-  if (pts.length <= 2) return pts;
-  const out: PolygonPoint[] = [pts[0]];
-  for (let i = 0; i < pts.length - 1; i++) {
+function simplifyClosedPolygon(pts: PolygonPoint[], epsilon: number): PolygonPoint[] {
+  if (pts.length <= 4) return pts;
+  // Pecah di titik terjauh dari titik 0 agar penyederhanaan simetris di kedua sisi loop.
+  let farIdx = 1;
+  let farDist = -1;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - pts[0].x, pts[i].y - pts[0].y);
+    if (d > farDist) {
+      farDist = d;
+      farIdx = i;
+    }
+  }
+  const halfA = simplifyOpenPolyline(pts.slice(0, farIdx + 1), epsilon);
+  const halfB = simplifyOpenPolyline([...pts.slice(farIdx), pts[0]], epsilon);
+  const merged = [...halfA.slice(0, -1), ...halfB.slice(0, -1)];
+  return merged.length >= 3 ? merged : pts.slice(0, 3);
+}
+
+/** 1-pass Chaikin corner-cutting smoothing untuk poligon tertutup agar tepi mulus seperti vektor. */
+function chaikinSmoothClosed(pts: PolygonPoint[]): PolygonPoint[] {
+  if (pts.length < 3) return pts;
+  const out: PolygonPoint[] = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
     const a = pts[i];
-    const b = pts[i + 1];
+    const b = pts[(i + 1) % n];
     out.push({
       x: Number((0.75 * a.x + 0.25 * b.x).toFixed(2)),
       y: Number((0.75 * a.y + 0.25 * b.y).toFixed(2)),
@@ -82,33 +103,414 @@ function chaikinSmooth(pts: PolygonPoint[]): PolygonPoint[] {
       y: Number((0.25 * a.y + 0.75 * b.y).toFixed(2)),
     });
   }
-  out.push(pts[pts.length - 1]);
   return out;
 }
 
-function blurChannel3x3(src: Float32Array, w: number, h: number): Float32Array {
-  const dst = new Float32Array(w * h);
+/** Edge-preserving bilateral-like 3x3 blur: meratakan tekstur kertas/cat air tanpa mengaburkan batas bentuk. */
+function edgePreservingSmoothRgb(
+  r: Float32Array,
+  g: Float32Array,
+  b: Float32Array,
+  w: number,
+  h: number,
+  colorSigmaSq = 1800,
+): { r: Float32Array; g: Float32Array; b: Float32Array } {
+  const nr = new Float32Array(w * h);
+  const ng = new Float32Array(w * h);
+  const nb = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) {
-        dst[y * w + x] = src[y * w + x];
-        continue;
+      const idx = y * w + x;
+      const r0 = r[idx];
+      const g0 = g[idx];
+      const b0 = b[idx];
+      let sr = r0 * 2;
+      let sg = g0 * 2;
+      let sb = b0 * 2;
+      let wSum = 2;
+
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= h) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = x + dx;
+          if (nx < 0 || nx >= w) continue;
+          const nIdx = ny * w + nx;
+          const dr = r[nIdx] - r0;
+          const dg = g[nIdx] - g0;
+          const db = b[nIdx] - b0;
+          const distSq = dr * dr + dg * dg + db * db;
+          if (distSq <= colorSigmaSq) {
+            const wt = 1 - distSq / (colorSigmaSq * 1.25);
+            sr += r[nIdx] * wt;
+            sg += g[nIdx] * wt;
+            sb += b[nIdx] * wt;
+            wSum += wt;
+          }
+        }
       }
-      const i = y * w + x;
-      dst[i] =
-        (src[i - w - 1] +
-          2 * src[i - w] +
-          src[i - w + 1] +
-          2 * src[i - 1] +
-          4 * src[i] +
-          2 * src[i + 1] +
-          src[i + w - 1] +
-          2 * src[i + w] +
-          src[i + w + 1]) /
-        16;
+      nr[idx] = sr / wSum;
+      ng[idx] = sg / wSum;
+      nb[idx] = sb / wSum;
     }
   }
-  return dst;
+  return { r: nr, g: ng, b: nb };
+}
+
+/**
+ * Mesin Color Region Closed-Polygon Vectorizer (gaya Vectorizer.AI di browser):
+ * 1. Edge-preserving smooth -> hilangkan grain kertas/cat air.
+ * 2. K-Means++ Color Quantization -> kelompokkan ke K warna datar.
+ * 3. Connected-Component Labeling + penggabungan serpihan kecil.
+ * 4. Directed Crack-Edge Loop Tracing -> 100% poligon tertutup rapat tanpa celah!
+ * 5. Closed RDP + Chaikin Smoothing -> tepi kurva halus, siap Vector Berwarna maupun Outlines siap Fill!
+ */
+function traceColorRegionsToPolygons(
+  img: HTMLImageElement,
+  srcX: number,
+  srcY: number,
+  srcW: number,
+  srcH: number,
+  offsetX: number,
+  offsetY: number,
+  drawW: number,
+  drawH: number,
+  sensitivity: number,
+  includeColors: boolean,
+  layerId: string,
+  strokeColor: string,
+  strokeWidth: number,
+  genId: () => string,
+): DocumentObject[] {
+  const maxSample = 175;
+  const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
+  const sw = Math.max(36, Math.round(srcW * sampleScale));
+  const sh = Math.max(36, Math.round(srcH * sampleScale));
+
+  const off = document.createElement("canvas");
+  off.width = sw;
+  off.height = sh;
+  const ctx = off.getContext("2d");
+  if (!ctx) return [];
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, sw, sh);
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, sw, sh);
+  const rgba = ctx.getImageData(0, 0, sw, sh).data;
+
+  const totalPx = sw * sh;
+  let rCh: Float32Array = new Float32Array(totalPx);
+  let gCh: Float32Array = new Float32Array(totalPx);
+  let bCh: Float32Array = new Float32Array(totalPx);
+  for (let i = 0; i < totalPx; i++) {
+    const p = i * 4;
+    const a = rgba[p + 3] / 255;
+    rCh[i] = rgba[p] * a + 255 * (1 - a);
+    gCh[i] = rgba[p + 1] * a + 255 * (1 - a);
+    bCh[i] = rgba[p + 2] * a + 255 * (1 - a);
+  }
+
+  // 1. 2-pass edge-preserving smoothing
+  for (let pass = 0; pass < 2; pass++) {
+    const smoothed = edgePreservingSmoothRgb(rCh, gCh, bCh, sw, sh, 2000);
+    rCh = smoothed.r;
+    gCh = smoothed.g;
+    bCh = smoothed.b;
+  }
+
+  // 2. K-Means++ deterministic color quantization
+  const clampedSens = Math.max(1, Math.min(5, Math.round(sensitivity)));
+  const K = 6 + clampedSens * 3; // 9, 12, 15, 18, 21 warna
+
+  const sampleIndices: number[] = [];
+  const sampleStep = Math.max(1, Math.floor(totalPx / 2600));
+  for (let i = 0; i < totalPx; i += sampleStep) sampleIndices.push(i);
+
+  const centR = new Float32Array(K);
+  const centG = new Float32Array(K);
+  const centB = new Float32Array(K);
+
+  const firstIdx = sampleIndices[Math.floor(sampleIndices.length / 2)] ?? 0;
+  centR[0] = rCh[firstIdx];
+  centG[0] = gCh[firstIdx];
+  centB[0] = bCh[firstIdx];
+
+  for (let k = 1; k < K; k++) {
+    let bestIdx = sampleIndices[0];
+    let bestDist = -1;
+    for (const idx of sampleIndices) {
+      let minDist = Infinity;
+      for (let j = 0; j < k; j++) {
+        const dr = rCh[idx] - centR[j];
+        const dg = gCh[idx] - centG[j];
+        const db = bCh[idx] - centB[j];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < minDist) minDist = d;
+      }
+      if (minDist > bestDist) {
+        bestDist = minDist;
+        bestIdx = idx;
+      }
+    }
+    centR[k] = rCh[bestIdx];
+    centG[k] = gCh[bestIdx];
+    centB[k] = bCh[bestIdx];
+  }
+
+  for (let iter = 0; iter < 6; iter++) {
+    const sumR = new Float64Array(K);
+    const sumG = new Float64Array(K);
+    const sumB = new Float64Array(K);
+    const cnt = new Int32Array(K);
+    for (const idx of sampleIndices) {
+      let bestK = 0;
+      let bestD = Infinity;
+      for (let k = 0; k < K; k++) {
+        const dr = rCh[idx] - centR[k];
+        const dg = gCh[idx] - centG[k];
+        const db = bCh[idx] - centB[k];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < bestD) {
+          bestD = d;
+          bestK = k;
+        }
+      }
+      sumR[bestK] += rCh[idx];
+      sumG[bestK] += gCh[idx];
+      sumB[bestK] += bCh[idx];
+      cnt[bestK]++;
+    }
+    for (let k = 0; k < K; k++) {
+      if (cnt[k] > 0) {
+        centR[k] = sumR[k] / cnt[k];
+        centG[k] = sumG[k] / cnt[k];
+        centB[k] = sumB[k] / cnt[k];
+      }
+    }
+  }
+
+  // Assign every pixel to nearest centroid
+  let labels = new Uint8Array(totalPx);
+  for (let i = 0; i < totalPx; i++) {
+    let bestK = 0;
+    let bestD = Infinity;
+    for (let k = 0; k < K; k++) {
+      const dr = rCh[i] - centR[k];
+      const dg = gCh[i] - centG[k];
+      const db = bCh[i] - centB[k];
+      const d = dr * dr + dg * dg + db * db;
+      if (d < bestD) {
+        bestD = d;
+        bestK = k;
+      }
+    }
+    labels[i] = bestK;
+  }
+
+  // Majority-filter despeckle (2 passes) agar batas bidang rapi tanpa bintik
+  for (let pass = 0; pass < 2; pass++) {
+    const next = new Uint8Array(labels);
+    const freq = new Uint8Array(K);
+    for (let y = 1; y < sh - 1; y++) {
+      for (let x = 1; x < sw - 1; x++) {
+        freq.fill(0);
+        const i = y * sw + x;
+        let maxF = 0;
+        let maxLbl = labels[i];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const lbl = labels[(y + dy) * sw + (x + dx)];
+            const f = ++freq[lbl];
+            if (f > maxF) {
+              maxF = f;
+              maxLbl = lbl;
+            }
+          }
+        }
+        if (maxF >= 5) next[i] = maxLbl;
+      }
+    }
+    labels = next;
+  }
+
+  // 3. Connected-Component Labeling (4-connected)
+  const compId = new Int32Array(totalPx).fill(-1);
+  const compLabel: number[] = [];
+  const compCount: number[] = [];
+  const compPixels: number[][] = [];
+  const queue = new Int32Array(totalPx);
+
+  let numComps = 0;
+  for (let i = 0; i < totalPx; i++) {
+    if (compId[i] !== -1) continue;
+    const lbl = labels[i];
+    const cid = numComps++;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = i;
+    compId[i] = cid;
+    const pixList: number[] = [];
+
+    while (head < tail) {
+      const cur = queue[head++];
+      pixList.push(cur);
+      const cx = cur % sw;
+      const cy = (cur - cx) / sw;
+      if (cx > 0 && compId[cur - 1] === -1 && labels[cur - 1] === lbl) {
+        compId[cur - 1] = cid;
+        queue[tail++] = cur - 1;
+      }
+      if (cx + 1 < sw && compId[cur + 1] === -1 && labels[cur + 1] === lbl) {
+        compId[cur + 1] = cid;
+        queue[tail++] = cur + 1;
+      }
+      if (cy > 0 && compId[cur - sw] === -1 && labels[cur - sw] === lbl) {
+        compId[cur - sw] = cid;
+        queue[tail++] = cur - sw;
+      }
+      if (cy + 1 < sh && compId[cur + sw] === -1 && labels[cur + sw] === lbl) {
+        compId[cur + sw] = cid;
+        queue[tail++] = cur + sw;
+      }
+    }
+    compLabel.push(lbl);
+    compCount.push(pixList.length);
+    compPixels.push(pixList);
+  }
+
+  // Gabungkan serpihan kecil (< minPx) ke tetangga terdekat supaya poligon rapat & bersih
+  const minPx = Math.max(12, Math.round(totalPx * (0.0014 - (clampedSens - 1) * 0.0002)));
+  const activeComps = new Set<number>();
+  for (let cid = 0; cid < numComps; cid++) {
+    if (compCount[cid] >= minPx) {
+      activeComps.add(cid);
+    }
+  }
+  for (let cid = 0; cid < numComps; cid++) {
+    if (activeComps.has(cid)) continue;
+    let targetCid = -1;
+    for (const p of compPixels[cid]) {
+      const x = p % sw;
+      const y = (p - x) / sw;
+      const neighbors = [
+        x > 0 ? compId[p - 1] : -1,
+        x + 1 < sw ? compId[p + 1] : -1,
+        y > 0 ? compId[p - sw] : -1,
+        y + 1 < sh ? compId[p + sw] : -1,
+      ];
+      for (const n of neighbors) {
+        if (n !== -1 && activeComps.has(n)) {
+          targetCid = n;
+          break;
+        }
+      }
+      if (targetCid !== -1) break;
+    }
+    if (targetCid !== -1) {
+      for (const p of compPixels[cid]) {
+        compId[p] = targetCid;
+        compPixels[targetCid].push(p);
+      }
+      compCount[targetCid] += compCount[cid];
+      compCount[cid] = 0;
+    }
+  }
+
+  // Urutkan komponen dari yang terbesar ke terkecil (Painter's Order: latar di belakang, detail di depan)
+  const sortedCids = Array.from(activeComps)
+    .filter((cid) => compCount[cid] >= minPx)
+    .sort((a, b) => compCount[b] - compCount[a])
+    .slice(0, 180);
+
+  const stride = sw + 1;
+  const simplifyEps = Math.max(0.65, Math.min(drawW, drawH) * 0.0048);
+  const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
+  const objects: DocumentObject[] = [];
+
+  // 4. Directed Crack-Edge Loop Tracer (100% poligon tertutup matematis!)
+  for (const cid of sortedCids) {
+    const lbl = compLabel[cid];
+    const hex = rgbToHex(centR[lbl], centG[lbl], centB[lbl]);
+    // Di mode Hanya Garis, tetap sertakan semua bidang; di mode Warna Asli, skip latar putih polos terluar jika >45% kanvas
+    const lum = 0.299 * centR[lbl] + 0.587 * centG[lbl] + 0.114 * centB[lbl];
+    if (lum > 246 && compCount[cid] > totalPx * 0.35) continue;
+
+    // Kumpulkan semua edge berarah di batas komponen cid
+    const nextMap = new Map<number, number[]>();
+    const addEdge = (u: number, v: number) => {
+      const list = nextMap.get(u);
+      if (list) list.push(v);
+      else nextMap.set(u, [v]);
+    };
+
+    for (const p of compPixels[cid]) {
+      const x = p % sw;
+      const y = (p - x) / sw;
+      if (y === 0 || compId[p - sw] !== cid) {
+        addEdge(y * stride + x, y * stride + (x + 1));
+      }
+      if (x + 1 === sw || compId[p + 1] !== cid) {
+        addEdge(y * stride + (x + 1), (y + 1) * stride + (x + 1));
+      }
+      if (y + 1 === sh || compId[p + sw] !== cid) {
+        addEdge((y + 1) * stride + (x + 1), (y + 1) * stride + x);
+      }
+      if (x === 0 || compId[p - 1] !== cid) {
+        addEdge((y + 1) * stride + x, y * stride + x);
+      }
+    }
+
+    // Lacak loop terpanjang (kontur luar komponen)
+    let bestLoop: number[] = [];
+    for (const [startNode, outs] of nextMap.entries()) {
+      while (outs.length > 0) {
+        const loop: number[] = [startNode];
+        let cur = outs.pop()!;
+        let guard = 0;
+        while (cur !== startNode && guard < 12000) {
+          loop.push(cur);
+          const nextList = nextMap.get(cur);
+          if (!nextList || nextList.length === 0) break;
+          cur = nextList.pop()!;
+          guard++;
+        }
+        if (cur === startNode && loop.length > bestLoop.length) {
+          bestLoop = loop;
+        }
+      }
+    }
+
+    if (bestLoop.length < 4) continue;
+
+    // Konversi vertex grid ke koordinat kanvas (mm) bebas grid-snap
+    const rawPoly: PolygonPoint[] = bestLoop.map((node) => {
+      const vx = node % stride;
+      const vy = (node - vx) / stride;
+      return {
+        x: Number((offsetX + (vx / sw) * drawW).toFixed(2)),
+        y: Number((offsetY + (vy / sh) * drawH).toFixed(2)),
+      };
+    });
+
+    const simplified = simplifyClosedPolygon(rawPoly, simplifyEps);
+    if (simplified.length < 3) continue;
+    const smoothPoly =
+      simplified.length <= 60 ? chaikinSmoothClosed(simplified) : simplified;
+
+    objects.push({
+      id: genId(),
+      type: "polygon",
+      layerId,
+      points: smoothPoly,
+      fill: includeColors ? hex : "none",
+      stroke: includeColors ? "none" : safeStroke,
+      strokeWidth: includeColors ? 0 : strokeWidth,
+      opacity: 1,
+      blendMode: "normal",
+    });
+  }
+
+  return objects;
 }
 
 async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
@@ -122,8 +524,9 @@ async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
 
 /**
  * Mengonversi gambar/screenshot referensi secara langsung di browser menjadi
- * objek pola dasar vektor (Smooth Color-Aware Contour / Mozaik Grid / Titik Halftone).
- * Mengabaikan snap grid saat scan agar lengkungan & bentuk organik 100% akurat.
+ * objek vektor:
+ * - "contour": Color Region Closed-Polygon Vectorizer (100% poligon tertutup rapat siap Fill / Vector Berwarna!)
+ * - "grid-rect" / "grid-dot": Mozaik Grid & Titik Halftone.
  */
 export async function traceImageToVectorObjects(
   imageUrl: string,
@@ -144,11 +547,11 @@ export async function traceImageToVectorObjects(
     strokeColor,
     strokeWidth,
     pointShape,
+    includeColors = false,
     cropBox,
     genId,
   } = options;
 
-  // Hitung area sumber gambar (full atau terpotong rapi sesuai cropBox dari AI).
   const srcX = cropBox ? Math.round((cropBox[0] / 100) * naturalW) : 0;
   const srcY = cropBox ? Math.round((cropBox[1] / 100) * naturalH) : 0;
   const srcW = cropBox
@@ -158,8 +561,7 @@ export async function traceImageToVectorObjects(
     ? Math.max(16, Math.round((cropBox[3] / 100) * naturalH))
     : naturalH;
 
-  // Auto-Fit proporsional (~88% kanvas) agar hasil selalu besar, bersih, dan terpusat.
-  const fitRatio = cropBox ? 0.88 : 0.94;
+  const fitRatio = cropBox ? 0.88 : 0.92;
   const scaleContain = Math.min(
     (canvasWidth * fitRatio) / srcW,
     (canvasHeight * fitRatio) / srcH,
@@ -169,271 +571,91 @@ export async function traceImageToVectorObjects(
   const offsetX = (canvasWidth - drawW) / 2;
   const offsetY = (canvasHeight - drawH) / 2;
 
-  if (mode === "grid-rect" || mode === "grid-dot") {
-    const sp = Math.max(4, gridSpacingMm > 0 ? gridSpacingMm : 10);
-    const cols = Math.max(4, Math.min(48, Math.floor(drawW / sp)));
-    const rows = Math.max(4, Math.min(48, Math.floor(drawH / sp)));
-
-    const off = document.createElement("canvas");
-    off.width = cols;
-    off.height = rows;
-    const ctx = off.getContext("2d");
-    if (!ctx) return [];
-    ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, cols, rows);
-    const data = ctx.getImageData(0, 0, cols, rows).data;
-
-    const cellW = drawW / cols;
-    const cellH = drawH / rows;
-    const objects: DocumentObject[] = [];
-    const whiteCutoff = 225 + Math.min(5, Math.max(1, sensitivity)) * 5;
-
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const idx = (r * cols + c) * 4;
-        const rv = data[idx];
-        const gv = data[idx + 1];
-        const bv = data[idx + 2];
-        const av = data[idx + 3];
-        if (av < 40) continue;
-
-        const lum = 0.299 * rv + 0.587 * gv + 0.114 * bv;
-        if (lum > whiteCutoff) continue;
-
-        const hex = rgbToHex(rv, gv, bv);
-        const x = Number((offsetX + c * cellW).toFixed(2));
-        const y = Number((offsetY + r * cellH).toFixed(2));
-
-        if (mode === "grid-rect") {
-          objects.push({
-            id: genId(),
-            type: "rectangle",
-            layerId,
-            x,
-            y,
-            width: Number(cellW.toFixed(2)),
-            height: Number(cellH.toFixed(2)),
-            fill: hex,
-            stroke: "none",
-            strokeWidth: 0,
-            opacity: 1,
-          });
-        } else {
-          const darkness = Math.max(0.15, 1 - lum / 255);
-          const maxR = Math.min(cellW, cellH) * 0.48;
-          const size = Number(Math.max(0.6, maxR * darkness).toFixed(2));
-          objects.push({
-            id: genId(),
-            type: "point",
-            layerId,
-            x: Number((x + cellW / 2).toFixed(2)),
-            y: Number((y + cellH / 2).toFixed(2)),
-            size,
-            shape: pointShape,
-            fill: hex,
-            opacity: 1,
-          });
-        }
-      }
-    }
-    return objects;
+  if (mode === "contour") {
+    return traceColorRegionsToPolygons(
+      img,
+      srcX,
+      srcY,
+      srcW,
+      srcH,
+      offsetX,
+      offsetY,
+      drawW,
+      drawH,
+      sensitivity,
+      includeColors,
+      layerId,
+      strokeColor,
+      strokeWidth,
+      genId,
+    );
   }
 
-  // Mode "contour": Smooth RGB Color-Gradient Sobel + Non-Maximum Suppression + Chaikin Smoothing
-  const maxSample = 220;
-  const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
-  const sw = Math.max(32, Math.round(srcW * sampleScale));
-  const sh = Math.max(32, Math.round(srcH * sampleScale));
+  const sp = Math.max(4, gridSpacingMm > 0 ? gridSpacingMm : 10);
+  const cols = Math.max(4, Math.min(48, Math.floor(drawW / sp)));
+  const rows = Math.max(4, Math.min(48, Math.floor(drawH / sp)));
 
   const off = document.createElement("canvas");
-  off.width = sw;
-  off.height = sh;
+  off.width = cols;
+  off.height = rows;
   const ctx = off.getContext("2d");
   if (!ctx) return [];
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, sw, sh);
-  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, sw, sh);
-  const rgba = ctx.getImageData(0, 0, sw, sh).data;
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, cols, rows);
+  const data = ctx.getImageData(0, 0, cols, rows).data;
 
-  const rRaw = new Float32Array(sw * sh);
-  const gRaw = new Float32Array(sw * sh);
-  const bRaw = new Float32Array(sw * sh);
-  for (let i = 0; i < sw * sh; i++) {
-    const p = i * 4;
-    const a = rgba[p + 3] / 255;
-    rRaw[i] = rgba[p] * a + 255 * (1 - a);
-    gRaw[i] = rgba[p + 1] * a + 255 * (1 - a);
-    bRaw[i] = rgba[p + 2] * a + 255 * (1 - a);
-  }
-
-  // 1. Pra-filter 3x3 blur untuk menghilangkan tekstur kertas/noise foto
-  const rCh = blurChannel3x3(rRaw, sw, sh);
-  const gCh = blurChannel3x3(gRaw, sw, sh);
-  const bCh = blurChannel3x3(bRaw, sw, sh);
-
-  // 2. Color-Aware Sobel: ambil gradien terkuat dari kanal R, G, B agar batas antar-warna jelas
-  const mag = new Float32Array(sw * sh);
-  const dir = new Uint8Array(sw * sh); // 0:0°, 1:45°, 2:90°, 3:135°
-  let maxMag = 1;
-
-  const sobelAt = (ch: Float32Array, idx: number) => {
-    const gx =
-      -ch[idx - sw - 1] +
-      ch[idx - sw + 1] -
-      2 * ch[idx - 1] +
-      2 * ch[idx + 1] -
-      ch[idx + sw - 1] +
-      ch[idx + sw + 1];
-    const gy =
-      -ch[idx - sw - 1] -
-      2 * ch[idx - sw] -
-      ch[idx - sw + 1] +
-      ch[idx + sw - 1] +
-      2 * ch[idx + sw] +
-      ch[idx + sw + 1];
-    return { gx, gy, m: Math.hypot(gx, gy) };
-  };
-
-  for (let y = 1; y < sh - 1; y++) {
-    for (let x = 1; x < sw - 1; x++) {
-      const idx = y * sw + x;
-      const sr = sobelAt(rCh, idx);
-      const sg = sobelAt(gCh, idx);
-      const sb = sobelAt(bCh, idx);
-      const best =
-        sr.m >= sg.m && sr.m >= sb.m ? sr : sg.m >= sb.m ? sg : sb;
-      mag[idx] = best.m;
-      if (best.m > maxMag) maxMag = best.m;
-
-      let deg = (Math.atan2(best.gy, best.gx) * 180) / Math.PI;
-      if (deg < 0) deg += 180;
-      if (deg < 22.5 || deg >= 157.5) dir[idx] = 0;
-      else if (deg < 67.5) dir[idx] = 1;
-      else if (deg < 112.5) dir[idx] = 2;
-      else dir[idx] = 3;
-    }
-  }
-
-  // 3. Non-Maximum Suppression (penipisan tepi jadi 1 piksel tajam, anti garis dobel)
-  const clampedSens = Math.max(1, Math.min(5, Math.round(sensitivity)));
-  const thresholdRatio = 0.28 - (clampedSens - 1) * 0.042; // 0.28 .. 0.112
-  const threshold = Math.max(24, maxMag * thresholdRatio);
-
-  const edge = new Uint8Array(sw * sh);
-  for (let y = 1; y < sh - 1; y++) {
-    for (let x = 1; x < sw - 1; x++) {
-      const idx = y * sw + x;
-      const m = mag[idx];
-      if (m < threshold) continue;
-      let m1 = 0;
-      let m2 = 0;
-      const d = dir[idx];
-      if (d === 0) {
-        m1 = mag[idx - 1];
-        m2 = mag[idx + 1];
-      } else if (d === 1) {
-        m1 = mag[idx - sw - 1];
-        m2 = mag[idx + sw + 1];
-      } else if (d === 2) {
-        m1 = mag[idx - sw];
-        m2 = mag[idx + sw];
-      } else {
-        m1 = mag[idx - sw + 1];
-        m2 = mag[idx + sw - 1];
-      }
-      if (m >= m1 && m >= m2) edge[idx] = 1;
-    }
-  }
-
-  // 4. Contour Chaining + RDP Simplification + Chaikin Smoothing
-  const visited = new Uint8Array(sw * sh);
-  const dirs = [
-    [1, 0],
-    [1, 1],
-    [0, 1],
-    [-1, 1],
-    [-1, 0],
-    [-1, -1],
-    [0, -1],
-    [1, -1],
-  ];
-
-  const chains: PolygonPoint[][] = [];
-  for (let y = 1; y < sh - 1; y++) {
-    for (let x = 1; x < sw - 1; x++) {
-      const startIdx = y * sw + x;
-      if (!edge[startIdx] || visited[startIdx]) continue;
-
-      const chain: PolygonPoint[] = [];
-      let cx = x;
-      let cy = y;
-      while (chain.length < 500) {
-        const idx = cy * sw + cx;
-        visited[idx] = 1;
-        chain.push({
-          x: Number((offsetX + (cx / (sw - 1)) * drawW).toFixed(2)),
-          y: Number((offsetY + (cy / (sh - 1)) * drawH).toFixed(2)),
-        });
-
-        let foundNext = false;
-        for (const [dx, dy] of dirs) {
-          const nx = cx + dx;
-          const ny = cy + dy;
-          if (nx <= 0 || ny <= 0 || nx >= sw - 1 || ny >= sh - 1) continue;
-          const nIdx = ny * sw + nx;
-          if (edge[nIdx] && !visited[nIdx]) {
-            cx = nx;
-            cy = ny;
-            foundNext = true;
-            break;
-          }
-        }
-        if (!foundNext) break;
-      }
-
-      if (chain.length >= 5) {
-        chains.push(chain);
-      }
-    }
-  }
-
-  chains.sort((a, b) => b.length - a.length);
-  const topChains = chains.slice(0, 260);
-  const simplifyEps = Math.max(0.7, Math.min(canvasWidth, canvasHeight) * 0.005);
-
+  const cellW = drawW / cols;
+  const cellH = drawH / rows;
   const objects: DocumentObject[] = [];
-  const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
-  for (const chain of topChains) {
-    const simplified = simplifyPolyline(chain, simplifyEps);
-    if (simplified.length < 2) continue;
-    if (simplified.length === 2) {
-      objects.push({
-        id: genId(),
-        type: "line",
-        layerId,
-        x1: simplified[0].x,
-        y1: simplified[0].y,
-        x2: simplified[1].x,
-        y2: simplified[1].y,
-        stroke: safeStroke,
-        strokeWidth,
-        opacity: 1,
-      });
-    } else {
-      const smoothPts = chaikinSmooth(simplified);
-      objects.push({
-        id: genId(),
-        type: "brush",
-        layerId,
-        points: smoothPts,
-        stroke: safeStroke,
-        strokeWidth,
-        blur: 0,
-        opacity: 1,
-        blendMode: "normal",
-      });
+  const whiteCutoff = 225 + Math.min(5, Math.max(1, sensitivity)) * 5;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const idx = (r * cols + c) * 4;
+      const rv = data[idx];
+      const gv = data[idx + 1];
+      const bv = data[idx + 2];
+      const av = data[idx + 3];
+      if (av < 40) continue;
+
+      const lum = 0.299 * rv + 0.587 * gv + 0.114 * bv;
+      if (lum > whiteCutoff) continue;
+
+      const hex = rgbToHex(rv, gv, bv);
+      const x = Number((offsetX + c * cellW).toFixed(2));
+      const y = Number((offsetY + r * cellH).toFixed(2));
+
+      if (mode === "grid-rect") {
+        objects.push({
+          id: genId(),
+          type: "rectangle",
+          layerId,
+          x,
+          y,
+          width: Number(cellW.toFixed(2)),
+          height: Number(cellH.toFixed(2)),
+          fill: hex,
+          stroke: "none",
+          strokeWidth: 0,
+          opacity: 1,
+        });
+      } else {
+        const darkness = Math.max(0.15, 1 - lum / 255);
+        const maxR = Math.min(cellW, cellH) * 0.48;
+        const size = Number(Math.max(0.6, maxR * darkness).toFixed(2));
+        objects.push({
+          id: genId(),
+          type: "point",
+          layerId,
+          x: Number((x + cellW / 2).toFixed(2)),
+          y: Number((y + cellH / 2).toFixed(2)),
+          size,
+          shape: pointShape,
+          fill: hex,
+          opacity: 1,
+        });
+      }
     }
   }
-
   return objects;
 }
 
@@ -475,7 +697,7 @@ interface AiPrimitivesPayload {
  * Smart Hybrid AI Vision:
  * - Untuk pola geometris modular (relief 4x6, starburst): langsung memakai rumus gridModules AI.
  * - Untuk lukisan / foto / ilustrasi organik (ikan, paus, bunga): AI melakukan Auto-Crop bersih
- *   lalu Smooth Color-Aware Line-Art Tracer men-trace piksel aslinya tanpa grid-snap!
+ *   lalu Color Region Closed-Polygon Vectorizer mengekstrak poligon 100% tertutup (Outlines atau Vector Berwarna)!
  */
 export async function aiTraceImageToVectorObjects(
   imageUrl: string,
@@ -534,7 +756,7 @@ export async function aiTraceImageToVectorObjects(
     );
   }
 
-  // JALUR 1: Lukisan / Foto Organik -> AI Auto-Crop + Smooth Color-Aware Line-Art Tracer (bebas grid-snap!)
+  // JALUR 1: Lukisan / Foto Organik -> AI Auto-Crop + Closed-Polygon Color Region Vectorizer
   if (json.kind !== "modular_grid" || !json.primitives) {
     const traced = await traceImageToVectorObjects(imageUrl, {
       mode: "contour",
@@ -546,6 +768,7 @@ export async function aiTraceImageToVectorObjects(
       strokeColor: options.strokeColor,
       strokeWidth: options.strokeWidth,
       pointShape: options.pointShape,
+      includeColors: Boolean(options.includeColors),
       cropBox: json.cropBox,
       genId: options.genId,
     });

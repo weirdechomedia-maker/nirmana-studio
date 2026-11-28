@@ -2814,6 +2814,7 @@ export default function Workspace({ document, onBack }: Props) {
         strokeColor: activeStroke !== "none" ? activeStroke : "#202820",
         strokeWidth: activeStrokeWidth,
         pointShape,
+        includeColors: aiIncludeColors,
         genId: generateUuid,
       });
       if (traced.length > 0) {
