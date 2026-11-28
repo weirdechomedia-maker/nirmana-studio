@@ -1026,6 +1026,85 @@ async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
  * - "contour": Shared-Edge Planar Graph Vectorizer (0 garis dobel, 100% poligon tertutup siap Fill!)
  * - "grid-rect" / "grid-dot": Mozaik Grid & Titik Halftone.
  */
+/**
+ * Auto-crop deterministik yang aman: mendeteksi bingkai karya berwarna di dalam screenshot/tembok
+ * tanpa pernah memotong menjadi strip tipis atau zoom ke tembok kosong.
+ */
+function computeSmartAutoCrop(
+  img: HTMLImageElement,
+  naturalW: number,
+  naturalH: number,
+): [number, number, number, number] | undefined {
+  const maxS = 160;
+  const sc = Math.min(1, maxS / Math.max(naturalW, naturalH));
+  const sw = Math.max(32, Math.round(naturalW * sc));
+  const sh = Math.max(32, Math.round(naturalH * sc));
+  const off = document.createElement("canvas");
+  off.width = sw;
+  off.height = sh;
+  const ctx = off.getContext("2d");
+  if (!ctx) return undefined;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, sw, sh);
+  ctx.drawImage(img, 0, 0, sw, sh);
+  const data = ctx.getImageData(0, 0, sw, sh).data;
+
+  const total = sw * sh;
+  let colorPx = 0;
+  const isCol = new Uint8Array(total);
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const r = data[p];
+    const g = data[p + 1];
+    const b = data[p + 2];
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    if (sat > 36) {
+      isCol[i] = 1;
+      colorPx++;
+    }
+  }
+
+  // Untuk karya berwarna yang berada di dalam screenshot/tembok abu-abu/putih
+  if (colorPx / total > 0.12) {
+    let minY = sh;
+    let maxY = -1;
+    for (let y = 0; y < sh; y++) {
+      let rowHits = 0;
+      const offRow = y * sw;
+      for (let x = 0; x < sw; x++) rowHits += isCol[offRow + x];
+      if (rowHits / sw > 0.14) {
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    let minX = sw;
+    let maxX = -1;
+    for (let x = 0; x < sw; x++) {
+      let colHits = 0;
+      for (let y = 0; y < sh; y++) colHits += isCol[y * sw + x];
+      if (colHits / sh > 0.14) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+    }
+    if (maxX > minX + 10 && maxY > minY + 10) {
+      const xPct = (minX / sw) * 100;
+      const yPct = (minY / sh) * 100;
+      const wPct = ((maxX - minX + 1) / sw) * 100;
+      const hPct = ((maxY - minY + 1) / sh) * 100;
+      if (wPct >= 34 && hPct >= 34 && wPct * hPct < 9400) {
+        return [
+          Number(xPct.toFixed(1)),
+          Number(yPct.toFixed(1)),
+          Number(wPct.toFixed(1)),
+          Number(hPct.toFixed(1)),
+        ];
+      }
+    }
+  }
+  return undefined;
+}
+
 export async function traceImageToVectorObjects(
   imageUrl: string,
   options: ImageToVectorOptions,
@@ -1050,16 +1129,32 @@ export async function traceImageToVectorObjects(
     genId,
   } = options;
 
-  const srcX = cropBox ? Math.round((cropBox[0] / 100) * naturalW) : 0;
-  const srcY = cropBox ? Math.round((cropBox[1] / 100) * naturalH) : 0;
-  const srcW = cropBox
-    ? Math.max(16, Math.round((cropBox[2] / 100) * naturalW))
+  // Validasi ketat cropBox AI (tolak jika terlalu sempit / strip tipis / ngawur) + fallback auto-crop deterministik
+  const validAiCrop =
+    cropBox &&
+    cropBox[2] >= 35 &&
+    cropBox[3] >= 35 &&
+    cropBox[2] * cropBox[3] >= 2000 &&
+    cropBox[0] >= 0 &&
+    cropBox[1] >= 0 &&
+    cropBox[0] + cropBox[2] <= 100.5 &&
+    cropBox[1] + cropBox[3] <= 100.5
+      ? cropBox
+      : undefined;
+  const smartAutoCrop = computeSmartAutoCrop(img, naturalW, naturalH);
+  // Prioritaskan smartAutoCrop deterministik pada gambar berwarna agar tidak meleset ke tembok/strip
+  const effectiveCrop = smartAutoCrop ?? validAiCrop;
+
+  const srcX = effectiveCrop ? Math.round((effectiveCrop[0] / 100) * naturalW) : 0;
+  const srcY = effectiveCrop ? Math.round((effectiveCrop[1] / 100) * naturalH) : 0;
+  const srcW = effectiveCrop
+    ? Math.max(16, Math.round((effectiveCrop[2] / 100) * naturalW))
     : naturalW;
-  const srcH = cropBox
-    ? Math.max(16, Math.round((cropBox[3] / 100) * naturalH))
+  const srcH = effectiveCrop
+    ? Math.max(16, Math.round((effectiveCrop[3] / 100) * naturalH))
     : naturalH;
 
-  const fitRatio = cropBox ? 0.88 : 0.92;
+  const fitRatio = effectiveCrop ? 0.88 : 0.92;
   const scaleContain = Math.min(
     (canvasWidth * fitRatio) / srcW,
     (canvasHeight * fitRatio) / srcH,

@@ -65,10 +65,11 @@ function sanitizeHexColor(val, includeColors) {
 
 function sanitizeCropBox(raw) {
   if (!Array.isArray(raw) || raw.length < 4) return [0, 0, 100, 100];
-  const x = clampCoord(raw[0], 0, 90) ?? 0;
-  const y = clampCoord(raw[1], 0, 90) ?? 0;
-  const w = clampCoord(raw[2], 10, 100 - x) ?? 100 - x;
-  const h = clampCoord(raw[3], 10, 100 - y) ?? 100 - y;
+  const x = clampCoord(raw[0], 0, 60) ?? 0;
+  const y = clampCoord(raw[1], 0, 60) ?? 0;
+  const w = clampCoord(raw[2], 35, 100 - x) ?? 100 - x;
+  const h = clampCoord(raw[3], 35, 100 - y) ?? 100 - y;
+  if (w < 35 || h < 35 || w * h < 2000) return [0, 0, 100, 100];
   return [x, y, w, h];
 }
 
