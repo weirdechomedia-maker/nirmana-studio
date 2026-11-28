@@ -46,6 +46,8 @@ import {
   FileText,
   LayoutGrid,
   Sparkles,
+  Eye,
+  EyeOff,
   X,
 } from "lucide-react";
 import {
@@ -711,6 +713,10 @@ export default function Workspace({ document, onBack }: Props) {
   const [refImageName, setRefImageName] = useState<string>("");
   const [refImageOpacity, setRefImageOpacity] = useState<number>(0.35);
   const [refImageVisible, setRefImageVisible] = useState<boolean>(true);
+  const [refImageScale, setRefImageScale] = useState<number>(1);
+  const [refImageOffsetX, setRefImageOffsetX] = useState<number>(0);
+  const [refImageOffsetY, setRefImageOffsetY] = useState<number>(0);
+  const [refImageFit, setRefImageFit] = useState<"contain" | "cover">("contain");
   const [traceMode, setTraceMode] = useState<VectorTraceMode>("contour");
   const [traceSensitivity, setTraceSensitivity] = useState<number>(3);
   const [tracingImage, setTracingImage] = useState<boolean>(false);
@@ -1538,12 +1544,20 @@ export default function Workspace({ document, onBack }: Props) {
     setRefImageUrl(url);
     setRefImageName(file.name);
     setRefImageVisible(true);
+    setRefImageScale(1);
+    setRefImageOffsetX(0);
+    setRefImageOffsetY(0);
+    setRefImageFit("contain");
     event.target.value = "";
   }
 
   function handleClearRefImage() {
     setRefImageUrl(null);
     setRefImageName("");
+    setRefImageScale(1);
+    setRefImageOffsetX(0);
+    setRefImageOffsetY(0);
+    setRefImageFit("contain");
   }
 
   function getRawCoordinate(
@@ -2785,7 +2799,12 @@ export default function Workspace({ document, onBack }: Props) {
             ? `AI Hybrid → Sketsa Vektor Halus (${aiResult.objects.length} garis)`
             : `AI Vision → Pola Geometris + Grid (${aiResult.objects.length} objek)`,
         );
-        setRefImageVisible(false);
+        if (aiIncludeColors) {
+          setRefImageVisible(false);
+        } else {
+          setRefImageOpacity((prev) => (prev > 0.35 ? 0.28 : prev));
+          setRefImageVisible(true);
+        }
         setActiveRightDrawer(null);
       } else {
         setAiTraceError("Tidak ada pola geometris yang terdeteksi dari gambar ini.");
@@ -2828,7 +2847,12 @@ export default function Workspace({ document, onBack }: Props) {
           [...objects, ...traced],
           `Konversi Gambar → ${modeLabel} (${traced.length} vektor)`,
         );
-        setRefImageVisible(false);
+        if (aiIncludeColors) {
+          setRefImageVisible(false);
+        } else {
+          setRefImageOpacity((prev) => (prev > 0.35 ? 0.28 : prev));
+          setRefImageVisible(true);
+        }
         setActiveRightDrawer(null);
       }
     } catch (err) {
@@ -4149,6 +4173,20 @@ export default function Workspace({ document, onBack }: Props) {
             >
               {canvasBackdrop === "dark" ? <Sun size={14} /> : <Moon size={14} />}
             </button>
+            {refImageUrl && (
+              <>
+                <span className="ws-zoom-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  title={refImageVisible ? "Sembunyikan Acuan Warna Background" : "Tampilkan Acuan Warna Background"}
+                  aria-label="Tampil/Sembunyi Acuan Warna"
+                  style={refImageVisible ? { color: "#a3e635" } : undefined}
+                  onClick={() => setRefImageVisible((v) => !v)}
+                >
+                  {refImageVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+                </button>
+              </>
+            )}
           </div>
 
           <button
@@ -4217,20 +4255,25 @@ export default function Workspace({ document, onBack }: Props) {
                       strokeWidth="0.25"
                     />
                   </pattern>
+                  <clipPath id="nirmana-ref-clip">
+                    <rect x={0} y={0} width={width} height={height} />
+                  </clipPath>
                 </defs>
 
                 <rect width={width} height={height} fill={canvasBackground} />
                 {refImageUrl && refImageVisible && (
-                  <image
-                    href={refImageUrl}
-                    x={0}
-                    y={0}
-                    width={width}
-                    height={height}
-                    preserveAspectRatio="xMidYMid meet"
-                    opacity={refImageOpacity}
-                    pointerEvents="none"
-                  />
+                  <g clipPath="url(#nirmana-ref-clip)" pointerEvents="none">
+                    <image
+                      href={refImageUrl}
+                      x={width / 2 - (width * refImageScale) / 2 + refImageOffsetX}
+                      y={height / 2 - (height * refImageScale) / 2 + refImageOffsetY}
+                      width={width * refImageScale}
+                      height={height * refImageScale}
+                      preserveAspectRatio={refImageFit === "cover" ? "xMidYMid slice" : "xMidYMid meet"}
+                      opacity={refImageOpacity}
+                      pointerEvents="none"
+                    />
+                  </g>
                 )}
 
                 {showGrid && gridStyle === "square" && (
@@ -5506,7 +5549,7 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-autogrid-box">
                   <div className="ws-autogrid-header">
-                    <span>Gambar Referensi (Tracing)</span>
+                    <span>Gambar Background (Acuan Warna)</span>
                     <strong>{refImageUrl ? `${Math.round(refImageOpacity * 100)}%` : "Kosong"}</strong>
                   </div>
                   <input
@@ -5526,16 +5569,86 @@ export default function Workspace({ document, onBack }: Props) {
                   {refImageUrl && (
                     <>
                       <div className="ws-autogrid-meta">{refImageName}</div>
+                      <div className="ws-autogrid-header" style={{ marginTop: 4 }}>
+                        <span>Transparansi Acuan</span>
+                        <strong>{Math.round(refImageOpacity * 100)}%</strong>
+                      </div>
                       <input
                         type="range"
                         className="ws-autogrid-slider"
-                        min={10}
+                        min={5}
                         max={100}
                         step={5}
                         value={Math.round(refImageOpacity * 100)}
                         onChange={(e) => setRefImageOpacity(Number(e.currentTarget.value) / 100)}
                       />
-                      <div className="ws-layout-segmented">
+                      <div className="ws-autogrid-header" style={{ marginTop: 4 }}>
+                        <span>Ukuran Background</span>
+                        <strong>{Math.round(refImageScale * 100)}%</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={30}
+                        max={250}
+                        step={2}
+                        value={Math.round(refImageScale * 100)}
+                        onChange={(e) => setRefImageScale(Number(e.currentTarget.value) / 100)}
+                      />
+                      <div className="ws-autogrid-header" style={{ marginTop: 4 }}>
+                        <span>Geser Posisi (X / Y)</span>
+                        <strong>{refImageOffsetX} / {refImageOffsetY} mm</strong>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                        <input
+                          type="range"
+                          className="ws-autogrid-slider"
+                          aria-label="Geser Horizontal Background"
+                          min={-120}
+                          max={120}
+                          step={1}
+                          value={refImageOffsetX}
+                          onChange={(e) => setRefImageOffsetX(Number(e.currentTarget.value))}
+                        />
+                        <input
+                          type="range"
+                          className="ws-autogrid-slider"
+                          aria-label="Geser Vertikal Background"
+                          min={-120}
+                          max={120}
+                          step={1}
+                          value={refImageOffsetY}
+                          onChange={(e) => setRefImageOffsetY(Number(e.currentTarget.value))}
+                        />
+                      </div>
+                      <div className="ws-layout-segmented" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className={refImageFit === "contain" ? "active" : ""}
+                          onClick={() => setRefImageFit("contain")}
+                        >
+                          Pas Kanvas
+                        </button>
+                        <button
+                          type="button"
+                          className={refImageFit === "cover" ? "active" : ""}
+                          onClick={() => setRefImageFit("cover")}
+                        >
+                          Isi Penuh
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRefImageScale(1);
+                            setRefImageOffsetX(0);
+                            setRefImageOffsetY(0);
+                            setRefImageFit("contain");
+                          }}
+                        >
+                          Reset
+                        </button>
+                      </div>
+                      <div className="ws-layout-segmented" style={{ marginTop: 4 }}>
                         <button
                           type="button"
                           className={refImageVisible ? "active" : ""}
