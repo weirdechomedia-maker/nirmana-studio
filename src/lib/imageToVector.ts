@@ -210,9 +210,9 @@ function traceColorRegionsToPolygons(
     bCh[i] = rgba[p + 2] * a + 255 * (1 - a);
   }
 
-  // 1. 2-pass edge-preserving smoothing
-  for (let pass = 0; pass < 2; pass++) {
-    const smoothed = edgePreservingSmoothRgb(rCh, gCh, bCh, sw, sh, 2000);
+  // 1. 3-pass edge-preserving smoothing agar batas warna halus sebelum K-Means
+  for (let pass = 0; pass < 3; pass++) {
+    const smoothed = edgePreservingSmoothRgb(rCh, gCh, bCh, sw, sh, 2500);
     rCh = smoothed.r;
     gCh = smoothed.g;
     bCh = smoothed.b;
@@ -420,10 +420,10 @@ function traceColorRegionsToPolygons(
   const sortedCids = Array.from(activeComps)
     .filter((cid) => compCount[cid] >= minPx)
     .sort((a, b) => compCount[b] - compCount[a])
-    .slice(0, 180);
+    .slice(0, 260);
 
   const stride = sw + 1;
-  const simplifyEps = Math.max(0.65, Math.min(drawW, drawH) * 0.0048);
+  const simplifyEps = Math.max(1.35, Math.min(drawW, drawH) * 0.0115);
   const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
   const objects: DocumentObject[] = [];
 
@@ -494,8 +494,8 @@ function traceColorRegionsToPolygons(
 
     const simplified = simplifyClosedPolygon(rawPoly, simplifyEps);
     if (simplified.length < 3) continue;
-    const smoothPoly =
-      simplified.length <= 60 ? chaikinSmoothClosed(simplified) : simplified;
+    const pass1 = simplified.length <= 160 ? chaikinSmoothClosed(simplified) : simplified;
+    const smoothPoly = pass1.length <= 180 ? chaikinSmoothClosed(pass1) : pass1;
 
     objects.push({
       id: genId(),
