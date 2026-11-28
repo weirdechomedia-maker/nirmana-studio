@@ -30,6 +30,26 @@ function rgbToHex(r: number, g: number, b: number): string {
   );
 }
 
+/** Jarak warna perseptual Redmean agar pengelompokan warna lebih alami bagi mata manusia. */
+function perceptualColorDistSq(
+  r1: number,
+  g1: number,
+  b1: number,
+  r2: number,
+  g2: number,
+  b2: number,
+): number {
+  const rMean = (r1 + r2) * 0.5;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return (
+    (2 + rMean / 256) * dr * dr +
+    4 * dg * dg +
+    (2 + (255 - rMean) / 256) * db * db
+  );
+}
+
 function perpendicularDistance(
   pt: PolygonPoint,
   lineStart: PolygonPoint,
@@ -38,7 +58,7 @@ function perpendicularDistance(
   const dx = lineEnd.x - lineStart.x;
   const dy = lineEnd.y - lineStart.y;
   const magSq = dx * dx + dy * dy;
-  if (magSq < 1e-6) return Math.hypot(pt.x - lineStart.x, pt.y - lineStart.y);
+  if (magSq < 1e-9) return Math.hypot(pt.x - lineStart.x, pt.y - lineStart.y);
   const t = Math.max(
     0,
     Math.min(1, ((pt.x - lineStart.x) * dx + (pt.y - lineStart.y) * dy) / magSq),
@@ -70,7 +90,6 @@ function simplifyOpenPolyline(pts: PolygonPoint[], epsilon: number): PolygonPoin
 
 function simplifyClosedPolygon(pts: PolygonPoint[], epsilon: number): PolygonPoint[] {
   if (pts.length <= 4) return pts;
-  // Pecah di titik terjauh dari titik 0 agar penyederhanaan simetris di kedua sisi loop.
   let farIdx = 1;
   let farDist = -1;
   for (let i = 1; i < pts.length; i++) {
@@ -86,34 +105,101 @@ function simplifyClosedPolygon(pts: PolygonPoint[], epsilon: number): PolygonPoi
   return merged.length >= 3 ? merged : pts.slice(0, 3);
 }
 
-/** 1-pass Chaikin corner-cutting smoothing untuk poligon tertutup agar tepi mulus seperti vektor. */
-function chaikinSmoothClosed(pts: PolygonPoint[]): PolygonPoint[] {
-  if (pts.length < 3) return pts;
-  const out: PolygonPoint[] = [];
+/** Relaksasi Laplacian untuk menghilangkan efek tangga piksel (staircase) sebelum kurva. */
+function laplacianSmooth(
+  pts: PolygonPoint[],
+  closed: boolean,
+  passes = 5,
+  alpha = 0.5,
+): PolygonPoint[] {
   const n = pts.length;
-  for (let i = 0; i < n; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    out.push({
-      x: Number((0.75 * a.x + 0.25 * b.x).toFixed(2)),
-      y: Number((0.75 * a.y + 0.25 * b.y).toFixed(2)),
-    });
-    out.push({
-      x: Number((0.25 * a.x + 0.75 * b.x).toFixed(2)),
-      y: Number((0.25 * a.y + 0.75 * b.y).toFixed(2)),
-    });
+  if (n < 3) return pts.slice();
+  let cur: PolygonPoint[] = pts.map((p) => ({ x: p.x, y: p.y }));
+  for (let pass = 0; pass < passes; pass++) {
+    const nxt: PolygonPoint[] = cur.map((p) => ({ x: p.x, y: p.y }));
+    if (closed) {
+      for (let i = 0; i < n; i++) {
+        const a = cur[(i - 1 + n) % n];
+        const b = cur[i];
+        const c = cur[(i + 1) % n];
+        nxt[i] = {
+          x: b.x * (1 - alpha) + 0.5 * alpha * (a.x + c.x),
+          y: b.y * (1 - alpha) + 0.5 * alpha * (a.y + c.y),
+        };
+      }
+    } else {
+      // Titik awal & akhir (junction node) dikunci ketat agar sambungan antar bidang 100% rapat!
+      for (let i = 1; i < n - 1; i++) {
+        const a = cur[i - 1];
+        const b = cur[i];
+        const c = cur[i + 1];
+        nxt[i] = {
+          x: b.x * (1 - alpha) + 0.5 * alpha * (a.x + c.x),
+          y: b.y * (1 - alpha) + 0.5 * alpha * (a.y + c.y),
+        };
+      }
+    }
+    cur = nxt;
   }
-  return out;
+  return cur;
 }
 
-/** Edge-preserving bilateral-like 3x3 blur: meratakan tekstur kertas/cat air tanpa mengaburkan batas bentuk. */
-function edgePreservingSmoothRgb(
+/** Open Chaikin corner-cutting smoothing (titik junction awal & akhir tetap dikunci). */
+function chaikinSmoothOpen(pts: PolygonPoint[], passes = 2): PolygonPoint[] {
+  let cur = pts;
+  for (let pass = 0; pass < passes; pass++) {
+    if (cur.length < 3 || cur.length > 140) break;
+    const out: PolygonPoint[] = [cur[0]];
+    for (let i = 0; i < cur.length - 1; i++) {
+      const a = cur[i];
+      const b = cur[i + 1];
+      out.push({
+        x: 0.75 * a.x + 0.25 * b.x,
+        y: 0.75 * a.y + 0.25 * b.y,
+      });
+      out.push({
+        x: 0.25 * a.x + 0.75 * b.x,
+        y: 0.25 * a.y + 0.75 * b.y,
+      });
+    }
+    out.push(cur[cur.length - 1]);
+    cur = out;
+  }
+  return cur;
+}
+
+/** Closed Chaikin corner-cutting smoothing untuk pulau tertutup tanpa junction. */
+function chaikinSmoothClosed(pts: PolygonPoint[], passes = 2): PolygonPoint[] {
+  let cur = pts;
+  for (let pass = 0; pass < passes; pass++) {
+    if (cur.length < 3 || cur.length > 140) break;
+    const out: PolygonPoint[] = [];
+    const n = cur.length;
+    for (let i = 0; i < n; i++) {
+      const a = cur[i];
+      const b = cur[(i + 1) % n];
+      out.push({
+        x: 0.75 * a.x + 0.25 * b.x,
+        y: 0.75 * a.y + 0.25 * b.y,
+      });
+      out.push({
+        x: 0.25 * a.x + 0.75 * b.x,
+        y: 0.25 * a.y + 0.75 * b.y,
+      });
+    }
+    cur = out;
+  }
+  return cur;
+}
+
+/** Edge-preserving bilateral 5x5 blur: melunakkan tekstur kertas/cat air & gradasi tanpa mengaburkan batas objek. */
+function edgePreservingSmoothRgb5x5(
   r: Float32Array,
   g: Float32Array,
   b: Float32Array,
   w: number,
   h: number,
-  colorSigmaSq = 1800,
+  colorSigmaSq = 3200,
 ): { r: Float32Array; g: Float32Array; b: Float32Array } {
   const nr = new Float32Array(w * h);
   const ng = new Float32Array(w * h);
@@ -124,25 +210,27 @@ function edgePreservingSmoothRgb(
       const r0 = r[idx];
       const g0 = g[idx];
       const b0 = b[idx];
-      let sr = r0 * 2;
-      let sg = g0 * 2;
-      let sb = b0 * 2;
-      let wSum = 2;
+      let sr = r0 * 2.5;
+      let sg = g0 * 2.5;
+      let sb = b0 * 2.5;
+      let wSum = 2.5;
 
-      for (let dy = -1; dy <= 1; dy++) {
+      for (let dy = -2; dy <= 2; dy++) {
         const ny = y + dy;
         if (ny < 0 || ny >= h) continue;
-        for (let dx = -1; dx <= 1; dx++) {
+        const rowOff = ny * w;
+        for (let dx = -2; dx <= 2; dx++) {
           if (dx === 0 && dy === 0) continue;
           const nx = x + dx;
           if (nx < 0 || nx >= w) continue;
-          const nIdx = ny * w + nx;
+          const nIdx = rowOff + nx;
           const dr = r[nIdx] - r0;
           const dg = g[nIdx] - g0;
           const db = b[nIdx] - b0;
           const distSq = dr * dr + dg * dg + db * db;
           if (distSq <= colorSigmaSq) {
-            const wt = 1 - distSq / (colorSigmaSq * 1.25);
+            const spatial = 1 / (1 + 0.35 * (dx * dx + dy * dy));
+            const wt = (1 - distSq / (colorSigmaSq * 1.25)) * spatial;
             sr += r[nIdx] * wt;
             sg += g[nIdx] * wt;
             sb += b[nIdx] * wt;
@@ -159,12 +247,12 @@ function edgePreservingSmoothRgb(
 }
 
 /**
- * Mesin Color Region Closed-Polygon Vectorizer (gaya Vectorizer.AI di browser):
- * 1. Edge-preserving smooth -> hilangkan grain kertas/cat air.
- * 2. K-Means++ Color Quantization -> kelompokkan ke K warna datar.
- * 3. Connected-Component Labeling + penggabungan serpihan kecil.
- * 4. Directed Crack-Edge Loop Tracing -> 100% poligon tertutup rapat tanpa celah!
- * 5. Closed RDP + Chaikin Smoothing -> tepi kurva halus, siap Vector Berwarna maupun Outlines siap Fill!
+ * Mesin v36 Shared-Edge Planar Graph Vectorizer (100% gratis di browser):
+ * 1. Deteksi otomatis: Sketsa/Line-Art (ekstrak ruang tertutup langsung) vs. Lukisan/Foto Berwarna.
+ * 2. Untuk karya berwarna: 4-pass 5x5 Bilateral Smoothing -> K-Means++ Perseptual (Redmean) -> Majority Despeckle -> Color-Aware Region Merging.
+ * 3. Shared-Edge Planar Graph: batas antara 2 bidang disimpan sebagai 1 kurva bersama (titik pertemuan/junction dikunci).
+ * 4. Smoothing setiap kurva bersama SEKALI (Laplacian + RDP + 2-pass Chaikin).
+ * 5. Rekonstruksi poligon tertutup setiap bidang dari kurva bersama tersebut -> 0 garis dobel, 0 celah putih, 100% siap Fill!
  */
 function traceColorRegionsToPolygons(
   img: HTMLImageElement,
@@ -183,10 +271,10 @@ function traceColorRegionsToPolygons(
   strokeWidth: number,
   genId: () => string,
 ): DocumentObject[] {
-  const maxSample = 175;
+  const maxSample = 280;
   const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
-  const sw = Math.max(36, Math.round(srcW * sampleScale));
-  const sh = Math.max(36, Math.round(srcH * sampleScale));
+  const sw = Math.max(44, Math.round(srcW * sampleScale));
+  const sh = Math.max(44, Math.round(srcH * sampleScale));
 
   const off = document.createElement("canvas");
   off.width = sw;
@@ -202,261 +290,601 @@ function traceColorRegionsToPolygons(
   let rCh: Float32Array = new Float32Array(totalPx);
   let gCh: Float32Array = new Float32Array(totalPx);
   let bCh: Float32Array = new Float32Array(totalPx);
+
+  let lowSatCount = 0;
+  let brightCount = 0;
+  let darkInkCount = 0;
+
   for (let i = 0; i < totalPx; i++) {
     const p = i * 4;
     const a = rgba[p + 3] / 255;
-    rCh[i] = rgba[p] * a + 255 * (1 - a);
-    gCh[i] = rgba[p + 1] * a + 255 * (1 - a);
-    bCh[i] = rgba[p + 2] * a + 255 * (1 - a);
+    const rv = rgba[p] * a + 255 * (1 - a);
+    const gv = rgba[p + 1] * a + 255 * (1 - a);
+    const bv = rgba[p + 2] * a + 255 * (1 - a);
+    rCh[i] = rv;
+    gCh[i] = gv;
+    bCh[i] = bv;
+
+    const maxC = Math.max(rv, gv, bv);
+    const minC = Math.min(rv, gv, bv);
+    const lum = 0.299 * rv + 0.587 * gv + 0.114 * bv;
+    if (maxC - minC < 26) lowSatCount++;
+    if (lum > 205) brightCount++;
+    if (lum < 130) darkInkCount++;
   }
 
-  // 1. 3-pass edge-preserving smoothing agar batas warna halus sebelum K-Means
-  for (let pass = 0; pass < 3; pass++) {
-    const smoothed = edgePreservingSmoothRgb(rCh, gCh, bCh, sw, sh, 2500);
-    rCh = smoothed.r;
-    gCh = smoothed.g;
-    bCh = smoothed.b;
-  }
-
-  // 2. K-Means++ deterministic color quantization
   const clampedSens = Math.max(1, Math.min(5, Math.round(sensitivity)));
-  const K = 6 + clampedSens * 3; // 9, 12, 15, 18, 21 warna
+  const isLineArt =
+    lowSatCount / totalPx > 0.84 &&
+    brightCount / totalPx > 0.45 &&
+    darkInkCount / totalPx > 0.012 &&
+    darkInkCount / totalPx < 0.45;
 
-  const sampleIndices: number[] = [];
-  const sampleStep = Math.max(1, Math.floor(totalPx / 2600));
-  for (let i = 0; i < totalPx; i += sampleStep) sampleIndices.push(i);
+  const compId = new Int32Array(totalPx).fill(-1);
+  const compHex: string[] = [];
+  const compLum: number[] = [];
+  const compCount: number[] = [];
+  const compPixels: number[][] = [];
+  const compTouchesBorder: boolean[] = [];
+  const activeComps = new Set<number>();
 
-  const centR = new Float32Array(K);
-  const centG = new Float32Array(K);
-  const centB = new Float32Array(K);
+  if (isLineArt) {
+    // === JALUR A: SKETSA / LINE-ART HITAM-PUTIH ===
+    const inkMask = new Uint8Array(totalPx);
+    const inkThresh = 140 + clampedSens * 6; // 146..170
+    for (let i = 0; i < totalPx; i++) {
+      const lum = 0.299 * rCh[i] + 0.587 * gCh[i] + 0.114 * bCh[i];
+      if (lum < inkThresh) inkMask[i] = 1;
+    }
 
-  const firstIdx = sampleIndices[Math.floor(sampleIndices.length / 2)] ?? 0;
-  centR[0] = rCh[firstIdx];
-  centG[0] = gCh[firstIdx];
-  centB[0] = bCh[firstIdx];
-
-  for (let k = 1; k < K; k++) {
-    let bestIdx = sampleIndices[0];
-    let bestDist = -1;
-    for (const idx of sampleIndices) {
-      let minDist = Infinity;
-      for (let j = 0; j < k; j++) {
-        const dr = rCh[idx] - centR[j];
-        const dg = gCh[idx] - centG[j];
-        const db = bCh[idx] - centB[j];
-        const d = dr * dr + dg * dg + db * db;
-        if (d < minDist) minDist = d;
-      }
-      if (minDist > bestDist) {
-        bestDist = minDist;
-        bestIdx = idx;
+    // Tutup celah mikro 1px pada garis tangan agar ruang tertutup rapat
+    const closedInk = new Uint8Array(inkMask);
+    for (let y = 1; y < sh - 1; y++) {
+      const row = y * sw;
+      for (let x = 1; x < sw - 1; x++) {
+        const i = row + x;
+        if (inkMask[i] === 1) continue;
+        if (
+          (inkMask[i - 1] === 1 && inkMask[i + 1] === 1) ||
+          (inkMask[i - sw] === 1 && inkMask[i + sw] === 1)
+        ) {
+          closedInk[i] = 1;
+        }
       }
     }
-    centR[k] = rCh[bestIdx];
-    centG[k] = gCh[bestIdx];
-    centB[k] = bCh[bestIdx];
-  }
 
-  for (let iter = 0; iter < 6; iter++) {
-    const sumR = new Float64Array(K);
-    const sumG = new Float64Array(K);
-    const sumB = new Float64Array(K);
-    const cnt = new Int32Array(K);
-    for (const idx of sampleIndices) {
+    // Label semua ruang putih tertutup
+    const queue = new Int32Array(totalPx);
+    let numComps = 0;
+    for (let i = 0; i < totalPx; i++) {
+      if (closedInk[i] === 1 || compId[i] !== -1) continue;
+      const cid = numComps++;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = i;
+      compId[i] = cid;
+      const pixList: number[] = [];
+      let touchesBorder = false;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        pixList.push(cur);
+        const cx = cur % sw;
+        const cy = (cur - cx) / sw;
+        if (cx === 0 || cy === 0 || cx === sw - 1 || cy === sh - 1) touchesBorder = true;
+        if (cx > 0 && closedInk[cur - 1] === 0 && compId[cur - 1] === -1) {
+          compId[cur - 1] = cid;
+          queue[tail++] = cur - 1;
+        }
+        if (cx + 1 < sw && closedInk[cur + 1] === 0 && compId[cur + 1] === -1) {
+          compId[cur + 1] = cid;
+          queue[tail++] = cur + 1;
+        }
+        if (cy > 0 && closedInk[cur - sw] === 0 && compId[cur - sw] === -1) {
+          compId[cur - sw] = cid;
+          queue[tail++] = cur - sw;
+        }
+        if (cy + 1 < sh && closedInk[cur + sw] === 0 && compId[cur + sw] === -1) {
+          compId[cur + sw] = cid;
+          queue[tail++] = cur + sw;
+        }
+      }
+      compHex.push("#ffffff");
+      compLum.push(255);
+      compCount.push(pixList.length);
+      compPixels.push(pixList);
+      compTouchesBorder.push(touchesBorder);
+    }
+
+    // Ekspansi Voronoi/BFS dari ruang putih ke piksel tinta agar batas jatuh tepat di garis tengah tinta (0 garis dobel!)
+    let bfsHead = 0;
+    let bfsTail = 0;
+    for (let i = 0; i < totalPx; i++) {
+      if (compId[i] !== -1) {
+        queue[bfsTail++] = i;
+      }
+    }
+    while (bfsHead < bfsTail) {
+      const cur = queue[bfsHead++];
+      const cid = compId[cur];
+      const cx = cur % sw;
+      const cy = (cur - cx) / sw;
+      const nbs = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < sw ? cur + 1 : -1,
+        cy > 0 ? cur - sw : -1,
+        cy + 1 < sh ? cur + sw : -1,
+      ];
+      for (const nb of nbs) {
+        if (nb !== -1 && compId[nb] === -1) {
+          compId[nb] = cid;
+          compPixels[cid].push(nb);
+          compCount[cid]++;
+          queue[bfsTail++] = nb;
+        }
+      }
+    }
+
+    const minPx = Math.max(16, Math.round(totalPx * 0.0005));
+    for (let cid = 0; cid < numComps; cid++) {
+      if (compCount[cid] >= minPx) activeComps.add(cid);
+    }
+  } else {
+    // === JALUR B: LUKISAN / ILUSTRASI / FOTO BERWARNA ===
+    // 1. 4-pass 5x5 edge-preserving bilateral smoothing
+    for (let pass = 0; pass < 4; pass++) {
+      const smoothed = edgePreservingSmoothRgb5x5(rCh, gCh, bCh, sw, sh, 3200);
+      rCh = smoothed.r;
+      gCh = smoothed.g;
+      bCh = smoothed.b;
+    }
+
+    // 2. K-Means++ deterministic color quantization (Redmean perceptual distance)
+    const K = 6 + clampedSens * 2; // 8, 10, 12, 14, 16 warna
+    const sampleIndices: number[] = [];
+    const sampleStep = Math.max(1, Math.floor(totalPx / 2800));
+    for (let i = 0; i < totalPx; i += sampleStep) sampleIndices.push(i);
+
+    const centR = new Float32Array(K);
+    const centG = new Float32Array(K);
+    const centB = new Float32Array(K);
+
+    const firstIdx = sampleIndices[Math.floor(sampleIndices.length / 2)] ?? 0;
+    centR[0] = rCh[firstIdx];
+    centG[0] = gCh[firstIdx];
+    centB[0] = bCh[firstIdx];
+
+    for (let k = 1; k < K; k++) {
+      let bestIdx = sampleIndices[0];
+      let bestDist = -1;
+      for (const idx of sampleIndices) {
+        let minDist = Infinity;
+        for (let j = 0; j < k; j++) {
+          const d = perceptualColorDistSq(
+            rCh[idx],
+            gCh[idx],
+            bCh[idx],
+            centR[j],
+            centG[j],
+            centB[j],
+          );
+          if (d < minDist) minDist = d;
+        }
+        if (minDist > bestDist) {
+          bestDist = minDist;
+          bestIdx = idx;
+        }
+      }
+      centR[k] = rCh[bestIdx];
+      centG[k] = gCh[bestIdx];
+      centB[k] = bCh[bestIdx];
+    }
+
+    for (let iter = 0; iter < 8; iter++) {
+      const sumR = new Float64Array(K);
+      const sumG = new Float64Array(K);
+      const sumB = new Float64Array(K);
+      const cnt = new Int32Array(K);
+      for (const idx of sampleIndices) {
+        let bestK = 0;
+        let bestD = Infinity;
+        for (let k = 0; k < K; k++) {
+          const d = perceptualColorDistSq(
+            rCh[idx],
+            gCh[idx],
+            bCh[idx],
+            centR[k],
+            centG[k],
+            centB[k],
+          );
+          if (d < bestD) {
+            bestD = d;
+            bestK = k;
+          }
+        }
+        sumR[bestK] += rCh[idx];
+        sumG[bestK] += gCh[idx];
+        sumB[bestK] += bCh[idx];
+        cnt[bestK]++;
+      }
+      for (let k = 0; k < K; k++) {
+        if (cnt[k] > 0) {
+          centR[k] = sumR[k] / cnt[k];
+          centG[k] = sumG[k] / cnt[k];
+          centB[k] = sumB[k] / cnt[k];
+        }
+      }
+    }
+
+    let labels = new Uint8Array(totalPx);
+    for (let i = 0; i < totalPx; i++) {
       let bestK = 0;
       let bestD = Infinity;
       for (let k = 0; k < K; k++) {
-        const dr = rCh[idx] - centR[k];
-        const dg = gCh[idx] - centG[k];
-        const db = bCh[idx] - centB[k];
-        const d = dr * dr + dg * dg + db * db;
+        const d = perceptualColorDistSq(
+          rCh[i],
+          gCh[i],
+          bCh[i],
+          centR[k],
+          centG[k],
+          centB[k],
+        );
         if (d < bestD) {
           bestD = d;
           bestK = k;
         }
       }
-      sumR[bestK] += rCh[idx];
-      sumG[bestK] += gCh[idx];
-      sumB[bestK] += bCh[idx];
-      cnt[bestK]++;
+      labels[i] = bestK;
     }
-    for (let k = 0; k < K; k++) {
-      if (cnt[k] > 0) {
-        centR[k] = sumR[k] / cnt[k];
-        centG[k] = sumG[k] / cnt[k];
-        centB[k] = sumB[k] / cnt[k];
-      }
-    }
-  }
 
-  // Assign every pixel to nearest centroid
-  let labels = new Uint8Array(totalPx);
-  for (let i = 0; i < totalPx; i++) {
-    let bestK = 0;
-    let bestD = Infinity;
-    for (let k = 0; k < K; k++) {
-      const dr = rCh[i] - centR[k];
-      const dg = gCh[i] - centG[k];
-      const db = bCh[i] - centB[k];
-      const d = dr * dr + dg * dg + db * db;
-      if (d < bestD) {
-        bestD = d;
-        bestK = k;
+    // 3. Majority-filter despeckle (3 passes)
+    for (let pass = 0; pass < 3; pass++) {
+      const next = new Uint8Array(labels);
+      const freq = new Uint8Array(K);
+      for (let y = 1; y < sh - 1; y++) {
+        for (let x = 1; x < sw - 1; x++) {
+          freq.fill(0);
+          const i = y * sw + x;
+          let maxF = 0;
+          let maxLbl = labels[i];
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const lbl = labels[(y + dy) * sw + (x + dx)];
+              const f = ++freq[lbl];
+              if (f > maxF) {
+                maxF = f;
+                maxLbl = lbl;
+              }
+            }
+          }
+          if (maxF >= 5) next[i] = maxLbl;
+        }
       }
+      labels = next;
     }
-    labels[i] = bestK;
-  }
 
-  // Majority-filter despeckle (2 passes) agar batas bidang rapi tanpa bintik
-  for (let pass = 0; pass < 2; pass++) {
-    const next = new Uint8Array(labels);
-    const freq = new Uint8Array(K);
-    for (let y = 1; y < sh - 1; y++) {
-      for (let x = 1; x < sw - 1; x++) {
-        freq.fill(0);
-        const i = y * sw + x;
-        let maxF = 0;
-        let maxLbl = labels[i];
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const lbl = labels[(y + dy) * sw + (x + dx)];
-            const f = ++freq[lbl];
-            if (f > maxF) {
-              maxF = f;
-              maxLbl = lbl;
+    // 4. Connected-Component Labeling (4-connected)
+    const compLabel: number[] = [];
+    const queue = new Int32Array(totalPx);
+    let numComps = 0;
+    for (let i = 0; i < totalPx; i++) {
+      if (compId[i] !== -1) continue;
+      const lbl = labels[i];
+      const cid = numComps++;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = i;
+      compId[i] = cid;
+      const pixList: number[] = [];
+      let touchesBorder = false;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        pixList.push(cur);
+        const cx = cur % sw;
+        const cy = (cur - cx) / sw;
+        if (cx === 0 || cy === 0 || cx === sw - 1 || cy === sh - 1) touchesBorder = true;
+        if (cx > 0 && compId[cur - 1] === -1 && labels[cur - 1] === lbl) {
+          compId[cur - 1] = cid;
+          queue[tail++] = cur - 1;
+        }
+        if (cx + 1 < sw && compId[cur + 1] === -1 && labels[cur + 1] === lbl) {
+          compId[cur + 1] = cid;
+          queue[tail++] = cur + 1;
+        }
+        if (cy > 0 && compId[cur - sw] === -1 && labels[cur - sw] === lbl) {
+          compId[cur - sw] = cid;
+          queue[tail++] = cur - sw;
+        }
+        if (cy + 1 < sh && compId[cur + sw] === -1 && labels[cur + sw] === lbl) {
+          compId[cur + sw] = cid;
+          queue[tail++] = cur + sw;
+        }
+      }
+      compLabel.push(lbl);
+      compHex.push(rgbToHex(centR[lbl], centG[lbl], centB[lbl]));
+      compLum.push(0.299 * centR[lbl] + 0.587 * centG[lbl] + 0.114 * centB[lbl]);
+      compCount.push(pixList.length);
+      compPixels.push(pixList);
+      compTouchesBorder.push(touchesBorder);
+    }
+
+    // 5. Color-aware merging untuk serpihan kecil (< minPx) ke tetangga paling mirip warnanya
+    const minPx = Math.max(
+      22,
+      Math.round(totalPx * (0.0024 - (clampedSens - 1) * 0.0003)),
+    );
+    for (let cid = 0; cid < numComps; cid++) {
+      if (compCount[cid] >= minPx) activeComps.add(cid);
+    }
+    for (let cid = 0; cid < numComps; cid++) {
+      if (activeComps.has(cid)) continue;
+      const lbl0 = compLabel[cid];
+      let bestNb = -1;
+      let bestColorDist = Infinity;
+      for (const p of compPixels[cid]) {
+        const x = p % sw;
+        const y = (p - x) / sw;
+        const neighbors = [
+          x > 0 ? compId[p - 1] : -1,
+          x + 1 < sw ? compId[p + 1] : -1,
+          y > 0 ? compId[p - sw] : -1,
+          y + 1 < sh ? compId[p + sw] : -1,
+        ];
+        for (const nb of neighbors) {
+          if (nb !== -1 && activeComps.has(nb)) {
+            const lblN = compLabel[nb];
+            const d = perceptualColorDistSq(
+              centR[lbl0],
+              centG[lbl0],
+              centB[lbl0],
+              centR[lblN],
+              centG[lblN],
+              centB[lblN],
+            );
+            if (d < bestColorDist) {
+              bestColorDist = d;
+              bestNb = nb;
             }
           }
         }
-        if (maxF >= 5) next[i] = maxLbl;
+      }
+      if (bestNb !== -1) {
+        for (const p of compPixels[cid]) {
+          compId[p] = bestNb;
+          compPixels[bestNb].push(p);
+        }
+        compCount[bestNb] += compCount[cid];
+        compCount[cid] = 0;
+        compPixels[cid] = [];
       }
     }
-    labels = next;
   }
 
-  // 3. Connected-Component Labeling (4-connected)
-  const compId = new Int32Array(totalPx).fill(-1);
-  const compLabel: number[] = [];
-  const compCount: number[] = [];
-  const compPixels: number[][] = [];
-  const queue = new Int32Array(totalPx);
+  // === SHARED-EDGE PLANAR GRAPH TOPOLOGY ===
+  const stride = sw + 1;
+  const getComp = (x: number, y: number): number => {
+    if (x >= 0 && x < sw && y >= 0 && y < sh) return compId[y * sw + x];
+    return -1;
+  };
 
-  let numComps = 0;
-  for (let i = 0; i < totalPx; i++) {
-    if (compId[i] !== -1) continue;
-    const lbl = labels[i];
-    const cid = numComps++;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = i;
-    compId[i] = cid;
-    const pixList: number[] = [];
-
-    while (head < tail) {
-      const cur = queue[head++];
-      pixList.push(cur);
-      const cx = cur % sw;
-      const cy = (cur - cx) / sw;
-      if (cx > 0 && compId[cur - 1] === -1 && labels[cur - 1] === lbl) {
-        compId[cur - 1] = cid;
-        queue[tail++] = cur - 1;
-      }
-      if (cx + 1 < sw && compId[cur + 1] === -1 && labels[cur + 1] === lbl) {
-        compId[cur + 1] = cid;
-        queue[tail++] = cur + 1;
-      }
-      if (cy > 0 && compId[cur - sw] === -1 && labels[cur - sw] === lbl) {
-        compId[cur - sw] = cid;
-        queue[tail++] = cur - sw;
-      }
-      if (cy + 1 < sh && compId[cur + sw] === -1 && labels[cur + sw] === lbl) {
-        compId[cur + sw] = cid;
-        queue[tail++] = cur + sw;
+  // Tandai semua Junction Node (pertemuan >=3 bidang, saddle 4-arah, atau sudut kanvas)
+  const isJunction = new Uint8Array((sw + 1) * (sh + 1));
+  for (let vy = 0; vy <= sh; vy++) {
+    for (let vx = 0; vx <= sw; vx++) {
+      const tl = getComp(vx - 1, vy - 1);
+      const tr = getComp(vx, vy - 1);
+      const bl = getComp(vx - 1, vy);
+      const br = getComp(vx, vy);
+      let distinct = 1;
+      if (tr !== tl) distinct++;
+      if (bl !== tl && bl !== tr) distinct++;
+      if (br !== tl && br !== tr && br !== bl) distinct++;
+      const isSaddle = tl === br && tr === bl && tl !== tr;
+      const isCorner = (vx === 0 || vx === sw) && (vy === 0 || vy === sh);
+      if (distinct >= 3 || isSaddle || isCorner) {
+        isJunction[vy * stride + vx] = 1;
       }
     }
-    compLabel.push(lbl);
-    compCount.push(pixList.length);
-    compPixels.push(pixList);
   }
 
-  // Gabungkan serpihan kecil (< minPx) ke tetangga terdekat supaya poligon rapat & bersih
-  const minPx = Math.max(12, Math.round(totalPx * (0.0014 - (clampedSens - 1) * 0.0002)));
-  const activeComps = new Set<number>();
-  for (let cid = 0; cid < numComps; cid++) {
-    if (compCount[cid] >= minPx) {
-      activeComps.add(cid);
+  // Kumpulkan semua crack edge unik per pasangan bidang (minC, maxC)
+  const pairEdges = new Map<string, [number, number][]>();
+  const addPairEdge = (c1: number, c2: number, u: number, v: number) => {
+    const a = c1 < c2 ? c1 : c2;
+    const b = c1 < c2 ? c2 : c1;
+    const key = `${a}:${b}`;
+    let list = pairEdges.get(key);
+    if (!list) {
+      list = [];
+      pairEdges.set(key, list);
+    }
+    list.push([u, v]);
+  };
+
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const c = getComp(x, y);
+      const top = getComp(x, y - 1);
+      if (top !== c) {
+        addPairEdge(c, top, y * stride + x, y * stride + (x + 1));
+      }
+      if (y === sh - 1) {
+        addPairEdge(c, -1, (y + 1) * stride + x, (y + 1) * stride + (x + 1));
+      }
+      const left = getComp(x - 1, y);
+      if (left !== c) {
+        addPairEdge(c, left, y * stride + x, (y + 1) * stride + x);
+      }
+      if (x === sw - 1) {
+        addPairEdge(c, -1, y * stride + (x + 1), (y + 1) * stride + (x + 1));
+      }
     }
   }
-  for (let cid = 0; cid < numComps; cid++) {
-    if (activeComps.has(cid)) continue;
-    let targetCid = -1;
-    for (const p of compPixels[cid]) {
-      const x = p % sw;
-      const y = (p - x) / sw;
-      const neighbors = [
-        x > 0 ? compId[p - 1] : -1,
-        x + 1 < sw ? compId[p + 1] : -1,
-        y > 0 ? compId[p - sw] : -1,
-        y + 1 < sh ? compId[p + sw] : -1,
-      ];
-      for (const n of neighbors) {
-        if (n !== -1 && activeComps.has(n)) {
-          targetCid = n;
-          break;
+
+  // Ekstrak setiap rantai batas bersama (open chains antar junction & closed loops) lalu haluskan SEKALI!
+  const smoothedChains: PolygonPoint[][] = [];
+  // Map directed unit edge "u>v" -> { chainId, forward }
+  const edgeToChain = new Map<string, { chainId: number; forward: boolean }>();
+
+  const toCanvasPt = (gx: number, gy: number): PolygonPoint => ({
+    x: Number((offsetX + (gx / sw) * drawW).toFixed(2)),
+    y: Number((offsetY + (gy / sh) * drawH).toFixed(2)),
+  });
+
+  const gridEps = isLineArt ? 0.85 : 1.05;
+
+  const registerChain = (nodes: number[], closed: boolean) => {
+    const chainId = smoothedChains.length;
+    const gridPts: PolygonPoint[] = nodes.map((node) => {
+      const vx = node % stride;
+      const vy = (node - vx) / stride;
+      return { x: vx, y: vy };
+    });
+
+    const relaxed = laplacianSmooth(gridPts, closed, 5, 0.5);
+    let curved: PolygonPoint[];
+    if (closed) {
+      const simp = simplifyClosedPolygon(relaxed, gridEps);
+      curved = chaikinSmoothClosed(simp, 2);
+    } else {
+      const simp = simplifyOpenPolyline(relaxed, gridEps);
+      curved = chaikinSmoothOpen(simp, 2);
+    }
+    smoothedChains.push(curved.map((pt) => toCanvasPt(pt.x, pt.y)));
+
+    const edgeCount = closed ? nodes.length : nodes.length - 1;
+    for (let i = 0; i < edgeCount; i++) {
+      const u = nodes[i];
+      const v = nodes[(i + 1) % nodes.length];
+      edgeToChain.set(`${u}>${v}`, { chainId, forward: true });
+      edgeToChain.set(`${v}>${u}`, { chainId, forward: false });
+    }
+  };
+
+  for (const elist of pairEdges.values()) {
+    const adj = new Map<number, number[]>();
+    for (const [u, v] of elist) {
+      let lu = adj.get(u);
+      if (!lu) {
+        lu = [];
+        adj.set(u, lu);
+      }
+      lu.push(v);
+      let lv = adj.get(v);
+      if (!lv) {
+        lv = [];
+        adj.set(v, lv);
+      }
+      lv.push(u);
+    }
+
+    const visited = new Set<string>();
+    const undirKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+
+    // 1) Open chains dari junction ke junction
+    for (const [node, nbs] of adj.entries()) {
+      if (isJunction[node] === 0) continue;
+      for (const nb of nbs) {
+        const uk = undirKey(node, nb);
+        if (visited.has(uk)) continue;
+        visited.add(uk);
+        const path: number[] = [node, nb];
+        let cur = nb;
+        let guard = 0;
+        while (isJunction[cur] === 0 && guard < 12000) {
+          const cands = adj.get(cur);
+          if (!cands) break;
+          let nxt = -1;
+          for (const cand of cands) {
+            if (!visited.has(undirKey(cur, cand))) {
+              nxt = cand;
+              break;
+            }
+          }
+          if (nxt === -1) break;
+          visited.add(undirKey(cur, nxt));
+          path.push(nxt);
+          cur = nxt;
+          guard++;
+        }
+        registerChain(path, false);
+      }
+    }
+
+    // 2) Closed loops (pulau murni tanpa junction)
+    for (const [node, nbs] of adj.entries()) {
+      for (const nb of nbs) {
+        const uk = undirKey(node, nb);
+        if (visited.has(uk)) continue;
+        visited.add(uk);
+        const path: number[] = [node, nb];
+        let cur = nb;
+        let guard = 0;
+        while (cur !== node && guard < 12000) {
+          const cands = adj.get(cur);
+          if (!cands) break;
+          let nxt = -1;
+          for (const cand of cands) {
+            if (!visited.has(undirKey(cur, cand))) {
+              nxt = cand;
+              break;
+            }
+          }
+          if (nxt === -1) break;
+          visited.add(undirKey(cur, nxt));
+          path.push(nxt);
+          cur = nxt;
+          guard++;
+        }
+        if (path.length >= 4 && path[path.length - 1] === path[0]) {
+          registerChain(path.slice(0, -1), true);
         }
       }
-      if (targetCid !== -1) break;
-    }
-    if (targetCid !== -1) {
-      for (const p of compPixels[cid]) {
-        compId[p] = targetCid;
-        compPixels[targetCid].push(p);
-      }
-      compCount[targetCid] += compCount[cid];
-      compCount[cid] = 0;
     }
   }
 
-  // Urutkan komponen dari yang terbesar ke terkecil (Painter's Order: latar di belakang, detail di depan)
+  // Rekonstruksi setiap poligon tertutup dari kurva bersama (dijamin 0 garis dobel & 0 celah!)
   const sortedCids = Array.from(activeComps)
-    .filter((cid) => compCount[cid] >= minPx)
+    .filter((cid) => compCount[cid] > 0)
     .sort((a, b) => compCount[b] - compCount[a])
-    .slice(0, 260);
+    .slice(0, 240);
 
-  const stride = sw + 1;
-  const simplifyEps = Math.max(1.35, Math.min(drawW, drawH) * 0.0115);
   const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
   const objects: DocumentObject[] = [];
 
-  // 4. Directed Crack-Edge Loop Tracer (100% poligon tertutup matematis!)
   for (const cid of sortedCids) {
-    const lbl = compLabel[cid];
-    const hex = rgbToHex(centR[lbl], centG[lbl], centB[lbl]);
-    // Di mode Hanya Garis, tetap sertakan semua bidang; di mode Warna Asli, skip latar putih polos terluar jika >45% kanvas
-    const lum = 0.299 * centR[lbl] + 0.587 * centG[lbl] + 0.114 * centB[lbl];
-    if (lum > 246 && compCount[cid] > totalPx * 0.35) continue;
+    // Lewati latar putih polos terluar (agar kanvas tidak tertutup kotak penuh atau latar sketsa)
+    if (isLineArt && compTouchesBorder[cid] && compCount[cid] > totalPx * 0.12) continue;
+    if (!isLineArt && compLum[cid] > 244 && compTouchesBorder[cid] && compCount[cid] > totalPx * 0.28) {
+      continue;
+    }
 
-    // Kumpulkan semua edge berarah di batas komponen cid
+    // Kumpulkan semua directed edge batas luar komponen cid (searah jarum jam)
     const nextMap = new Map<number, number[]>();
-    const addEdge = (u: number, v: number) => {
-      const list = nextMap.get(u);
-      if (list) list.push(v);
-      else nextMap.set(u, [v]);
+    const addDirEdge = (u: number, v: number) => {
+      let list = nextMap.get(u);
+      if (!list) {
+        list = [];
+        nextMap.set(u, list);
+      }
+      list.push(v);
     };
 
     for (const p of compPixels[cid]) {
       const x = p % sw;
       const y = (p - x) / sw;
       if (y === 0 || compId[p - sw] !== cid) {
-        addEdge(y * stride + x, y * stride + (x + 1));
+        addDirEdge(y * stride + x, y * stride + (x + 1));
       }
       if (x + 1 === sw || compId[p + 1] !== cid) {
-        addEdge(y * stride + (x + 1), (y + 1) * stride + (x + 1));
+        addDirEdge(y * stride + (x + 1), (y + 1) * stride + (x + 1));
       }
       if (y + 1 === sh || compId[p + sw] !== cid) {
-        addEdge((y + 1) * stride + (x + 1), (y + 1) * stride + x);
+        addDirEdge((y + 1) * stride + (x + 1), (y + 1) * stride + x);
       }
       if (x === 0 || compId[p - 1] !== cid) {
-        addEdge((y + 1) * stride + x, y * stride + x);
+        addDirEdge((y + 1) * stride + x, y * stride + x);
       }
     }
 
@@ -465,13 +893,31 @@ function traceColorRegionsToPolygons(
     for (const [startNode, outs] of nextMap.entries()) {
       while (outs.length > 0) {
         const loop: number[] = [startNode];
+        let prev = startNode;
         let cur = outs.pop()!;
         let guard = 0;
         while (cur !== startNode && guard < 12000) {
           loop.push(cur);
           const nextList = nextMap.get(cur);
           if (!nextList || nextList.length === 0) break;
-          cur = nextList.pop()!;
+          let pickedIdx = nextList.length - 1;
+          // Di saddle 4-arah, pilih belokan kanan (clockwise) agar loop tidak saling menyilang
+          if (nextList.length > 1) {
+            const dxIn = (cur % stride) - (prev % stride);
+            const dyIn = Math.floor(cur / stride) - Math.floor(prev / stride);
+            for (let k = 0; k < nextList.length; k++) {
+              const cand = nextList[k];
+              const dxOut = (cand % stride) - (cur % stride);
+              const dyOut = Math.floor(cand / stride) - Math.floor(cur / stride);
+              // Belok kanan pada sistem koordinat layar (y ke bawah): cross = dxIn*dyOut - dyIn*dxOut > 0
+              if (dxIn * dyOut - dyIn * dxOut > 0) {
+                pickedIdx = k;
+                break;
+              }
+            }
+          }
+          prev = cur;
+          cur = nextList.splice(pickedIdx, 1)[0];
           guard++;
         }
         if (cur === startNode && loop.length > bestLoop.length) {
@@ -482,29 +928,81 @@ function traceColorRegionsToPolygons(
 
     if (bestLoop.length < 4) continue;
 
-    // Konversi vertex grid ke koordinat kanvas (mm) bebas grid-snap
-    const rawPoly: PolygonPoint[] = bestLoop.map((node) => {
-      const vx = node % stride;
-      const vy = (node - vx) / stride;
-      return {
-        x: Number((offsetX + (vx / sw) * drawW).toFixed(2)),
-        y: Number((offsetY + (vy / sh) * drawH).toFixed(2)),
-      };
-    });
+    // Rakit poligon mulus dari potongan kurva bersama (shared chains)
+    const loopLen = bestLoop.length;
+    const edgeRefs: ({ chainId: number; forward: boolean } | undefined)[] = new Array(loopLen);
+    for (let i = 0; i < loopLen; i++) {
+      const u = bestLoop[i];
+      const v = bestLoop[(i + 1) % loopLen];
+      edgeRefs[i] = edgeToChain.get(`${u}>${v}`);
+    }
 
-    const simplified = simplifyClosedPolygon(rawPoly, simplifyEps);
-    if (simplified.length < 3) continue;
-    const pass1 = simplified.length <= 160 ? chaikinSmoothClosed(simplified) : simplified;
-    const smoothPoly = pass1.length <= 180 ? chaikinSmoothClosed(pass1) : pass1;
+    // Cari titik mulai pada pergantian chainId (agar tidak memotong chain di tengah)
+    let startIdx = 0;
+    let allSameChain = true;
+    const firstChainId = edgeRefs[0]?.chainId;
+    for (let i = 1; i < loopLen; i++) {
+      if (edgeRefs[i]?.chainId !== firstChainId) {
+        allSameChain = false;
+        startIdx = i;
+        break;
+      }
+    }
+
+    let finalPts: PolygonPoint[] = [];
+    if (allSameChain && firstChainId !== undefined) {
+      const pts = smoothedChains[firstChainId];
+      finalPts = edgeRefs[0]!.forward ? pts.slice() : pts.slice().reverse();
+    } else {
+      let i = 0;
+      while (i < loopLen) {
+        const ref = edgeRefs[(startIdx + i) % loopLen];
+        if (!ref) {
+          const node = bestLoop[(startIdx + i) % loopLen];
+          const vx = node % stride;
+          const vy = (node - vx) / stride;
+          finalPts.push(toCanvasPt(vx, vy));
+          i++;
+          continue;
+        }
+        const cidChain = ref.chainId;
+        const fwd = ref.forward;
+        // Lompati semua unit edge yang termasuk chain yang sama
+        while (
+          i < loopLen &&
+          edgeRefs[(startIdx + i) % loopLen]?.chainId === cidChain &&
+          edgeRefs[(startIdx + i) % loopLen]?.forward === fwd
+        ) {
+          i++;
+        }
+        const seg = smoothedChains[cidChain];
+        if (!seg || seg.length === 0) continue;
+        const ordered = fwd ? seg : seg.slice().reverse();
+        const startOffset = finalPts.length === 0 ? 0 : 1;
+        for (let k = startOffset; k < ordered.length; k++) {
+          finalPts.push(ordered[k]);
+        }
+      }
+      // Hapus titik penutup duplikat jika sama dengan titik awal
+      if (finalPts.length > 3) {
+        const first = finalPts[0];
+        const last = finalPts[finalPts.length - 1];
+        if (Math.abs(first.x - last.x) < 0.05 && Math.abs(first.y - last.y) < 0.05) {
+          finalPts.pop();
+        }
+      }
+    }
+
+    if (finalPts.length < 3) continue;
 
     objects.push({
       id: genId(),
       type: "polygon",
       layerId,
-      points: smoothPoly,
-      fill: includeColors ? hex : "none",
-      stroke: includeColors ? "none" : safeStroke,
-      strokeWidth: includeColors ? 0 : strokeWidth,
+      points: finalPts,
+      fill: includeColors && !isLineArt ? compHex[cid] : "none",
+      stroke: includeColors && !isLineArt ? "none" : safeStroke,
+      strokeWidth: includeColors && !isLineArt ? 0 : strokeWidth,
       opacity: 1,
       blendMode: "normal",
     });
@@ -525,7 +1023,7 @@ async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
 /**
  * Mengonversi gambar/screenshot referensi secara langsung di browser menjadi
  * objek vektor:
- * - "contour": Color Region Closed-Polygon Vectorizer (100% poligon tertutup rapat siap Fill / Vector Berwarna!)
+ * - "contour": Shared-Edge Planar Graph Vectorizer (0 garis dobel, 100% poligon tertutup siap Fill!)
  * - "grid-rect" / "grid-dot": Mozaik Grid & Titik Halftone.
  */
 export async function traceImageToVectorObjects(
@@ -697,7 +1195,7 @@ interface AiPrimitivesPayload {
  * Smart Hybrid AI Vision:
  * - Untuk pola geometris modular (relief 4x6, starburst): langsung memakai rumus gridModules AI.
  * - Untuk lukisan / foto / ilustrasi organik (ikan, paus, bunga): AI melakukan Auto-Crop bersih
- *   lalu Color Region Closed-Polygon Vectorizer mengekstrak poligon 100% tertutup (Outlines atau Vector Berwarna)!
+ *   lalu Shared-Edge Planar Graph Vectorizer mengekstrak poligon 100% tertutup (0 garis dobel!).
  */
 export async function aiTraceImageToVectorObjects(
   imageUrl: string,
@@ -756,7 +1254,7 @@ export async function aiTraceImageToVectorObjects(
     );
   }
 
-  // JALUR 1: Lukisan / Foto Organik -> AI Auto-Crop + Closed-Polygon Color Region Vectorizer
+  // JALUR 1: Lukisan / Foto Organik -> AI Auto-Crop + Shared-Edge Planar Graph Vectorizer
   if (json.kind !== "modular_grid" || !json.primitives) {
     const traced = await traceImageToVectorObjects(imageUrl, {
       mode: "contour",
