@@ -4,49 +4,37 @@ const MAX_BASE64_LEN = 5_500_000;
 
 function buildVisionPrompt(includeColors) {
   const colorInstruction = includeColors
-    ? `4. COLOR / SHADING FILL (ENABLED): For filled shapes or shaded regions (like black/gray/colored bevels, checkerboards, or Hot & Cold sections), include an optional 6-digit hex color string (e.g. "#111111", "#666666", "#ef4444") as the LAST element of cellRects ([u,v,uw,uh,"#hex"]), cellPolygons ({"points":[[u,v],...],"fill":"#hex"}), rects ([x,y,w,h,"#hex"]), circles ([cx,cy,r,"#hex"]), or polygons ({"points":[[x,y],...],"fill":"#hex"}).`
-    : `4. OUTLINE-ONLY MODE: Output clean hollow geometric outlines only (do NOT include fill colors).`;
+    ? `For "modular_grid" with COLOR enabled, you may include a 6-digit hex color string (e.g. "#111111", "#ef4444") as the LAST element of cellRects ([u,v,uw,uh,"#hex"]) or cellPolygons ({"points":[[u,v],...],"fill":"#hex"}).`
+    : `For "modular_grid" in OUTLINE-ONLY mode, do NOT include fill colors.`;
 
-  return `You are a precision geometric vector reconstruction engine for Nirmana Studio (an Indonesian visual art & Op-Art vector app).
-Analyze the uploaded photo or screenshot and extract ONLY the core geometric / Nirmana / Op-Art pattern.
-CRITICAL RULES:
-1. COMPLETELY IGNORE all non-artwork clutter: phone status bars, social-media icons/counters/captions, spiral notebook rings, frames, credit text, hands, desk backgrounds, and faint graph-paper lines.
-2. Reconstruct the ENTIRE artwork completely in normalized coordinates 0..100. NEVER stop after the first row or leave repeated cells empty.
-3. REPEATING MODULAR PATTERNS (VERY IMPORTANT): If the artwork is a repeating grid of cells (e.g., 4x6 3D bevel squares, 2x2 Geometric Starburst, checkerboard, tiled Op-Art), ALWAYS use "gridModules" so every single cell is stamped with 100% precision!
-   In "gridModules":
-   - Set "cols" and "rows" accurately (e.g. cols: 4, rows: 6).
-   - Set "squareCells": true when each cell should be a 1:1 square (the server will automatically preserve the exact cols:rows aspect ratio so cells are NEVER squashed!).
-   - Set "quadrantMirror": true if the pattern is symmetrically mirrored across the center into 4 quadrants (top-left, top-right, bottom-left, bottom-right — such as 4-quadrant 3D Op-Art reliefs or 2x2 Geometric Starbursts!).
-   - Or use "mirrorX": true / "mirrorY": true for alternating column/row mirroring.
-   - Define ONE complete cell in local 0..1 coordinates using:
-     * "cellLines": [[u1, v1, u2, v2], ...]
-     * "cellRects": [[u, v, uw, uh], ...] (or [u, v, uw, uh, "#hex"] if color enabled)
-     * "cellPolygons": [{"points": [[u1, v1], [u2, v2], ...], "fill": "#hex"}, ...] (great for 3D bevel trapezoids & triangles!)
-     * "cellCircles": [[ucx, ucy, ur], ...]
-${colorInstruction}
-5. For non-repeating or freeform geometric elements, use "lines", "circles", "rects", "polygons", and "arcs" in 0..100 coordinates.
-6. Also include "recommendedGrid" specifying the best matching canvas grid ("style": "square"|"diagonal"|"isometric"|"radial", "spacingMm": 5|10|15|20|25|30, "radialSpokes": 8..48).
-7. Return ONLY a valid JSON object matching this exact schema (no markdown, no explanation):
+  return `You are a Smart Hybrid visual analysis engine for Nirmana Studio (an Indonesian visual art & Op-Art vector app).
+Analyze the uploaded photo or screenshot and choose ONE of two modes ("kind"):
+
+MODE A — "kind": "modular_grid"
+Use ONLY when the artwork is a strict, repeating mathematical geometric grid or Op-Art pattern (such as a 4x6 3D bevel square relief, 2x2 Geometric Starburst string-art, checkerboard, concentric geometric tiles).
+- Ignore phone status bars, TikTok/Instagram UI, spiral rings, frames, and text captions.
+- Populate "gridModules" with exact "cols", "rows", "squareCells": true (for 1:1 cells), "quadrantMirror": true (if 4 quadrants mirror around the center), and ONE complete cell in local 0..1 coordinates ("cellLines", "cellRects", "cellPolygons", "cellCircles").
+- ${colorInstruction}
+- Also include "recommendedGrid": { "style": "square"|"diagonal"|"isometric"|"radial", "spacingMm": 5|10|15|20|25|30, "radialSpokes": 8..48 }.
+
+MODE B — "kind": "artwork_trace"
+Use for ALL paintings, illustrations, animals (e.g. whale, fish, bird), stained-glass art, characters, flowers, logos, or organic/non-grid artwork!
+- DO NOT invent fake circles, lines, or polygons! Leave "gridModules", "lines", "circles", "rects", "polygons", and "arcs" EMPTY ([]).
+- Instead, return an accurate "cropBox": [x, y, w, h] in 0..100 percentages tightly framing ONLY the core artwork (completely cropping out Pinterest/TikTok/Instagram UI bars, phone status bars, gray wall backgrounds around a framed canvas, hands, and text captions).
+- Return "detailLevel": integer 1..5 (2-3 for clean single-subject silhouettes like an animal/logo; 3-4 for multi-color paintings/stained glass with many internal segments).
+
+Return ONLY a valid JSON object matching this schema (no markdown, no explanation):
 {
+  "kind": "artwork_trace",
+  "cropBox": [20, 18, 60, 68],
+  "detailLevel": 3,
   "recommendedGrid": { "style": "square", "spacingMm": 10, "radialSpokes": 16 },
-  "gridModules": [
-    {
-      "x": 10, "y": 10, "w": 80, "h": 80,
-      "cols": 4, "rows": 6,
-      "squareCells": true,
-      "quadrantMirror": false,
-      "mirrorX": false, "mirrorY": false,
-      "cellLines": [[0,0,1,0],[1,0,1,1],[1,1,0,1],[0,1,0,0]],
-      "cellRects": [[0.2,0.2,0.6,0.6]],
-      "cellPolygons": [],
-      "cellCircles": []
-    }
-  ],
-  "lines": [[x1, y1, x2, y2]],
-  "circles": [[cx, cy, r]],
-  "rects": [[x, y, w, h]],
-  "polygons": [[[x1, y1], [x2, y2], [x3, y3]]],
-  "arcs": [[x1, y1, xm, ym, x2, y2]]
+  "gridModules": [],
+  "lines": [],
+  "circles": [],
+  "rects": [],
+  "polygons": [],
+  "arcs": []
 }`;
 }
 
@@ -69,9 +57,19 @@ function clampCoord(v, min = 0, max = 100) {
 function sanitizeHexColor(val, includeColors) {
   if (!includeColors || typeof val !== "string") return undefined;
   const cleaned = val.trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(cleaned)) return cleaned.toLowerCase();
-  if (/^#[0-9a-fA-F]{3}$/.test(cleaned)) return cleaned.toLowerCase();
+  if (/^#[0-9a-fA-F]{6}$/.test(cleaned) || /^#[0-9a-fA-F]{3}$/.test(cleaned)) {
+    return cleaned.toLowerCase();
+  }
   return undefined;
+}
+
+function sanitizeCropBox(raw) {
+  if (!Array.isArray(raw) || raw.length < 4) return [0, 0, 100, 100];
+  const x = clampCoord(raw[0], 0, 90) ?? 0;
+  const y = clampCoord(raw[1], 0, 90) ?? 0;
+  const w = clampCoord(raw[2], 10, 100 - x) ?? 100 - x;
+  const h = clampCoord(raw[3], 10, 100 - y) ?? 100 - y;
+  return [x, y, w, h];
 }
 
 function expandGridModules(modules, out, includeColors) {
@@ -94,7 +92,6 @@ function expandGridModules(modules, out, includeColors) {
     const mirrorX = Boolean(mod.mirrorX);
     const mirrorY = Boolean(mod.mirrorY);
 
-    // Pastikan rasio sel 1:1 persegi sempurna jika squareCells aktif (tidak gepeng saat cols != rows)
     if (squareCells && cols !== rows) {
       const cellSide = Math.min(84 / cols, 84 / rows);
       w = Number((cellSide * cols).toFixed(2));
@@ -352,7 +349,7 @@ export default {
           .trim() || "";
 
       if (!rawText) {
-        return jsonResponse({ ok: false, error: "AI tidak mengembalikan pola vektor untuk gambar ini." }, 422);
+        return jsonResponse({ ok: false, error: "AI tidak mengembalikan analisis untuk gambar ini." }, 422);
       }
 
       let parsed;
@@ -364,10 +361,17 @@ export default {
           .trim();
         parsed = JSON.parse(cleaned);
       } catch {
-        return jsonResponse({ ok: false, error: "Format respon AI tidak dapat dibaca sebagai vektor." }, 422);
+        return jsonResponse({ ok: false, error: "Format respon AI tidak dapat dibaca." }, 422);
       }
 
-      const primitives = sanitizePrimitives(parsed, includeColors);
+      const kind = parsed?.kind === "modular_grid" ? "modular_grid" : "artwork_trace";
+      const cropBox = sanitizeCropBox(parsed?.cropBox);
+      const detailLevel = Math.max(1, Math.min(5, Math.round(Number(parsed?.detailLevel) || 3)));
+
+      const primitives =
+        kind === "modular_grid"
+          ? sanitizePrimitives(parsed, includeColors)
+          : { lines: [], circles: [], rects: [], polygons: [], arcs: [] };
       const total =
         primitives.lines.length +
         primitives.circles.length +
@@ -375,18 +379,15 @@ export default {
         primitives.polygons.length +
         primitives.arcs.length;
 
-      if (total === 0) {
-        return jsonResponse(
-          { ok: false, error: "Tidak ada pola geometris yang terdeteksi. Coba gambar yang lebih jelas." },
-          422,
-        );
-      }
+      // Jika Gemini memilih modular_grid tetapi tidak menghasilkan primitif yang valid,
+      // otomatis alihkan ke artwork_trace agar hasil tetap akurat 100%!
+      const effectiveKind = kind === "modular_grid" && total > 0 ? "modular_grid" : "artwork_trace";
 
       const rawGrid = parsed?.recommendedGrid;
       const allowedStyles = ["square", "diagonal", "isometric", "radial"];
       const allowedSpacings = [5, 10, 15, 20, 25, 30];
       let recommendedGrid = undefined;
-      if (rawGrid && typeof rawGrid === "object") {
+      if (effectiveKind === "modular_grid" && rawGrid && typeof rawGrid === "object") {
         const style = allowedStyles.includes(rawGrid.style) ? rawGrid.style : "square";
         const rawSp = Number(rawGrid.spacingMm) || 10;
         const spacingMm = allowedSpacings.reduce((best, cur) =>
@@ -396,7 +397,15 @@ export default {
         recommendedGrid = { style, spacingMm, radialSpokes };
       }
 
-      return jsonResponse({ ok: true, primitives, total, recommendedGrid });
+      return jsonResponse({
+        ok: true,
+        kind: effectiveKind,
+        cropBox,
+        detailLevel,
+        primitives,
+        total,
+        recommendedGrid,
+      });
     }
 
     return env.ASSETS.fetch(request);

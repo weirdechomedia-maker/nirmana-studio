@@ -13,6 +13,8 @@ export interface ImageToVectorOptions {
   strokeColor: string;
   strokeWidth: number;
   pointShape: PointShape;
+  /** Opsional [x%, y%, w%, h%] dalam 0..100 untuk memotong area karya utama (Auto-Crop) */
+  cropBox?: [number, number, number, number];
   genId: () => string;
 }
 
@@ -64,6 +66,51 @@ function simplifyPolyline(pts: PolygonPoint[], epsilon: number): PolygonPoint[] 
   return [pts[0], pts[end]];
 }
 
+/** 1-pass Chaikin corner-cutting smoothing agar kurva organik halus & tidak patah-patah. */
+function chaikinSmooth(pts: PolygonPoint[]): PolygonPoint[] {
+  if (pts.length <= 2) return pts;
+  const out: PolygonPoint[] = [pts[0]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    out.push({
+      x: Number((0.75 * a.x + 0.25 * b.x).toFixed(2)),
+      y: Number((0.75 * a.y + 0.25 * b.y).toFixed(2)),
+    });
+    out.push({
+      x: Number((0.25 * a.x + 0.75 * b.x).toFixed(2)),
+      y: Number((0.25 * a.y + 0.75 * b.y).toFixed(2)),
+    });
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+function blurChannel3x3(src: Float32Array, w: number, h: number): Float32Array {
+  const dst = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) {
+        dst[y * w + x] = src[y * w + x];
+        continue;
+      }
+      const i = y * w + x;
+      dst[i] =
+        (src[i - w - 1] +
+          2 * src[i - w] +
+          src[i - w + 1] +
+          2 * src[i - 1] +
+          4 * src[i] +
+          2 * src[i + 1] +
+          src[i + w - 1] +
+          2 * src[i + w] +
+          src[i + w + 1]) /
+        16;
+    }
+  }
+  return dst;
+}
+
 async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
@@ -75,7 +122,8 @@ async function loadImageElement(imageUrl: string): Promise<HTMLImageElement> {
 
 /**
  * Mengonversi gambar/screenshot referensi secara langsung di browser menjadi
- * objek pola dasar vektor (Garis Kontur / Mozaik Grid / Titik Halftone).
+ * objek pola dasar vektor (Smooth Color-Aware Contour / Mozaik Grid / Titik Halftone).
+ * Mengabaikan snap grid saat scan agar lengkungan & bentuk organik 100% akurat.
  */
 export async function traceImageToVectorObjects(
   imageUrl: string,
@@ -96,13 +144,28 @@ export async function traceImageToVectorObjects(
     strokeColor,
     strokeWidth,
     pointShape,
+    cropBox,
     genId,
   } = options;
 
-  // Hitung area "contain" gambar di dalam kanvas (mm) agar persis sejajar overlay referensi.
-  const scaleContain = Math.min(canvasWidth / naturalW, canvasHeight / naturalH);
-  const drawW = naturalW * scaleContain;
-  const drawH = naturalH * scaleContain;
+  // Hitung area sumber gambar (full atau terpotong rapi sesuai cropBox dari AI).
+  const srcX = cropBox ? Math.round((cropBox[0] / 100) * naturalW) : 0;
+  const srcY = cropBox ? Math.round((cropBox[1] / 100) * naturalH) : 0;
+  const srcW = cropBox
+    ? Math.max(16, Math.round((cropBox[2] / 100) * naturalW))
+    : naturalW;
+  const srcH = cropBox
+    ? Math.max(16, Math.round((cropBox[3] / 100) * naturalH))
+    : naturalH;
+
+  // Auto-Fit proporsional (~88% kanvas) agar hasil selalu besar, bersih, dan terpusat.
+  const fitRatio = cropBox ? 0.88 : 0.94;
+  const scaleContain = Math.min(
+    (canvasWidth * fitRatio) / srcW,
+    (canvasHeight * fitRatio) / srcH,
+  );
+  const drawW = srcW * scaleContain;
+  const drawH = srcH * scaleContain;
   const offsetX = (canvasWidth - drawW) / 2;
   const offsetY = (canvasHeight - drawH) / 2;
 
@@ -116,13 +179,12 @@ export async function traceImageToVectorObjects(
     off.height = rows;
     const ctx = off.getContext("2d");
     if (!ctx) return [];
-    ctx.drawImage(img, 0, 0, cols, rows);
+    ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, cols, rows);
     const data = ctx.getImageData(0, 0, cols, rows).data;
 
     const cellW = drawW / cols;
     const cellH = drawH / rows;
     const objects: DocumentObject[] = [];
-    // Sensitivitas mengatur ambang pengabaian latar putih (1 = agresif, 5 = sertakan hampir semua).
     const whiteCutoff = 225 + Math.min(5, Math.max(1, sensitivity)) * 5;
 
     for (let r = 0; r < rows; r++) {
@@ -176,11 +238,11 @@ export async function traceImageToVectorObjects(
     return objects;
   }
 
-  // Mode "contour": Sobel Edge Detection + 8-neighbor contour chaining + RDP simplification
-  const maxSample = 160;
-  const sampleScale = Math.min(1, maxSample / Math.max(naturalW, naturalH));
-  const sw = Math.max(24, Math.round(naturalW * sampleScale));
-  const sh = Math.max(24, Math.round(naturalH * sampleScale));
+  // Mode "contour": Smooth RGB Color-Gradient Sobel + Non-Maximum Suppression + Chaikin Smoothing
+  const maxSample = 220;
+  const sampleScale = Math.min(1, maxSample / Math.max(srcW, srcH));
+  const sw = Math.max(32, Math.round(srcW * sampleScale));
+  const sh = Math.max(32, Math.round(srcH * sampleScale));
 
   const off = document.createElement("canvas");
   off.width = sw;
@@ -189,51 +251,100 @@ export async function traceImageToVectorObjects(
   if (!ctx) return [];
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, sw, sh);
-  ctx.drawImage(img, 0, 0, sw, sh);
+  ctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, sw, sh);
   const rgba = ctx.getImageData(0, 0, sw, sh).data;
 
-  const gray = new Float32Array(sw * sh);
+  const rRaw = new Float32Array(sw * sh);
+  const gRaw = new Float32Array(sw * sh);
+  const bRaw = new Float32Array(sw * sh);
   for (let i = 0; i < sw * sh; i++) {
     const p = i * 4;
-    gray[i] = 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+    const a = rgba[p + 3] / 255;
+    rRaw[i] = rgba[p] * a + 255 * (1 - a);
+    gRaw[i] = rgba[p + 1] * a + 255 * (1 - a);
+    bRaw[i] = rgba[p + 2] * a + 255 * (1 - a);
   }
 
-  // Sobel gradient magnitude
+  // 1. Pra-filter 3x3 blur untuk menghilangkan tekstur kertas/noise foto
+  const rCh = blurChannel3x3(rRaw, sw, sh);
+  const gCh = blurChannel3x3(gRaw, sw, sh);
+  const bCh = blurChannel3x3(bRaw, sw, sh);
+
+  // 2. Color-Aware Sobel: ambil gradien terkuat dari kanal R, G, B agar batas antar-warna jelas
   const mag = new Float32Array(sw * sh);
+  const dir = new Uint8Array(sw * sh); // 0:0°, 1:45°, 2:90°, 3:135°
   let maxMag = 1;
+
+  const sobelAt = (ch: Float32Array, idx: number) => {
+    const gx =
+      -ch[idx - sw - 1] +
+      ch[idx - sw + 1] -
+      2 * ch[idx - 1] +
+      2 * ch[idx + 1] -
+      ch[idx + sw - 1] +
+      ch[idx + sw + 1];
+    const gy =
+      -ch[idx - sw - 1] -
+      2 * ch[idx - sw] -
+      ch[idx - sw + 1] +
+      ch[idx + sw - 1] +
+      2 * ch[idx + sw] +
+      ch[idx + sw + 1];
+    return { gx, gy, m: Math.hypot(gx, gy) };
+  };
+
   for (let y = 1; y < sh - 1; y++) {
     for (let x = 1; x < sw - 1; x++) {
       const idx = y * sw + x;
-      const gx =
-        -gray[idx - sw - 1] +
-        gray[idx - sw + 1] -
-        2 * gray[idx - 1] +
-        2 * gray[idx + 1] -
-        gray[idx + sw - 1] +
-        gray[idx + sw + 1];
-      const gy =
-        -gray[idx - sw - 1] -
-        2 * gray[idx - sw] -
-        gray[idx - sw + 1] +
-        gray[idx + sw - 1] +
-        2 * gray[idx + sw] +
-        gray[idx + sw + 1];
-      const m = Math.hypot(gx, gy);
-      mag[idx] = m;
-      if (m > maxMag) maxMag = m;
+      const sr = sobelAt(rCh, idx);
+      const sg = sobelAt(gCh, idx);
+      const sb = sobelAt(bCh, idx);
+      const best =
+        sr.m >= sg.m && sr.m >= sb.m ? sr : sg.m >= sb.m ? sg : sb;
+      mag[idx] = best.m;
+      if (best.m > maxMag) maxMag = best.m;
+
+      let deg = (Math.atan2(best.gy, best.gx) * 180) / Math.PI;
+      if (deg < 0) deg += 180;
+      if (deg < 22.5 || deg >= 157.5) dir[idx] = 0;
+      else if (deg < 67.5) dir[idx] = 1;
+      else if (deg < 112.5) dir[idx] = 2;
+      else dir[idx] = 3;
     }
   }
 
-  // Ambang adaptif berdasarkan sensitivitas (1 = tinggi/sedikit garis, 5 = rendah/detail tinggi)
+  // 3. Non-Maximum Suppression (penipisan tepi jadi 1 piksel tajam, anti garis dobel)
   const clampedSens = Math.max(1, Math.min(5, Math.round(sensitivity)));
-  const thresholdRatio = 0.38 - (clampedSens - 1) * 0.055; // 0.38 .. 0.16
-  const threshold = Math.max(28, maxMag * thresholdRatio);
+  const thresholdRatio = 0.28 - (clampedSens - 1) * 0.042; // 0.28 .. 0.112
+  const threshold = Math.max(24, maxMag * thresholdRatio);
 
   const edge = new Uint8Array(sw * sh);
-  for (let i = 0; i < sw * sh; i++) {
-    if (mag[i] >= threshold) edge[i] = 1;
+  for (let y = 1; y < sh - 1; y++) {
+    for (let x = 1; x < sw - 1; x++) {
+      const idx = y * sw + x;
+      const m = mag[idx];
+      if (m < threshold) continue;
+      let m1 = 0;
+      let m2 = 0;
+      const d = dir[idx];
+      if (d === 0) {
+        m1 = mag[idx - 1];
+        m2 = mag[idx + 1];
+      } else if (d === 1) {
+        m1 = mag[idx - sw - 1];
+        m2 = mag[idx + sw + 1];
+      } else if (d === 2) {
+        m1 = mag[idx - sw];
+        m2 = mag[idx + sw];
+      } else {
+        m1 = mag[idx - sw + 1];
+        m2 = mag[idx + sw - 1];
+      }
+      if (m >= m1 && m >= m2) edge[idx] = 1;
+    }
   }
 
+  // 4. Contour Chaining + RDP Simplification + Chaikin Smoothing
   const visited = new Uint8Array(sw * sh);
   const dirs = [
     [1, 0],
@@ -255,7 +366,7 @@ export async function traceImageToVectorObjects(
       const chain: PolygonPoint[] = [];
       let cx = x;
       let cy = y;
-      while (chain.length < 400) {
+      while (chain.length < 500) {
         const idx = cy * sw + cx;
         visited[idx] = 1;
         chain.push({
@@ -279,16 +390,15 @@ export async function traceImageToVectorObjects(
         if (!foundNext) break;
       }
 
-      if (chain.length >= 4) {
+      if (chain.length >= 5) {
         chains.push(chain);
       }
     }
   }
 
-  // Urutkan kontur terpanjang dulu dan batasi agar kanvas mobile tetap ringan.
   chains.sort((a, b) => b.length - a.length);
-  const topChains = chains.slice(0, 220);
-  const simplifyEps = Math.max(0.6, Math.min(canvasWidth, canvasHeight) * 0.0045);
+  const topChains = chains.slice(0, 260);
+  const simplifyEps = Math.max(0.7, Math.min(canvasWidth, canvasHeight) * 0.005);
 
   const objects: DocumentObject[] = [];
   const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
@@ -309,11 +419,12 @@ export async function traceImageToVectorObjects(
         opacity: 1,
       });
     } else {
+      const smoothPts = chaikinSmooth(simplified);
       objects.push({
         id: genId(),
         type: "brush",
         layerId,
-        points: simplified,
+        points: smoothPts,
         stroke: safeStroke,
         strokeWidth,
         blur: 0,
@@ -329,11 +440,25 @@ export async function traceImageToVectorObjects(
 export interface AiVisionTraceOptions {
   canvasWidth: number;
   canvasHeight: number;
+  gridSpacingMm: number;
   layerId: string;
   strokeColor: string;
   strokeWidth: number;
+  pointShape: PointShape;
   includeColors?: boolean;
   genId: () => string;
+}
+
+export interface AiRecommendedGrid {
+  style: "square" | "diagonal" | "isometric" | "radial";
+  spacingMm: number;
+  radialSpokes?: number;
+}
+
+export interface AiTraceResult {
+  objects: DocumentObject[];
+  modeUsed: "modular_grid" | "artwork_trace";
+  recommendedGrid?: AiRecommendedGrid;
 }
 
 type AiPolygonItem = number[][] | { points: number[][]; fill?: string };
@@ -347,21 +472,11 @@ interface AiPrimitivesPayload {
 }
 
 /**
- * Mengirim screenshot/foto referensi (dikompresi max 1024px JPEG) ke endpoint
- * Cloudflare Worker /api/ai-trace (Gemini Vision) agar UI medsos/ring buku diabaikan
- * dan hanya pola geometris bersihnya yang diubah menjadi objek vektor.
+ * Smart Hybrid AI Vision:
+ * - Untuk pola geometris modular (relief 4x6, starburst): langsung memakai rumus gridModules AI.
+ * - Untuk lukisan / foto / ilustrasi organik (ikan, paus, bunga): AI melakukan Auto-Crop bersih
+ *   lalu Smooth Color-Aware Line-Art Tracer men-trace piksel aslinya tanpa grid-snap!
  */
-export interface AiRecommendedGrid {
-  style: "square" | "diagonal" | "isometric" | "radial";
-  spacingMm: number;
-  radialSpokes?: number;
-}
-
-export interface AiTraceResult {
-  objects: DocumentObject[];
-  recommendedGrid?: AiRecommendedGrid;
-}
-
 export async function aiTraceImageToVectorObjects(
   imageUrl: string,
   options: AiVisionTraceOptions,
@@ -375,17 +490,17 @@ export async function aiTraceImageToVectorObjects(
 
   const maxSide = 1024;
   const scale = Math.min(1, maxSide / Math.max(naturalW, naturalH));
-  const targetW = Math.max(64, Math.round(naturalW * scale));
-  const targetH = Math.max(64, Math.round(naturalH * scale));
+  const resizeW = Math.max(64, Math.round(naturalW * scale));
+  const resizeH = Math.max(64, Math.round(naturalH * scale));
 
   const off = document.createElement("canvas");
-  off.width = targetW;
-  off.height = targetH;
+  off.width = resizeW;
+  off.height = resizeH;
   const ctx = off.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, targetW, targetH);
-  ctx.drawImage(img, 0, 0, targetW, targetH);
+  ctx.fillRect(0, 0, resizeW, resizeH);
+  ctx.drawImage(img, 0, 0, resizeW, resizeH);
 
   const dataUrl = off.toDataURL("image/jpeg", 0.85);
   const commaIdx = dataUrl.indexOf(",");
@@ -406,18 +521,42 @@ export async function aiTraceImageToVectorObjects(
   const json = (await res.json().catch(() => null)) as {
     ok?: boolean;
     error?: string;
+    kind?: "modular_grid" | "artwork_trace";
+    cropBox?: [number, number, number, number];
+    detailLevel?: number;
     primitives?: AiPrimitivesPayload;
     recommendedGrid?: AiRecommendedGrid;
   } | null;
 
-  if (!res.ok || !json?.ok || !json.primitives) {
+  if (!res.ok || !json?.ok) {
     throw new Error(
       json?.error || `Gagal menganalisis gambar dengan AI (HTTP ${res.status}).`,
     );
   }
 
-  // Auto-Fit Bounding Box: hitung batas asli seluruh vektor AI lalu perbesar & pusatkan
-  // secara proporsional memenuhi ~86% kanvas agar hasil tidak pernah kekecilan.
+  // JALUR 1: Lukisan / Foto Organik -> AI Auto-Crop + Smooth Color-Aware Line-Art Tracer (bebas grid-snap!)
+  if (json.kind !== "modular_grid" || !json.primitives) {
+    const traced = await traceImageToVectorObjects(imageUrl, {
+      mode: "contour",
+      sensitivity: json.detailLevel ?? 3,
+      canvasWidth: options.canvasWidth,
+      canvasHeight: options.canvasHeight,
+      gridSpacingMm: options.gridSpacingMm,
+      layerId: options.layerId,
+      strokeColor: options.strokeColor,
+      strokeWidth: options.strokeWidth,
+      pointShape: options.pointShape,
+      cropBox: json.cropBox,
+      genId: options.genId,
+    });
+    return {
+      objects: traced,
+      modeUsed: "artwork_trace",
+      recommendedGrid: undefined,
+    };
+  }
+
+  // JALUR 2: Pola Geometris Modular -> Auto-Fit & Grid-Aligned Vector Primitives
   const { canvasWidth, canvasHeight, layerId, strokeColor, strokeWidth, genId } = options;
   const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
   const prim = json.primitives;
@@ -564,5 +703,9 @@ export async function aiTraceImageToVectorObjects(
     });
   }
 
-  return { objects, recommendedGrid: recGrid };
+  return {
+    objects,
+    modeUsed: "modular_grid",
+    recommendedGrid: recGrid,
+  };
 }

@@ -2760,13 +2760,15 @@ export default function Workspace({ document, onBack }: Props) {
       const aiResult = await aiTraceImageToVectorObjects(refImageUrl, {
         canvasWidth: width,
         canvasHeight: height,
+        gridSpacingMm,
         layerId: activeLayerId,
         strokeColor: activeStroke !== "none" ? activeStroke : "#202820",
         strokeWidth: activeStrokeWidth,
+        pointShape,
         includeColors: aiIncludeColors,
         genId: generateUuid,
       });
-      if (aiResult.recommendedGrid) {
+      if (aiResult.modeUsed === "modular_grid" && aiResult.recommendedGrid) {
         const rg = aiResult.recommendedGrid;
         setShowGrid(true);
         setGridStyle(rg.style);
@@ -2779,7 +2781,9 @@ export default function Workspace({ document, onBack }: Props) {
       if (aiResult.objects.length > 0) {
         commitObjects(
           [...objects, ...aiResult.objects],
-          `AI Vision → Pola Vektor + Grid (${aiResult.objects.length} objek)`,
+          aiResult.modeUsed === "artwork_trace"
+            ? `AI Hybrid → Sketsa Vektor Halus (${aiResult.objects.length} garis)`
+            : `AI Vision → Pola Geometris + Grid (${aiResult.objects.length} objek)`,
         );
         setRefImageVisible(false);
         setActiveRightDrawer(null);
