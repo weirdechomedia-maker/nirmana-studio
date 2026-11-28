@@ -1724,6 +1724,15 @@ export default function Workspace({ document, onBack }: Props) {
   }
 
   function handleCanvasClick(event: MouseEvent<SVGSVGElement>) {
+    if (activeRightDrawer !== null) {
+      setActiveRightDrawer(null);
+    }
+    if (showHistory) {
+      setShowHistory(false);
+    }
+    if (showHistory) {
+      setShowHistory(false);
+    }
     if (activeTool === "eyedropper") {
       const position = getRawCoordinate(event);
       const hit = findObjectAt(position, event.currentTarget);
@@ -4132,7 +4141,7 @@ export default function Workspace({ document, onBack }: Props) {
             {panelCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
           </button>
 
-          <div className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""}`} ref={canvasAreaRef} onTouchStart={handleTouchStartArea} onTouchMove={handleTouchMoveArea} onTouchEnd={handleTouchEndArea} onTouchCancel={handleTouchEndArea}>
+          <div className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""}`} ref={canvasAreaRef} onClick={(e) => { if (e.target === e.currentTarget) { if (activeRightDrawer !== null) setActiveRightDrawer(null); if (showHistory) setShowHistory(false); } }} onTouchStart={handleTouchStartArea} onTouchMove={handleTouchMoveArea} onTouchEnd={handleTouchEndArea} onTouchCancel={handleTouchEndArea}>
             <div
               ref={frameRef}
               className="ws-paper-frame"
