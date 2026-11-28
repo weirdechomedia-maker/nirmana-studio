@@ -332,14 +332,17 @@ export interface AiVisionTraceOptions {
   layerId: string;
   strokeColor: string;
   strokeWidth: number;
+  includeColors?: boolean;
   genId: () => string;
 }
 
+type AiPolygonItem = number[][] | { points: number[][]; fill?: string };
+
 interface AiPrimitivesPayload {
   lines?: number[][];
-  circles?: number[][];
-  rects?: number[][];
-  polygons?: number[][][];
+  circles?: (number | string)[][];
+  rects?: (number | string)[][];
+  polygons?: AiPolygonItem[];
   arcs?: number[][];
 }
 
@@ -396,6 +399,7 @@ export async function aiTraceImageToVectorObjects(
       mimeType: "image/jpeg",
       canvasWidth: options.canvasWidth,
       canvasHeight: options.canvasHeight,
+      includeColors: Boolean(options.includeColors),
     }),
   });
 
@@ -412,18 +416,64 @@ export async function aiTraceImageToVectorObjects(
     );
   }
 
-  // Petakan ruang persegi 0..100 secara proporsional & terpusat ke kanvas (mm).
+  // Auto-Fit Bounding Box: hitung batas asli seluruh vektor AI lalu perbesar & pusatkan
+  // secara proporsional memenuhi ~86% kanvas agar hasil tidak pernah kekecilan.
   const { canvasWidth, canvasHeight, layerId, strokeColor, strokeWidth, genId } = options;
   const safeStroke = strokeColor && strokeColor !== "none" ? strokeColor : "#202820";
-  const boxSize = Math.min(canvasWidth, canvasHeight) * 0.88;
-  const padX = (canvasWidth - boxSize) / 2;
-  const padY = (canvasHeight - boxSize) / 2;
-  const mapX = (nx: number) => Number((padX + (nx / 100) * boxSize).toFixed(2));
-  const mapY = (ny: number) => Number((padY + (ny / 100) * boxSize).toFixed(2));
-  const mapLen = (nl: number) => Number(((nl / 100) * boxSize).toFixed(2));
+  const prim = json.primitives;
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const includePt = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+  for (const item of prim.lines ?? []) {
+    if (item.length >= 4) { includePt(item[0], item[1]); includePt(item[2], item[3]); }
+  }
+  for (const item of prim.circles ?? []) {
+    if (item.length >= 3) {
+      const cx = Number(item[0]), cy = Number(item[1]), r = Number(item[2]);
+      includePt(cx - r, cy - r); includePt(cx + r, cy + r);
+    }
+  }
+  for (const item of prim.rects ?? []) {
+    if (item.length >= 4) {
+      const rx = Number(item[0]), ry = Number(item[1]), rw = Number(item[2]), rh = Number(item[3]);
+      includePt(rx, ry); includePt(rx + rw, ry + rh);
+    }
+  }
+  for (const poly of prim.polygons ?? []) {
+    const pts = Array.isArray(poly) ? poly : poly.points;
+    for (const pt of pts) { if (pt.length >= 2) includePt(pt[0], pt[1]); }
+  }
+  for (const item of prim.arcs ?? []) {
+    if (item.length >= 6) { includePt(item[0], item[1]); includePt(item[2], item[3]); includePt(item[4], item[5]); }
+  }
+
+  const hasBounds = Number.isFinite(minX) && maxX > minX && maxY > minY;
+  const srcMinX = hasBounds ? minX : 0;
+  const srcMinY = hasBounds ? minY : 0;
+  const srcW = hasBounds ? maxX - minX : 100;
+  const srcH = hasBounds ? maxY - minY : 100;
+
+  const recGrid = json.recommendedGrid;
+  const snapStep = recGrid && recGrid.spacingMm >= 5 ? recGrid.spacingMm : 5;
+  const fitTargetW = canvasWidth * 0.86;
+  const fitTargetH = canvasHeight * 0.86;
+  const rawFitScale = Math.min(fitTargetW / srcW, fitTargetH / srcH);
+  const outW = Math.max(snapStep, Math.round((srcW * rawFitScale) / snapStep) * snapStep);
+  const fitScale = outW / srcW;
+  const outH = srcH * fitScale;
+  const padX = Math.max(0, Math.round(((canvasWidth - outW) / 2) / snapStep) * snapStep);
+  const padY = Math.max(0, Math.round(((canvasHeight - outH) / 2) / snapStep) * snapStep);
+
+  const mapX = (nx: number) => Number((padX + (nx - srcMinX) * fitScale).toFixed(2));
+  const mapY = (ny: number) => Number((padY + (ny - srcMinY) * fitScale).toFixed(2));
+  const mapLen = (nl: number) => Number((nl * fitScale).toFixed(2));
 
   const objects: DocumentObject[] = [];
-  const prim = json.primitives;
 
   for (const item of prim.lines ?? []) {
     if (item.length < 4) continue;
@@ -443,14 +493,15 @@ export async function aiTraceImageToVectorObjects(
 
   for (const item of prim.circles ?? []) {
     if (item.length < 3) continue;
+    const fillHex = options.includeColors && typeof item[3] === "string" ? item[3] : "none";
     objects.push({
       id: genId(),
       type: "circle",
       layerId,
-      cx: mapX(item[0]),
-      cy: mapY(item[1]),
-      radius: Math.max(0.5, mapLen(item[2])),
-      fill: "none",
+      cx: mapX(Number(item[0])),
+      cy: mapY(Number(item[1])),
+      radius: Math.max(0.5, mapLen(Number(item[2]))),
+      fill: fillHex,
       stroke: safeStroke,
       strokeWidth,
       opacity: 1,
@@ -459,15 +510,16 @@ export async function aiTraceImageToVectorObjects(
 
   for (const item of prim.rects ?? []) {
     if (item.length < 4) continue;
+    const fillHex = options.includeColors && typeof item[4] === "string" ? item[4] : "none";
     objects.push({
       id: genId(),
       type: "rectangle",
       layerId,
-      x: mapX(item[0]),
-      y: mapY(item[1]),
-      width: Math.max(0.5, mapLen(item[2])),
-      height: Math.max(0.5, mapLen(item[3])),
-      fill: "none",
+      x: mapX(Number(item[0])),
+      y: mapY(Number(item[1])),
+      width: Math.max(0.5, mapLen(Number(item[2]))),
+      height: Math.max(0.5, mapLen(Number(item[3]))),
+      fill: fillHex,
       stroke: safeStroke,
       strokeWidth,
       opacity: 1,
@@ -475,13 +527,18 @@ export async function aiTraceImageToVectorObjects(
   }
 
   for (const poly of prim.polygons ?? []) {
-    if (poly.length < 3) continue;
+    const pts = Array.isArray(poly) ? poly : poly.points;
+    if (!pts || pts.length < 3) continue;
+    const fillHex =
+      options.includeColors && !Array.isArray(poly) && typeof poly.fill === "string"
+        ? poly.fill
+        : "none";
     objects.push({
       id: genId(),
       type: "polygon",
       layerId,
-      points: poly.map((pt) => ({ x: mapX(pt[0]), y: mapY(pt[1]) })),
-      fill: "none",
+      points: pts.map((pt) => ({ x: mapX(pt[0]), y: mapY(pt[1]) })),
+      fill: fillHex,
       stroke: safeStroke,
       strokeWidth,
       opacity: 1,
@@ -507,5 +564,5 @@ export async function aiTraceImageToVectorObjects(
     });
   }
 
-  return { objects, recommendedGrid: json.recommendedGrid };
+  return { objects, recommendedGrid: recGrid };
 }

@@ -80,6 +80,7 @@ import {
   traceImageToVectorObjects,
   type VectorTraceMode,
 } from "../lib/imageToVector";
+import { exportDocumentAsTimelapse } from "../lib/exportTimelapse";
 import ColorPalettePanel from "../components/ColorPalettePanel";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
@@ -715,6 +716,8 @@ export default function Workspace({ document, onBack }: Props) {
   const [tracingImage, setTracingImage] = useState<boolean>(false);
   const [aiTraceBusy, setAiTraceBusy] = useState<boolean>(false);
   const [aiTraceError, setAiTraceError] = useState<string | null>(null);
+  const [aiIncludeColors, setAiIncludeColors] = useState<boolean>(false);
+  const [timelapseProgress, setTimelapseProgress] = useState<number | null>(null);
   const refImageInputRef = useRef<HTMLInputElement | null>(null);
   const [zoomMode, setZoomMode] = useState<"fit" | "manual">("fit");
   const [zoom, setZoom] = useState(1);
@@ -2760,6 +2763,7 @@ export default function Workspace({ document, onBack }: Props) {
         layerId: activeLayerId,
         strokeColor: activeStroke !== "none" ? activeStroke : "#202820",
         strokeWidth: activeStrokeWidth,
+        includeColors: aiIncludeColors,
         genId: generateUuid,
       });
       if (aiResult.recommendedGrid) {
@@ -3513,6 +3517,22 @@ export default function Workspace({ document, onBack }: Props) {
       spin: `Duplikasi Putar (${repeatCount}×)`,
     };
     commitObjects([...objects, ...copies], labelMap[mode]);
+  }
+
+  async function handleExportTimelapse() {
+    if (timelapseProgress !== null) return;
+    setTimelapseProgress(1);
+    try {
+      await exportDocumentAsTimelapse(currentDocument, (pct) => {
+        setTimelapseProgress(pct);
+      });
+    } catch (err) {
+      window.alert(
+        err instanceof Error ? err.message : "Gagal merekam video timelapse.",
+      );
+    } finally {
+      setTimelapseProgress(null);
+    }
   }
 
   async function handleExportFramedPng() {
@@ -5527,7 +5547,23 @@ export default function Workspace({ document, onBack }: Props) {
                       </div>
 
                       <div className="ws-layout-group" style={{ marginTop: 8 }}>
-                        <span className="ws-layout-label">AI Vision (Baca Pola Bersih)</span>
+                        <span className="ws-layout-label">AI Vision v2 (1:1 &amp; 4-Kuadran)</span>
+                        <div className="ws-layout-segmented" style={{ marginBottom: 4 }}>
+                          <button
+                            type="button"
+                            className={!aiIncludeColors ? "active" : ""}
+                            onClick={() => setAiIncludeColors(false)}
+                          >
+                            Hanya Garis
+                          </button>
+                          <button
+                            type="button"
+                            className={aiIncludeColors ? "active" : ""}
+                            onClick={() => setAiIncludeColors(true)}
+                          >
+                            + Warna Asli
+                          </button>
+                        </div>
                         <button
                           type="button"
                           className="ws-autogrid-btn"
@@ -5602,6 +5638,17 @@ export default function Workspace({ document, onBack }: Props) {
                   onClick={() => void handleExportFramedPng()}
                 >
                   {exportingPng ? "Membuat Bingkai..." : "Export PNG + Bingkai Pameran"}
+                </button>
+
+                <button
+                  type="button"
+                  className="ws-autogrid-btn"
+                  disabled={timelapseProgress !== null || objects.length === 0}
+                  onClick={() => void handleExportTimelapse()}
+                >
+                  {timelapseProgress !== null
+                    ? `Merekam Timelapse ${timelapseProgress}%...`
+                    : "▶ Export Video Timelapse (TikTok / Reels)"}
                 </button>
 
                 <button
