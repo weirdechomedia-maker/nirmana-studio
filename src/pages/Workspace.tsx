@@ -1586,7 +1586,7 @@ export default function Workspace({ document, onBack }: Props) {
     const magneticTol = snapEnabled
       ? Math.max(5.5, gridSpacingMm * 0.5)
       : 4.5;
-    const smartPt = findSmartSnapPoint(point, objects, magneticTol, width, height);
+    const smartPt = findSmartSnapPoint(point, objects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
     if (smartPt) return smartPt;
     if (!snapEnabled) {
       return {
@@ -1610,7 +1610,7 @@ export default function Workspace({ document, onBack }: Props) {
     const magneticTol = snapEnabled
       ? Math.max(6, gridSpacingMm * 0.55)
       : 4.8;
-    const smartEnd = findSmartSnapPoint(rawEnd, objects, magneticTol, width, height);
+    const smartEnd = findSmartSnapPoint(rawEnd, objects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
     if (smartEnd) return smartEnd;
     // Snap OFF → garis bebas (dengan clamp tepi kertas).
     if (!snapEnabled) {

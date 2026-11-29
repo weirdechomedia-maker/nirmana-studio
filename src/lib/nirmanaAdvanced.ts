@@ -297,11 +297,12 @@ export function findSmartSnapPoint(
   toleranceMm = 4.5,
   canvasWidth?: number,
   canvasHeight?: number,
+  gridSpacingMm = 0,
 ): Coordinate | null {
   let best: Coordinate | null = null;
   let bestDist = toleranceMm;
 
-  const check = (x: number, y: number, bonusTol = 0) => {
+  const checkPoint = (x: number, y: number, bonusTol = 0) => {
     const d = Math.hypot(raw.x - x, raw.y - y);
     if (d < bestDist + bonusTol && (best === null || d < bestDist)) {
       bestDist = d;
@@ -309,50 +310,163 @@ export function findSmartSnapPoint(
     }
   };
 
-  // 1. Prioritas tertinggi: 4 sudut kanvas, 4 titik tengah sisi, dan pusat kanvas (termasuk A4 210x297)
+  // 1. PRIORITAS 1: Titik jangkar eksak (sudut kanvas, pusat, ujung/titik tengah garis, perpotongan 2 garis solid)
   if (canvasWidth && canvasHeight) {
     const cx = canvasWidth / 2;
     const cy = canvasHeight / 2;
     const cornerBonus = Math.min(3.5, toleranceMm * 0.45);
-    check(0, 0, cornerBonus);
-    check(canvasWidth, 0, cornerBonus);
-    check(0, canvasHeight, cornerBonus);
-    check(canvasWidth, canvasHeight, cornerBonus);
-    check(cx, 0, cornerBonus * 0.6);
-    check(cx, canvasHeight, cornerBonus * 0.6);
-    check(0, cy, cornerBonus * 0.6);
-    check(canvasWidth, cy, cornerBonus * 0.6);
-    check(cx, cy, cornerBonus);
+    checkPoint(0, 0, cornerBonus);
+    checkPoint(canvasWidth, 0, cornerBonus);
+    checkPoint(0, canvasHeight, cornerBonus);
+    checkPoint(canvasWidth, canvasHeight, cornerBonus);
+    checkPoint(cx, 0, cornerBonus * 0.6);
+    checkPoint(cx, canvasHeight, cornerBonus * 0.6);
+    checkPoint(0, cy, cornerBonus * 0.6);
+    checkPoint(canvasWidth, cy, cornerBonus * 0.6);
+    checkPoint(cx, cy, cornerBonus);
   }
 
-  // 2. Ujung garis, titik tengah garis, sudut persegi, pusat lingkaran, dan simpul poligon yang ada
+  const lines: { x1: number; y1: number; x2: number; y2: number }[] = [];
+
   for (const obj of objects) {
     if (obj.type === "line") {
-      check(obj.x1, obj.y1);
-      check(obj.x2, obj.y2);
-      check((obj.x1 + obj.x2) / 2, (obj.y1 + obj.y2) / 2);
+      lines.push({ x1: obj.x1, y1: obj.y1, x2: obj.x2, y2: obj.y2 });
+      checkPoint(obj.x1, obj.y1);
+      checkPoint(obj.x2, obj.y2);
+      checkPoint((obj.x1 + obj.x2) / 2, (obj.y1 + obj.y2) / 2);
     } else if (obj.type === "arc") {
-      check(obj.x1, obj.y1);
-      check(obj.xm, obj.ym);
-      check(obj.x2, obj.y2);
+      checkPoint(obj.x1, obj.y1);
+      checkPoint(obj.xm, obj.ym);
+      checkPoint(obj.x2, obj.y2);
     } else if (obj.type === "rectangle") {
-      check(obj.x, obj.y);
-      check(obj.x + obj.width, obj.y);
-      check(obj.x, obj.y + obj.height);
-      check(obj.x + obj.width, obj.y + obj.height);
-      check(obj.x + obj.width / 2, obj.y + obj.height / 2);
+      const rx2 = obj.x + obj.width;
+      const ry2 = obj.y + obj.height;
+      checkPoint(obj.x, obj.y);
+      checkPoint(rx2, obj.y);
+      checkPoint(obj.x, ry2);
+      checkPoint(rx2, ry2);
+      checkPoint(obj.x + obj.width / 2, obj.y + obj.height / 2);
+      lines.push(
+        { x1: obj.x, y1: obj.y, x2: rx2, y2: obj.y },
+        { x1: rx2, y1: obj.y, x2: rx2, y2: ry2 },
+        { x1: rx2, y1: ry2, x2: obj.x, y2: ry2 },
+        { x1: obj.x, y1: ry2, x2: obj.x, y2: obj.y },
+      );
     } else if (obj.type === "point") {
-      check(obj.x, obj.y);
+      checkPoint(obj.x, obj.y);
     } else if (obj.type === "circle") {
-      check(obj.cx, obj.cy);
+      checkPoint(obj.cx, obj.cy);
     } else if (obj.type === "polygon") {
-      for (const p of obj.points) check(p.x, p.y);
+      const pts = obj.points;
+      for (let i = 0; i < pts.length; i++) {
+        checkPoint(pts[i].x, pts[i].y);
+        if (pts.length <= 40) {
+          const nxt = pts[(i + 1) % pts.length];
+          lines.push({ x1: pts[i].x, y1: pts[i].y, x2: nxt.x, y2: nxt.y });
+        }
+      }
+    }
+  }
+
+  // Perpotongan antara 2 garis solid yang bersilangan
+  if (lines.length >= 2 && lines.length <= 220) {
+    for (let i = 0; i < lines.length; i++) {
+      const a = lines[i];
+      for (let j = i + 1; j < lines.length; j++) {
+        const b = lines[j];
+        const denom = (a.x1 - a.x2) * (b.y1 - b.y2) - (a.y1 - a.y2) * (b.x1 - b.x2);
+        if (Math.abs(denom) < 1e-6) continue;
+        const t = ((a.x1 - b.x1) * (b.y1 - b.y2) - (a.y1 - b.y1) * (b.x1 - b.x2)) / denom;
+        const u = -((a.x1 - a.x2) * (a.y1 - b.y1) - (a.y1 - a.y2) * (a.x1 - b.x1)) / denom;
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+          const ix = a.x1 + t * (a.x2 - a.x1);
+          const iy = a.y1 + t * (a.y2 - a.y1);
+          checkPoint(ix, iy, 0.5);
+        }
+      }
     }
   }
 
   if (best) return best;
 
-  // 3. Magnet tepi kertas (mencegah garis sedikit berlebih/kurang di pinggir kanvas)
+  // 2. PRIORITAS 2: Magnet langsung ke BADAN GARIS SOLID (diutamakan di atas Base Grid!)
+  //    Jika grid aktif dan ada perpotongan baris/kolom grid pada garis solid tersebut, kunci tepat di titik potongnya.
+  const segTol = Math.max(4.0, toleranceMm * 0.9);
+  let bestSegPt: Coordinate | null = null;
+  let bestSegDist = segTol;
+
+  for (const seg of lines) {
+    const dx = seg.x2 - seg.x1;
+    const dy = seg.y2 - seg.y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((raw.x - seg.x1) * dx + (raw.y - seg.y1) * dy) / lenSq));
+    const px = seg.x1 + t * dx;
+    const py = seg.y1 + t * dy;
+    const d = Math.hypot(raw.x - px, raw.y - py);
+    if (d < bestSegDist) {
+      let chosenX = px;
+      let chosenY = py;
+      let chosenDist = d;
+
+      // Jika Base Grid aktif, cek apakah ada titik potong garis grid yang tepat jatuh di atas garis solid ini
+      if (gridSpacingMm > 0 && isFinite(gridSpacingMm)) {
+        let bestGridD = segTol * 0.95;
+        if (Math.abs(dy) > 1e-4) {
+          const gy = Math.round(py / gridSpacingMm) * gridSpacingMm;
+          const ty = (gy - seg.y1) / dy;
+          if (ty >= 0 && ty <= 1) {
+            const gx = seg.x1 + ty * dx;
+            const dg = Math.hypot(raw.x - gx, raw.y - gy);
+            if (dg < bestGridD) {
+              bestGridD = dg;
+              chosenX = gx;
+              chosenY = gy;
+              chosenDist = d;
+            }
+          }
+        }
+        if (Math.abs(dx) > 1e-4) {
+          const gx = Math.round(px / gridSpacingMm) * gridSpacingMm;
+          const tx = (gx - seg.x1) / dx;
+          if (tx >= 0 && tx <= 1) {
+            const gy = seg.y1 + tx * dy;
+            const dg = Math.hypot(raw.x - gx, raw.y - gy);
+            if (dg < bestGridD) {
+              chosenX = gx;
+              chosenY = gy;
+              chosenDist = d;
+            }
+          }
+        }
+      }
+
+      bestSegDist = chosenDist;
+      bestSegPt = {
+        x: Number(chosenX.toFixed(2)),
+        y: Number(chosenY.toFixed(2)),
+      };
+    }
+  }
+
+  // Cek juga tepi keliling lingkaran solid
+  for (const obj of objects) {
+    if (obj.type !== "circle" || obj.radius <= 0) continue;
+    const dc = Math.hypot(raw.x - obj.cx, raw.y - obj.cy);
+    if (dc < 1e-4) continue;
+    const rimDist = Math.abs(dc - obj.radius);
+    if (rimDist < bestSegDist) {
+      bestSegDist = rimDist;
+      bestSegPt = {
+        x: Number((obj.cx + ((raw.x - obj.cx) / dc) * obj.radius).toFixed(2)),
+        y: Number((obj.cy + ((raw.y - obj.cy) / dc) * obj.radius).toFixed(2)),
+      };
+    }
+  }
+
+  if (bestSegPt) return bestSegPt;
+
+  // 3. PRIORITAS 3: Magnet tepi kertas (mencegah garis sedikit berlebih/kurang di pinggir kanvas)
   if (canvasWidth && canvasHeight) {
     const edgeTol = 2.4;
     let sx = raw.x;
