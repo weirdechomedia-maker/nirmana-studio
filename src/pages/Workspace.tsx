@@ -1581,25 +1581,44 @@ export default function Workspace({ document, onBack }: Props) {
   // Stage 3.2 — Snap kondisional: OFF → bebas (tidak ada pembulatan tersembunyi),
   // ON → kelipatan gridSpacing (dalam mm) dengan clamp batas dokumen.
   function snapToGrid(point: Coordinate): Coordinate {
-    if (!snapEnabled) return point;
-    const smartPt = findSmartSnapPoint(point, objects, Math.max(2.8, gridSpacingMm * 0.35));
+    // Magnet sudut kanvas (termasuk pojok bawah A4 297mm), pusat kanvas, & ujung objek selalu aktif
+    // baik saat Snap to Grid ON maupun OFF agar garis sudut-ke-sudut presisi tanpa berlebih/kurang.
+    const magneticTol = snapEnabled
+      ? Math.max(5.5, gridSpacingMm * 0.5)
+      : 4.5;
+    const smartPt = findSmartSnapPoint(point, objects, magneticTol, width, height);
     if (smartPt) return smartPt;
+    if (!snapEnabled) {
+      return {
+        x: clamp(point.x, 0, width),
+        y: clamp(point.y, 0, height),
+      };
+    }
     const sp = gridSpacingMm;
     if (!(sp > 0) || !isFinite(sp)) return point;
-    const maxX = Math.floor(width / sp) * sp;
-    const maxY = Math.floor(height / sp) * sp;
-    return {
-      x: clamp(Math.round(point.x / sp) * sp, 0, maxX),
-      y: clamp(Math.round(point.y / sp) * sp, 0, maxY),
-    };
+    const snappedX = Math.abs(point.x - width) <= sp * 0.45 ? width : clamp(Math.round(point.x / sp) * sp, 0, width);
+    const snappedY = Math.abs(point.y - height) <= sp * 0.45 ? height : clamp(Math.round(point.y / sp) * sp, 0, height);
+    return { x: snappedX, y: snappedY };
   }
 
   function getOctilinearEnd(
     start: Coordinate,
     rawEnd: Coordinate,
   ): Coordinate {
-    // Snap OFF → garis sepenuhnya bebas (sudut & panjang tidak dibatasi).
-    if (!snapEnabled) return rawEnd;
+    // Prioritaskan magnet ke 4 sudut kanvas (memungkinkan diagonal sudut-ke-sudut A4 54.7°!),
+    // titik tengah sisi, pusat kanvas, atau ujung garis lain — baik saat Snap ON maupun OFF!
+    const magneticTol = snapEnabled
+      ? Math.max(6, gridSpacingMm * 0.55)
+      : 4.8;
+    const smartEnd = findSmartSnapPoint(rawEnd, objects, magneticTol, width, height);
+    if (smartEnd) return smartEnd;
+    // Snap OFF → garis bebas (dengan clamp tepi kertas).
+    if (!snapEnabled) {
+      return {
+        x: clamp(rawEnd.x, 0, width),
+        y: clamp(rawEnd.y, 0, height),
+      };
+    }
     const dx = rawEnd.x - start.x;
     const dy = rawEnd.y - start.y;
 

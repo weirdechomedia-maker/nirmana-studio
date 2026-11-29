@@ -294,23 +294,43 @@ export function generateRadialFanLines(
 export function findSmartSnapPoint(
   raw: Coordinate,
   objects: DocumentObject[],
-  toleranceMm = 3.5,
+  toleranceMm = 4.5,
+  canvasWidth?: number,
+  canvasHeight?: number,
 ): Coordinate | null {
   let best: Coordinate | null = null;
   let bestDist = toleranceMm;
 
-  const check = (x: number, y: number) => {
+  const check = (x: number, y: number, bonusTol = 0) => {
     const d = Math.hypot(raw.x - x, raw.y - y);
-    if (d < bestDist) {
+    if (d < bestDist + bonusTol && (best === null || d < bestDist)) {
       bestDist = d;
-      best = { x, y };
+      best = { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
     }
   };
 
+  // 1. Prioritas tertinggi: 4 sudut kanvas, 4 titik tengah sisi, dan pusat kanvas (termasuk A4 210x297)
+  if (canvasWidth && canvasHeight) {
+    const cx = canvasWidth / 2;
+    const cy = canvasHeight / 2;
+    const cornerBonus = Math.min(3.5, toleranceMm * 0.45);
+    check(0, 0, cornerBonus);
+    check(canvasWidth, 0, cornerBonus);
+    check(0, canvasHeight, cornerBonus);
+    check(canvasWidth, canvasHeight, cornerBonus);
+    check(cx, 0, cornerBonus * 0.6);
+    check(cx, canvasHeight, cornerBonus * 0.6);
+    check(0, cy, cornerBonus * 0.6);
+    check(canvasWidth, cy, cornerBonus * 0.6);
+    check(cx, cy, cornerBonus);
+  }
+
+  // 2. Ujung garis, titik tengah garis, sudut persegi, pusat lingkaran, dan simpul poligon yang ada
   for (const obj of objects) {
     if (obj.type === "line") {
       check(obj.x1, obj.y1);
       check(obj.x2, obj.y2);
+      check((obj.x1 + obj.x2) / 2, (obj.y1 + obj.y2) / 2);
     } else if (obj.type === "arc") {
       check(obj.x1, obj.y1);
       check(obj.xm, obj.ym);
@@ -320,6 +340,7 @@ export function findSmartSnapPoint(
       check(obj.x + obj.width, obj.y);
       check(obj.x, obj.y + obj.height);
       check(obj.x + obj.width, obj.y + obj.height);
+      check(obj.x + obj.width / 2, obj.y + obj.height / 2);
     } else if (obj.type === "point") {
       check(obj.x, obj.y);
     } else if (obj.type === "circle") {
@@ -328,7 +349,28 @@ export function findSmartSnapPoint(
       for (const p of obj.points) check(p.x, p.y);
     }
   }
-  return best;
+
+  if (best) return best;
+
+  // 3. Magnet tepi kertas (mencegah garis sedikit berlebih/kurang di pinggir kanvas)
+  if (canvasWidth && canvasHeight) {
+    const edgeTol = 2.4;
+    let sx = raw.x;
+    let sy = raw.y;
+    let snappedEdge = false;
+    if (Math.abs(raw.x) <= edgeTol) { sx = 0; snappedEdge = true; }
+    else if (Math.abs(raw.x - canvasWidth) <= edgeTol) { sx = canvasWidth; snappedEdge = true; }
+    if (Math.abs(raw.y) <= edgeTol) { sy = 0; snappedEdge = true; }
+    else if (Math.abs(raw.y - canvasHeight) <= edgeTol) { sy = canvasHeight; snappedEdge = true; }
+    if (snappedEdge) {
+      return {
+        x: Math.max(0, Math.min(canvasWidth, Number(sx.toFixed(2)))),
+        y: Math.max(0, Math.min(canvasHeight, Number(sy.toFixed(2)))),
+      };
+    }
+  }
+
+  return null;
 }
 
 export interface AlignmentGuides {
