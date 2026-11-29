@@ -4113,7 +4113,7 @@ export default function Workspace({ document, onBack }: Props) {
               </button>
               {mirrorMode !== "off" && (
                 <span className="ws-mirror-badge">
-                  MIRROR {mirrorMode === "quad" ? "¼" : mirrorMode === "radial8" ? "8×" : mirrorMode === "horizontal" ? "H" : "V"}
+                  MIRROR {mirrorMode === "quad" ? "¼" : mirrorMode === "radial8" ? "8×" : mirrorMode === "horizontal" ? "H" : mirrorMode === "vertical" ? "V" : mirrorMode === "diag-main" ? "╲" : mirrorMode === "diag-anti" ? "╱" : "✕"}
                 </span>
               )}
             </div>
@@ -4223,7 +4223,58 @@ export default function Workspace({ document, onBack }: Props) {
             {panelCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
           </button>
 
-          <div className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""}`} ref={canvasAreaRef} onClick={(e) => { if (e.target === e.currentTarget) { if (activeRightDrawer !== null) setActiveRightDrawer(null); if (showHistory) setShowHistory(false); } }} onTouchStart={handleTouchStartArea} onTouchMove={handleTouchMoveArea} onTouchEnd={handleTouchEndArea} onTouchCancel={handleTouchEndArea}>
+          <div
+            className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""} ${activeTool === "hand" ? (isPanning ? "is-hand-tool is-panning" : "is-hand-tool") : ""} ${zoomMode === "manual" ? "is-zoomed" : ""}`}
+            ref={canvasAreaRef}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                if (activeRightDrawer !== null) setActiveRightDrawer(null);
+                if (showHistory) setShowHistory(false);
+              }
+            }}
+            onPointerDown={(e) => {
+              if (activeTool !== "hand") return;
+              const area = canvasAreaRef.current;
+              if (!area) return;
+              e.preventDefault();
+              try { area.setPointerCapture(e.pointerId); } catch {}
+              panStateRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: area.scrollLeft,
+                scrollTop: area.scrollTop,
+              };
+              setIsPanning(true);
+            }}
+            onPointerMove={(e) => {
+              if (activeTool !== "hand" || !panStateRef.current) return;
+              const area = canvasAreaRef.current;
+              if (!area) return;
+              e.preventDefault();
+              const dx = e.clientX - panStateRef.current.startX;
+              const dy = e.clientY - panStateRef.current.startY;
+              area.scrollLeft = panStateRef.current.scrollLeft - dx;
+              area.scrollTop = panStateRef.current.scrollTop - dy;
+            }}
+            onPointerUp={(e) => {
+              if (panStateRef.current) {
+                try { canvasAreaRef.current?.releasePointerCapture(e.pointerId); } catch {}
+                panStateRef.current = null;
+                setIsPanning(false);
+              }
+            }}
+            onPointerCancel={() => {
+              if (panStateRef.current) {
+                panStateRef.current = null;
+                setIsPanning(false);
+              }
+            }}
+            onTouchStart={handleTouchStartArea}
+            onTouchMove={handleTouchMoveArea}
+            onTouchEnd={handleTouchEndArea}
+            onTouchCancel={handleTouchEndArea}
+          >
             <div
               ref={frameRef}
               className="ws-paper-frame"
@@ -4388,6 +4439,30 @@ export default function Workspace({ document, onBack }: Props) {
                         strokeWidth="0.45"
                         strokeDasharray="3 2"
                         opacity="0.75"
+                      />
+                    )}
+                    {(mirrorMode === "diag-main" || mirrorMode === "diag-x") && (
+                      <line
+                        x1={0}
+                        y1={0}
+                        x2={width}
+                        y2={height}
+                        stroke="#38bdf8"
+                        strokeWidth="0.45"
+                        strokeDasharray="3 2"
+                        opacity="0.8"
+                      />
+                    )}
+                    {(mirrorMode === "diag-anti" || mirrorMode === "diag-x") && (
+                      <line
+                        x1={width}
+                        y1={0}
+                        x2={0}
+                        y2={height}
+                        stroke="#38bdf8"
+                        strokeWidth="0.45"
+                        strokeDasharray="3 2"
+                        opacity="0.8"
                       />
                     )}
                     {mirrorMode === "radial8" && (
@@ -5455,7 +5530,7 @@ export default function Workspace({ document, onBack }: Props) {
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
                     <span>Live Mirror (Simetri Langsung)</span>
-                    <strong>{mirrorMode === "off" ? "Off" : mirrorMode === "quad" ? "¼ Kuadran" : mirrorMode === "radial8" ? "8× Mandala" : mirrorMode === "horizontal" ? "½ H" : "½ V"}</strong>
+                    <strong>{mirrorMode === "off" ? "Off" : mirrorMode === "quad" ? "¼ Kuadran" : mirrorMode === "radial8" ? "8× Mandala" : mirrorMode === "horizontal" ? "½ H" : mirrorMode === "vertical" ? "½ V" : mirrorMode === "diag-main" ? "╲ Diagonal" : mirrorMode === "diag-anti" ? "╱ Diagonal" : "✕ Silang X"}</strong>
                   </div>
                   <div className="ws-mirror-grid">
                     {([
@@ -5463,6 +5538,9 @@ export default function Workspace({ document, onBack }: Props) {
                       { id: "horizontal", label: "½ Kiri-Kanan" },
                       { id: "vertical", label: "½ Atas-Bawah" },
                       { id: "quad", label: "¼ Kuadran" },
+                      { id: "diag-main", label: "╲ Diagonal" },
+                      { id: "diag-anti", label: "╱ Diagonal" },
+                      { id: "diag-x", label: "✕ Silang X" },
                       { id: "radial8", label: "⅛ Radial 8×" },
                     ] as const).map((m) => (
                       <button

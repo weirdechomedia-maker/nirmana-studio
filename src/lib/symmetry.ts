@@ -1,6 +1,6 @@
 import type { DocumentObject, PolygonPoint } from "../types/document";
 
-export type MirrorMode = "off" | "horizontal" | "vertical" | "quad" | "radial8";
+export type MirrorMode = "off" | "horizontal" | "vertical" | "quad" | "diag-main" | "diag-anti" | "diag-x" | "radial8";
 export type RepeatPatternMode = "radial" | "linear" | "spin";
 
 type PointTransform = (p: PolygonPoint) => PolygonPoint;
@@ -17,6 +17,24 @@ function mirrorHV(cx: number, cy: number): PointTransform {
   return (p) => ({
     x: Number((2 * cx - p.x).toFixed(3)),
     y: Number((2 * cy - p.y).toFixed(3)),
+  });
+}
+
+function mirrorDiagMain(width: number, height: number): PointTransform {
+  const safeW = width > 0 ? width : 1;
+  const safeH = height > 0 ? height : 1;
+  return (p) => ({
+    x: Number(((p.y / safeH) * safeW).toFixed(3)),
+    y: Number(((p.x / safeW) * safeH).toFixed(3)),
+  });
+}
+
+function mirrorDiagAnti(width: number, height: number): PointTransform {
+  const safeW = width > 0 ? width : 1;
+  const safeH = height > 0 ? height : 1;
+  return (p) => ({
+    x: Number(((1 - p.y / safeH) * safeW).toFixed(3)),
+    y: Number(((1 - p.x / safeW) * safeH).toFixed(3)),
   });
 }
 
@@ -56,6 +74,19 @@ function getMirrorTransforms(
     return [
       { fn: mirrorH(cx), rotDelta: 0, isReflection: true },
       { fn: mirrorV(cy), rotDelta: 0, isReflection: true },
+      { fn: mirrorHV(cx, cy), rotDelta: 180, isReflection: false },
+    ];
+  }
+  if (mode === "diag-main") {
+    return [{ fn: mirrorDiagMain(width, height), rotDelta: 90, isReflection: true }];
+  }
+  if (mode === "diag-anti") {
+    return [{ fn: mirrorDiagAnti(width, height), rotDelta: 270, isReflection: true }];
+  }
+  if (mode === "diag-x") {
+    return [
+      { fn: mirrorDiagMain(width, height), rotDelta: 90, isReflection: true },
+      { fn: mirrorDiagAnti(width, height), rotDelta: 270, isReflection: true },
       { fn: mirrorHV(cx, cy), rotDelta: 180, isReflection: false },
     ];
   }

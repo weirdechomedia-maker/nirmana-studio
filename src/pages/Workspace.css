@@ -1656,3 +1656,22 @@
   max-width: 72%;
   color: #cbd5e1;
 }
+
+/* v36.4: Smooth Hand Tool Panning & Generous Zoomed Pasteboard Padding */
+.ws-paper.pan-mode {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ws-paper.pan-mode.is-panning,
+.ws-canvas-area.is-hand-tool.is-panning {
+  cursor: grabbing;
+}
+.ws-canvas-area.is-hand-tool {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ws-canvas-area.is-zoomed {
+  padding: 120px 100px 160px 100px !important;
+}
