@@ -1,6 +1,6 @@
 import type { DocumentObject, PolygonPoint } from "../types/document";
 
-export type MirrorMode = "off" | "horizontal" | "vertical" | "quad" | "diag-main" | "diag-anti" | "diag-x" | "radial8";
+export type MirrorMode = "off" | "horizontal" | "vertical" | "quad" | "diag-main" | "diag-anti" | "diag-x" | "radial8" | "repeat-h" | "repeat-v" | "repeat-quad" | "rot-2" | "rot-4";
 export type RepeatPatternMode = "radial" | "linear" | "spin";
 
 type PointTransform = (p: PolygonPoint) => PolygonPoint;
@@ -35,6 +35,27 @@ function mirrorDiagAnti(width: number, height: number): PointTransform {
   return (p) => ({
     x: Number(((1 - p.y / safeH) * safeW).toFixed(3)),
     y: Number(((1 - p.x / safeW) * safeH).toFixed(3)),
+  });
+}
+
+function shiftHalfX(cx: number): PointTransform {
+  return (p) => ({
+    x: Number((p.x < cx ? p.x + cx : p.x - cx).toFixed(3)),
+    y: p.y,
+  });
+}
+
+function shiftHalfY(cy: number): PointTransform {
+  return (p) => ({
+    x: p.x,
+    y: Number((p.y < cy ? p.y + cy : p.y - cy).toFixed(3)),
+  });
+}
+
+function shiftHalfXY(cx: number, cy: number): PointTransform {
+  return (p) => ({
+    x: Number((p.x < cx ? p.x + cx : p.x - cx).toFixed(3)),
+    y: Number((p.y < cy ? p.y + cy : p.y - cy).toFixed(3)),
   });
 }
 
@@ -100,6 +121,29 @@ function getMirrorTransforms(
       { fn: compose(rotateAround(cx, cy, 180), mh), rotDelta: 180, isReflection: true },
       { fn: rotateAround(cx, cy, 270), rotDelta: 270, isReflection: false },
       { fn: compose(rotateAround(cx, cy, 270), mh), rotDelta: 270, isReflection: true },
+    ];
+  }
+  if (mode === "repeat-h") {
+    return [{ fn: shiftHalfX(cx), rotDelta: 0, isReflection: false }];
+  }
+  if (mode === "repeat-v") {
+    return [{ fn: shiftHalfY(cy), rotDelta: 0, isReflection: false }];
+  }
+  if (mode === "repeat-quad") {
+    return [
+      { fn: shiftHalfX(cx), rotDelta: 0, isReflection: false },
+      { fn: shiftHalfY(cy), rotDelta: 0, isReflection: false },
+      { fn: shiftHalfXY(cx, cy), rotDelta: 0, isReflection: false },
+    ];
+  }
+  if (mode === "rot-2") {
+    return [{ fn: rotateAround(cx, cy, 180), rotDelta: 180, isReflection: false }];
+  }
+  if (mode === "rot-4") {
+    return [
+      { fn: rotateAround(cx, cy, 90), rotDelta: 90, isReflection: false },
+      { fn: rotateAround(cx, cy, 180), rotDelta: 180, isReflection: false },
+      { fn: rotateAround(cx, cy, 270), rotDelta: 270, isReflection: false },
     ];
   }
   return [];

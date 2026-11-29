@@ -90,6 +90,11 @@ import {
   type AutoGridMode,
 } from "../lib/autoGridGenerator";
 import {
+  extendLineToBoundaries,
+  generateProportionalRepeat,
+  type ProportionalRepeatMode,
+} from "../lib/creativeTools";
+import {
   pushHistoryEntry,
   safeRunRegionFill,
   shouldWarnBeforeUnload,
@@ -695,6 +700,13 @@ export default function Workspace({ document, onBack }: Props) {
   const [layoutMargin, setLayoutMargin] = useState<number>(15);
   const [mirrorMode, setMirrorMode] = useState<MirrorMode>("off");
   const [repeatCount, setRepeatCount] = useState<number>(8);
+  const [autoExtendLine, setAutoExtendLine] = useState<boolean>(false);
+  const [propRepeatMode, setPropRepeatMode] = useState<ProportionalRepeatMode>("grid");
+  const [propRepeatCols, setPropRepeatCols] = useState<number>(3);
+  const [propRepeatRows, setPropRepeatRows] = useState<number>(3);
+  const [propRepeatGap, setPropRepeatGap] = useState<number>(0);
+  const [propRepeatSteps, setPropRepeatSteps] = useState<number>(6);
+  const [propRepeatScalePct, setPropRepeatScalePct] = useState<number>(85);
   const [canvasBackdrop, setCanvasBackdrop] = useState<"dark" | "light">(() => {
     try {
       return window.localStorage.getItem("nirmana-canvas-backdrop") === "light"
@@ -2631,17 +2643,20 @@ export default function Workspace({ document, onBack }: Props) {
     if (activeTool === "line" && lineStart) {
       const end = getOctilinearEnd(lineStart, getRawCoordinate(event));
 
-      // Panjang minimal garis: Snap ON = gridSpacing; OFF = 0.5 mm.
-      const minLineLen = snapEnabled ? gridSpacingMm : 0.5;
+      // Panjang minimal garis: saat Auto-Extend aktif cukup tarikan pendek >= 2 mm untuk tentukan arah!
+      const minLineLen = autoExtendLine ? 2 : snapEnabled ? gridSpacingMm : 0.5;
       if (Math.hypot(end.x - lineStart.x, end.y - lineStart.y) >= minLineLen) {
+        const seg = autoExtendLine
+          ? extendLineToBoundaries(lineStart, end, objects, width, height)
+          : { x1: lineStart.x, y1: lineStart.y, x2: end.x, y2: end.y };
         const line: DocumentObject = {
           id: generateUuid(),
           type: "line",
           layerId: activeLayerId,
-          x1: lineStart.x,
-          y1: lineStart.y,
-          x2: end.x,
-          y2: end.y,
+          x1: seg.x1,
+          y1: seg.y1,
+          x2: seg.x2,
+          y2: seg.y2,
           stroke: activeStroke === "none" ? "#202820" : activeStroke,
           strokeWidth: activeStrokeWidth,
           opacity: activeOpacity,
@@ -2649,7 +2664,8 @@ export default function Workspace({ document, onBack }: Props) {
         };
 
         const mirroredLines = expandObjectWithMirror(line, mirrorMode, width, height, generateUuid);
-        commitObjects([...objects, ...mirroredLines], mirroredLines.length > 1 ? `Line dibuat (${mirroredLines.length}× Mirror)` : "Line dibuat");
+        const baseLabel = autoExtendLine ? "Garis Auto-Extend" : "Line dibuat";
+        commitObjects([...objects, ...mirroredLines], mirroredLines.length > 1 ? `${baseLabel} (${mirroredLines.length}× Mirror)` : baseLabel);
         selectOnly(line.id);
       }
 
@@ -2854,6 +2870,28 @@ export default function Workspace({ document, onBack }: Props) {
     const next = applyOpArtDistortion(objects, targetIds, mode, 0.72, width, height);
     const label = mode === "bulge" ? "Distorsi Cembung (Bulge)" : mode === "pinch" ? "Distorsi Cekung (Pinch)" : "Distorsi Pusaran (Swirl)";
     commitObjects(next, label);
+  }
+
+  function handleProportionalRepeat() {
+    if (selectedObjects.length === 0) return;
+    const generated = generateProportionalRepeat(selectedObjects, {
+      mode: propRepeatMode,
+      cols: propRepeatCols,
+      rows: propRepeatRows,
+      gapMm: propRepeatGap,
+      steps: propRepeatSteps,
+      scalePercent: propRepeatScalePct,
+      canvasWidth: width,
+      canvasHeight: height,
+      genId: generateUuid,
+    });
+    if (generated.length === 0) return;
+    const labelMap: Record<ProportionalRepeatMode, string> = {
+      grid: `Duplikasi Grid ${propRepeatCols}×${propRepeatRows}`,
+      "step-scale": `Duplikasi Skala ${propRepeatScalePct}% (${propRepeatSteps}×)`,
+      radial: `Duplikasi Putar (${propRepeatSteps}×)`,
+    };
+    commitObjects([...objects, ...generated], `${labelMap[propRepeatMode]} (+${generated.length} obj)`);
   }
 
   function handleAutoTilePattern() {
@@ -4175,9 +4213,31 @@ export default function Workspace({ document, onBack }: Props) {
                       ? "Isometrik"
                       : `Radial ${radialSpokes}`}
               </button>
+              {activeTool === "line" && (
+                <button
+                  type="button"
+                  className="ws-grid-style-btn"
+                  style={autoExtendLine ? { borderColor: "#8bbd45", color: "#d8f36a", background: "rgba(139,189,69,0.16)" } : undefined}
+                  title="Perpanjang otomatis ujung-ke-ujung garis solid / tepi kertas"
+                  onClick={() => setAutoExtendLine((v) => !v)}
+                >
+                  {autoExtendLine ? "Auto-Extend ON" : "Auto-Extend"}
+                </button>
+              )}
               {mirrorMode !== "off" && (
                 <span className="ws-mirror-badge">
-                  MIRROR {mirrorMode === "quad" ? "¼" : mirrorMode === "radial8" ? "8×" : mirrorMode === "horizontal" ? "H" : mirrorMode === "vertical" ? "V" : mirrorMode === "diag-main" ? "╲" : mirrorMode === "diag-anti" ? "╱" : "✕"}
+                  {mirrorMode === "quad" ? "MIRROR ¼"
+                    : mirrorMode === "radial8" ? "MIRROR 8×"
+                    : mirrorMode === "horizontal" ? "MIRROR H"
+                    : mirrorMode === "vertical" ? "MIRROR V"
+                    : mirrorMode === "diag-main" ? "MIRROR ╲"
+                    : mirrorMode === "diag-anti" ? "MIRROR ╱"
+                    : mirrorMode === "diag-x" ? "MIRROR ✕"
+                    : mirrorMode === "repeat-h" ? "GESER ⇄"
+                    : mirrorMode === "repeat-v" ? "GESER ⇅"
+                    : mirrorMode === "repeat-quad" ? "GESER ⊞"
+                    : mirrorMode === "rot-2" ? "PUTAR 2×"
+                    : "PUTAR 4×"}
                 </span>
               )}
             </div>
@@ -4498,7 +4558,11 @@ export default function Workspace({ document, onBack }: Props) {
                   <g pointerEvents="none" className="ws-mirror-guides">
                     {(mirrorMode === "horizontal" ||
                       mirrorMode === "quad" ||
-                      mirrorMode === "radial8") && (
+                      mirrorMode === "radial8" ||
+                      mirrorMode === "repeat-h" ||
+                      mirrorMode === "repeat-quad" ||
+                      mirrorMode === "rot-2" ||
+                      mirrorMode === "rot-4") && (
                       <line
                         x1={width / 2}
                         y1={0}
@@ -4512,7 +4576,11 @@ export default function Workspace({ document, onBack }: Props) {
                     )}
                     {(mirrorMode === "vertical" ||
                       mirrorMode === "quad" ||
-                      mirrorMode === "radial8") && (
+                      mirrorMode === "radial8" ||
+                      mirrorMode === "repeat-v" ||
+                      mirrorMode === "repeat-quad" ||
+                      mirrorMode === "rot-2" ||
+                      mirrorMode === "rot-4") && (
                       <line
                         x1={0}
                         y1={height / 2}
@@ -5063,21 +5131,26 @@ export default function Workspace({ document, onBack }: Props) {
                   </g>
                 )}
 
-                {lineStart && linePreview && (
-                  <>
-                    <circle cx={lineStart.x} cy={lineStart.y} r="1.5" fill="#8bbd45" />
-                    <line
-                      x1={lineStart.x}
-                      y1={lineStart.y}
-                      x2={linePreview.x}
-                      y2={linePreview.y}
-                      stroke="#8bbd45"
-                      strokeWidth="0.7"
-                      strokeDasharray="2 1"
-                    />
-                    <circle cx={linePreview.x} cy={linePreview.y} r="1.2" fill="#8bbd45" />
-                  </>
-                )}
+                {lineStart && linePreview && (() => {
+                  const prevSeg = autoExtendLine && Math.hypot(linePreview.x - lineStart.x, linePreview.y - lineStart.y) >= 2
+                    ? extendLineToBoundaries(lineStart, linePreview, objects, width, height)
+                    : { x1: lineStart.x, y1: lineStart.y, x2: linePreview.x, y2: linePreview.y };
+                  return (
+                    <>
+                      <circle cx={prevSeg.x1} cy={prevSeg.y1} r="1.5" fill="#8bbd45" />
+                      <line
+                        x1={prevSeg.x1}
+                        y1={prevSeg.y1}
+                        x2={prevSeg.x2}
+                        y2={prevSeg.y2}
+                        stroke="#8bbd45"
+                        strokeWidth="0.7"
+                        strokeDasharray="2 1"
+                      />
+                      <circle cx={prevSeg.x2} cy={prevSeg.y2} r="1.2" fill="#8bbd45" />
+                    </>
+                  );
+                })()}
 
                 {activeTool === "arc" && arcStart && arcPreview && !arcEnd && (
                   <>
@@ -5613,7 +5686,21 @@ export default function Workspace({ document, onBack }: Props) {
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
                     <span>Live Mirror (Simetri Langsung)</span>
-                    <strong>{mirrorMode === "off" ? "Off" : mirrorMode === "quad" ? "¼ Kuadran" : mirrorMode === "radial8" ? "8× Mandala" : mirrorMode === "horizontal" ? "½ H" : mirrorMode === "vertical" ? "½ V" : mirrorMode === "diag-main" ? "╲ Diagonal" : mirrorMode === "diag-anti" ? "╱ Diagonal" : "✕ Silang X"}</strong>
+                    <strong>
+                      {mirrorMode === "off" ? "Off"
+                        : mirrorMode === "quad" ? "¼ Kuadran"
+                        : mirrorMode === "radial8" ? "8× Mandala"
+                        : mirrorMode === "horizontal" ? "½ H"
+                        : mirrorMode === "vertical" ? "½ V"
+                        : mirrorMode === "diag-main" ? "╲ Diagonal"
+                        : mirrorMode === "diag-anti" ? "╱ Diagonal"
+                        : mirrorMode === "diag-x" ? "✕ Silang X"
+                        : mirrorMode === "repeat-h" ? "⇄ Geser H"
+                        : mirrorMode === "repeat-v" ? "⇅ Geser V"
+                        : mirrorMode === "repeat-quad" ? "⊞ Geser ¼"
+                        : mirrorMode === "rot-2" ? "↻ Putar 2×"
+                        : "↻ Putar 4×"}
+                    </strong>
                   </div>
                   <div className="ws-mirror-grid">
                     {([
@@ -5625,6 +5712,11 @@ export default function Workspace({ document, onBack }: Props) {
                       { id: "diag-anti", label: "╱ Diagonal" },
                       { id: "diag-x", label: "✕ Silang X" },
                       { id: "radial8", label: "⅛ Radial 8×" },
+                      { id: "repeat-h", label: "⇄ Sama H" },
+                      { id: "repeat-v", label: "⇅ Sama V" },
+                      { id: "repeat-quad", label: "⊞ Sama ¼" },
+                      { id: "rot-2", label: "↻ Putar 2×" },
+                      { id: "rot-4", label: "↻ Putar 4×" },
                     ] as const).map((m) => (
                       <button
                         key={m.id}
@@ -5636,6 +5728,69 @@ export default function Workspace({ document, onBack }: Props) {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="ws-autogrid-box" style={{ marginBottom: 8 }}>
+                  <div className="ws-autogrid-header">
+                    <span>Duplikasi Pola Proporsional</span>
+                    <strong>{selectedObjects.length > 0 ? `${selectedObjects.length} terpilih` : "Pilih objek"}</strong>
+                  </div>
+                  <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                    {([
+                      { id: "grid", label: "Grid" },
+                      { id: "step-scale", label: "Skala 3D" },
+                      { id: "radial", label: "Putar" },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={propRepeatMode === m.id ? "active" : ""}
+                        onClick={() => setPropRepeatMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {propRepeatMode === "grid" ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 6 }}>
+                      <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                        <span>Kolom</span>
+                        <input type="number" min={1} max={20} value={propRepeatCols} onChange={(e) => setPropRepeatCols(clamp(Number(e.currentTarget.value) || 1, 1, 20))} />
+                      </label>
+                      <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                        <span>Baris</span>
+                        <input type="number" min={1} max={20} value={propRepeatRows} onChange={(e) => setPropRepeatRows(clamp(Number(e.currentTarget.value) || 1, 1, 20))} />
+                      </label>
+                      <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                        <span>Jarak</span>
+                        <input type="number" min={-50} max={100} value={propRepeatGap} onChange={(e) => setPropRepeatGap(clamp(Number(e.currentTarget.value) || 0, -50, 100))} />
+                      </label>
+                    </div>
+                  ) : propRepeatMode === "step-scale" ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
+                      <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                        <span>Jumlah ({propRepeatSteps}×)</span>
+                        <input type="number" min={1} max={24} value={propRepeatSteps} onChange={(e) => setPropRepeatSteps(clamp(Number(e.currentTarget.value) || 1, 1, 24))} />
+                      </label>
+                      <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
+                        <span>Skala ({propRepeatScalePct}%)</span>
+                        <input type="number" min={40} max={150} value={propRepeatScalePct} onChange={(e) => setPropRepeatScalePct(clamp(Number(e.currentTarget.value) || 85, 40, 150))} />
+                      </label>
+                    </div>
+                  ) : (
+                    <label className="ws-property ws-property-edit" style={{ marginBottom: 6 }}>
+                      <span>Jumlah Putar ({propRepeatSteps}×)</span>
+                      <input type="number" min={2} max={36} value={propRepeatSteps} onChange={(e) => setPropRepeatSteps(clamp(Number(e.currentTarget.value) || 8, 2, 36))} />
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    className="ws-autogrid-btn"
+                    disabled={selectedObjects.length === 0}
+                    onClick={handleProportionalRepeat}
+                  >
+                    + Duplikasi Pola Terpilih
+                  </button>
                 </div>
 
                 <div className="ws-layout-group">
