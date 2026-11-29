@@ -85,6 +85,11 @@ import {
 import { exportDocumentAsTimelapse } from "../lib/exportTimelapse";
 import ColorPalettePanel from "../components/ColorPalettePanel";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
+import {
+  pushHistoryEntry,
+  safeRunRegionFill,
+  shouldWarnBeforeUnload,
+} from "../lib/recoveryGuardrails";
 import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
 import {
   expandObjectWithMirror,
@@ -730,7 +735,12 @@ export default function Workspace({ document, onBack }: Props) {
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number } | null>(null);
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
-  const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "error">("saving");
+  const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "error">("saved");
+  const isDirtyRef = useRef<boolean>(false);
+  const saveStatusRef = useRef<"saving" | "saved" | "error">("saved");
+  const hasMountedAutosaveRef = useRef<boolean>(false);
+  const [fillNotice, setFillNotice] = useState<string | null>(null);
+  const fillNoticeTimerRef = useRef<number | null>(null);
   const [layers, setLayers] = useState<DocumentLayer[]>(() => {
     const initial = document.layers?.length
       ? document.layers.map((layer) => ({ ...layer }))
@@ -815,17 +825,32 @@ export default function Workspace({ document, onBack }: Props) {
 
   // Autosave mencakup perubahan gambar, Layer, Undo, dan Redo.
   useEffect(() => {
+    if (!hasMountedAutosaveRef.current) {
+      hasMountedAutosaveRef.current = true;
+      return;
+    }
+
     let cancelled = false;
+    isDirtyRef.current = true;
 
     const timer = window.setTimeout(async () => {
+      saveStatusRef.current = "saving";
       setSaveStatus("saving");
 
       try {
         await saveDocument(currentDocument);
-        if (!cancelled) setSaveStatus("saved");
+        if (!cancelled) {
+          isDirtyRef.current = false;
+          saveStatusRef.current = "saved";
+          setSaveStatus("saved");
+        }
       } catch (error) {
         console.error("Nirmana autosave gagal:", error);
-        if (!cancelled) setSaveStatus("error");
+        if (!cancelled) {
+          isDirtyRef.current = true;
+          saveStatusRef.current = "error";
+          setSaveStatus("error");
+        }
       }
     }, 700);
 
@@ -835,14 +860,56 @@ export default function Workspace({ document, onBack }: Props) {
     };
   }, [document, objects, layers, docPaperSize, docOrientation, docWidth, docHeight, canvasBackground, gridSpacing, gridUnit, snapEnabled]);
 
+  // Phase 2B: Peringatan browser sebelum tutup/refresh tab hanya jika ada perubahan belum tersimpan.
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (shouldWarnBeforeUnload(isDirtyRef.current, saveStatusRef.current)) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (fillNoticeTimerRef.current !== null) {
+        window.clearTimeout(fillNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  function clearFillNotice() {
+    if (fillNoticeTimerRef.current !== null) {
+      window.clearTimeout(fillNoticeTimerRef.current);
+      fillNoticeTimerRef.current = null;
+    }
+    setFillNotice(null);
+  }
+
+  function showFillNotice(message: string) {
+    if (fillNoticeTimerRef.current !== null) {
+      window.clearTimeout(fillNoticeTimerRef.current);
+      fillNoticeTimerRef.current = null;
+    }
+    setFillNotice(message);
+    fillNoticeTimerRef.current = window.setTimeout(() => {
+      setFillNotice(null);
+      fillNoticeTimerRef.current = null;
+    }, 2800);
+  }
+
   async function handleSave() {
+    saveStatusRef.current = "saving";
     setSaveStatus("saving");
 
     try {
       await saveDocument(currentDocument);
+      isDirtyRef.current = false;
+      saveStatusRef.current = "saved";
       setSaveStatus("saved");
     } catch (error) {
       console.error("Nirmana save gagal:", error);
+      isDirtyRef.current = true;
+      saveStatusRef.current = "error";
       setSaveStatus("error");
       window.alert("Dokumen gagal disimpan. Periksa penyimpanan browser.");
     }
@@ -895,13 +962,11 @@ export default function Workspace({ document, onBack }: Props) {
     label: string,
   ) {
     const entry = createHistoryEntry(label, nextObjects, nextLayers);
+    const updated = pushHistoryEntry(history, historyIndex, entry);
     setObjects(cloneObjects(nextObjects));
     setLayers(nextLayers.map((layer) => ({ ...layer })));
-    setHistory((current) => [
-      ...current.slice(0, historyIndex + 1),
-      entry,
-    ]);
-    setHistoryIndex((current) => current + 1);
+    setHistory(updated.history);
+    setHistoryIndex(updated.index);
   }
 
   function commitObjects(nextObjects: DocumentObject[], label: string) {
@@ -1894,12 +1959,16 @@ export default function Workspace({ document, onBack }: Props) {
                 ? `Kotak diisi warna (${targetRectIds.size}× Mirror)`
                 : "Kotak diisi warna",
           );
+          clearFillNotice();
           clearSelection();
           return;
         }
       }
 
-      const regionPoints = findEnclosedRegionAt(position, objects, layers);
+      const fillResult = safeRunRegionFill(() =>
+        findEnclosedRegionAt(position, objects, layers),
+      );
+      const regionPoints = fillResult.ok ? fillResult.points : null;
       if (!regionPoints || regionPoints.length < 3) {
         const directTarget = [...objects].reverse().find((obj) => {
           if (obj.layerId && !visibleLayerIds.has(obj.layerId)) return false;
@@ -1921,7 +1990,14 @@ export default function Workspace({ document, onBack }: Props) {
           }
           return false;
         });
-        if (!directTarget) return;
+        if (!directTarget) {
+          showFillNotice(
+            fillResult.reason === "error"
+              ? "Area Fill gagal diproses — coba ketuk ulang."
+              : "Area belum tertutup rapat — cek sambungan garis.",
+          );
+          return;
+        }
         const next = objects.map((obj) =>
           obj.id === directTarget.id
             ? { ...obj, fill: activeFill, opacity: activeOpacity }
@@ -1931,6 +2007,7 @@ export default function Workspace({ document, onBack }: Props) {
           next,
           activeFill === "none" ? "Isi bidang dihapus" : "Bidang diisi warna",
         );
+        clearFillNotice();
         clearSelection();
         return;
       }
@@ -1961,6 +2038,7 @@ export default function Workspace({ document, onBack }: Props) {
           );
           commitObjects(next, "Warna bidang diubah");
         }
+        clearFillNotice();
         clearSelection();
         return;
       }
@@ -1992,6 +2070,7 @@ export default function Workspace({ document, onBack }: Props) {
           ? `Bidang diisi warna (${mirroredFills.length}× Mirror)`
           : "Bidang diisi warna",
       );
+      clearFillNotice();
       clearSelection();
       return;
     }
@@ -3321,12 +3400,17 @@ export default function Workspace({ document, onBack }: Props) {
 
   async function handleWorkspaceBack() {
     try {
+      saveStatusRef.current = "saving";
       setSaveStatus("saving");
       await saveDocument(currentDocument);
+      isDirtyRef.current = false;
+      saveStatusRef.current = "saved";
       setSaveStatus("saved");
       onBack();
     } catch (error) {
       console.error("Gagal menyimpan sebelum keluar:", error);
+      isDirtyRef.current = true;
+      saveStatusRef.current = "error";
       setSaveStatus("error");
       const leave = window.confirm(
         "Penyimpanan terakhir gagal. Tetap keluar dari Workspace?"
@@ -3494,8 +3578,9 @@ export default function Workspace({ document, onBack }: Props) {
         nextObjects,
         nextLayers,
       );
-      setHistory((prev) => [...prev.slice(0, historyIndex + 1), entry]);
-      setHistoryIndex((prev) => prev + 1);
+      const updated = pushHistoryEntry(history, historyIndex, entry);
+      setHistory(updated.history);
+      setHistoryIndex(updated.index);
     } else {
       commitObjects(nextObjects, `Auto Grid ${size} mm (${newCells.length} kotak)`);
     }
@@ -3795,8 +3880,9 @@ export default function Workspace({ document, onBack }: Props) {
       nextObjects,
       nextLayers,
     );
-    setHistory((prev) => [...prev.slice(0, historyIndex + 1), entry]);
-    setHistoryIndex((prev) => prev + 1);
+    const updated = pushHistoryEntry(history, historyIndex, entry);
+    setHistory(updated.history);
+    setHistoryIndex(updated.index);
     clearSelection();
   }
 
@@ -5137,7 +5223,7 @@ export default function Workspace({ document, onBack }: Props) {
                           : activeTool === "point"
                             ? `Titik ${pointShape} ${pointSize} mm · ketuk 2× untuk ubah`
                             : activeTool === "fill"
-                              ? "Ketuk ruang tertutup untuk mengisi warna otomatis"
+                              ? fillNotice ?? "Ketuk ruang tertutup untuk mengisi warna otomatis"
                               : `${width} × ${height} mm · ${objects.length} objek`}
             </span>
             <span>{objects.length} obj · {activeTool.toUpperCase()}</span>

@@ -279,10 +279,76 @@ function pointToSegmentDist(p: PolygonPoint, s: Segment): number {
  * Menutup celah mikro (<= GAP_CLOSE_MM) pada ujung-ujung segmen terhadap ujung atau badan segmen lain
  * agar garis yang secara visual sudah menempel (tertutup tinta stroke) tidak pernah bocor saat Fill.
  */
+interface SegBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+const SPATIAL_GRID_CELL_MM = 14;
+const CELL_KEY_BIAS = 32768;
+const CELL_KEY_STRIDE = 65536;
+
+function spatialCellKey(cx: number, cy: number): number {
+  return (cx + CELL_KEY_BIAS) * CELL_KEY_STRIDE + (cy + CELL_KEY_BIAS);
+}
+
+/**
+ * Membangun indeks Spatial Grid seragam untuk daftar AABB segmen.
+ * Menjaga urutan indeks segmen (0..n-1) tetap naik di setiap sel agar hasil geometri
+ * 100% identik dengan pemindaian penuh O(N^2).
+ */
+function buildSegmentSpatialGrid(
+  boxes: readonly SegBox[],
+  cellSize = SPATIAL_GRID_CELL_MM,
+): Map<number, number[]> {
+  const grid = new Map<number, number[]>();
+  const inv = 1 / cellSize;
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    const minCx = Math.floor(b.minX * inv);
+    const maxCx = Math.floor(b.maxX * inv);
+    const minCy = Math.floor(b.minY * inv);
+    const maxCy = Math.floor(b.maxY * inv);
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const key = spatialCellKey(cx, cy);
+        let bucket = grid.get(key);
+        if (!bucket) {
+          bucket = [];
+          grid.set(key, bucket);
+        }
+        bucket.push(i);
+      }
+    }
+  }
+  return grid;
+}
+
+/**
+ * Menutup celah mikro (<= GAP_CLOSE_MM) pada ujung-ujung segmen terhadap ujung atau badan segmen lain
+ * agar garis yang secara visual sudah menempel (tertutup tinta stroke) tidak pernah bocor saat Fill.
+ * Menggunakan Spatial Grid untuk memangkas pencarian O(N^2) menjadi lokal ~O(N) dengan hasil identik.
+ */
 function healMicroGaps(segments: Segment[]): Segment[] {
   const healed = segments.map((s) => ({ ...s }));
   const n = healed.length;
-  // Pass 1: Snap ujung segmen yang hampir bertemu dengan ujung segmen lain
+  if (n < 2) return healed;
+
+  // Perluas AABB sebesar 2 * GAP_CLOSE_MM agar pergeseran ujung <= GAP_CLOSE_MM tetap berada di dalam sel terindeks.
+  const pad = GAP_CLOSE_MM * 2;
+  const boxes: SegBox[] = healed.map((s) => ({
+    minX: Math.min(s.x1, s.x2) - pad,
+    maxX: Math.max(s.x1, s.x2) + pad,
+    minY: Math.min(s.y1, s.y2) - pad,
+    maxY: Math.max(s.y1, s.y2) + pad,
+  }));
+
+  const cellSize = SPATIAL_GRID_CELL_MM;
+  const inv = 1 / cellSize;
+  const grid = buildSegmentSpatialGrid(boxes, cellSize);
+
   for (let i = 0; i < n; i++) {
     const a = healed[i];
     const endsA: [number, number][] = [
@@ -290,14 +356,18 @@ function healMicroGaps(segments: Segment[]): Segment[] {
       [a.x2, a.y2],
     ];
     for (let ea = 0; ea < 2; ea++) {
-      let [px, py] = endsA[ea];
+      const [px, py] = endsA[ea];
+      const bucket = grid.get(spatialCellKey(Math.floor(px * inv), Math.floor(py * inv)));
+      if (!bucket || bucket.length <= 1) continue;
+
       let bestDist = GAP_CLOSE_MM;
       let snapX = px;
       let snapY = py;
       let snapped = false;
 
-      // Cek ke ujung segmen lain dulu
-      for (let j = 0; j < n; j++) {
+      // Cek ke ujung segmen lain dulu (hanya kandidat dalam sel lokal)
+      for (let bi = 0; bi < bucket.length; bi++) {
+        const j = bucket[bi];
         if (i === j) continue;
         const b = healed[j];
         const d1 = Math.hypot(px - b.x1, py - b.y1);
@@ -318,7 +388,8 @@ function healMicroGaps(segments: Segment[]): Segment[] {
 
       // Jika belum menempel ke ujung lain, cek ke badan segmen lain (T-junction)
       if (!snapped) {
-        for (let j = 0; j < n; j++) {
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const j = bucket[bi];
           if (i === j) continue;
           const b = healed[j];
           const t = Math.max(0, Math.min(1, projectParam({ x: px, y: py }, b)));
@@ -356,89 +427,113 @@ export function findEnclosedRegionAt(
   const extracted = extractBoundarySegments(objects, layers);
   if (extracted.length < 3) return null;
   const rawSegments = healMicroGaps(extracted);
+  const segCount = rawSegments.length;
 
-  // 1. Precompute bounding boxes
-  const boxes = rawSegments.map((s) => ({
+  // 1. Precompute bounding boxes + Spatial Grid untuk penyaringan pasangan perpotongan
+  const boxes: SegBox[] = rawSegments.map((s) => ({
     minX: Math.min(s.x1, s.x2) - EPS,
     maxX: Math.max(s.x1, s.x2) + EPS,
     minY: Math.min(s.y1, s.y2) - EPS,
     maxY: Math.max(s.y1, s.y2) + EPS,
   }));
 
+  const cellSize = SPATIAL_GRID_CELL_MM;
+  const inv = 1 / cellSize;
+  const grid = buildSegmentSpatialGrid(boxes, cellSize);
+
   // Split parameter lists per segment
   const splits: number[][] = rawSegments.map(() => [0, 1]);
+  const seenStamp = new Int32Array(segCount);
 
-  for (let i = 0; i < rawSegments.length; i++) {
+  for (let i = 0; i < segCount; i++) {
     const a = rawSegments[i];
     const ba = boxes[i];
     const ax = a.x2 - a.x1;
     const ay = a.y2 - a.y1;
+    const lenA = Math.max(Math.hypot(ax, ay), 1e-6);
+    const tTol = EPS / lenA;
+    const stamp = i + 1;
 
-    for (let j = i + 1; j < rawSegments.length; j++) {
-      const bb = boxes[j];
-      if (
-        ba.maxX < bb.minX ||
-        bb.maxX < ba.minX ||
-        ba.maxY < bb.minY ||
-        bb.maxY < ba.minY
-      ) {
-        continue;
-      }
+    const minCx = Math.floor(ba.minX * inv);
+    const maxCx = Math.floor(ba.maxX * inv);
+    const minCy = Math.floor(ba.minY * inv);
+    const maxCy = Math.floor(ba.maxY * inv);
 
-      const b = rawSegments[j];
-      const bx = b.x2 - b.x1;
-      const by = b.y2 - b.y1;
-      const denom = ax * by - ay * bx;
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        const bucket = grid.get(spatialCellKey(cx, cy));
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const j = bucket[bi];
+          if (j <= i || seenStamp[j] === stamp) continue;
+          seenStamp[j] = stamp;
 
-      if (Math.abs(denom) > 1e-8) {
-        const dx = b.x1 - a.x1;
-        const dy = b.y1 - a.y1;
-        const t = (dx * by - dy * bx) / denom;
-        const u = (dx * ay - dy * ax) / denom;
-
-        const tTol = EPS / Math.max(Math.hypot(ax, ay), 1e-6);
-        const uTol = EPS / Math.max(Math.hypot(bx, by), 1e-6);
-
-        if (t >= -tTol && t <= 1 + tTol && u >= -uTol && u <= 1 + uTol) {
-          const tc = Math.max(0, Math.min(1, t));
-          const uc = Math.max(0, Math.min(1, u));
-          if (tc > 1e-5 && tc < 1 - 1e-5) splits[i].push(tc);
-          if (uc > 1e-5 && uc < 1 - 1e-5) splits[j].push(uc);
-        }
-      } else {
-        // Collinear / overlapping segments: split at each other's endpoints
-        const ptsB = [
-          { x: b.x1, y: b.y1 },
-          { x: b.x2, y: b.y2 },
-        ];
-        for (const p of ptsB) {
-          if (pointToSegmentDist(p, a) <= EPS) {
-            const t = projectParam(p, a);
-            if (t > 1e-5 && t < 1 - 1e-5) splits[i].push(t);
+          const bb = boxes[j];
+          if (
+            ba.maxX < bb.minX ||
+            bb.maxX < ba.minX ||
+            ba.maxY < bb.minY ||
+            bb.maxY < ba.minY
+          ) {
+            continue;
           }
-        }
-        const ptsA = [
-          { x: a.x1, y: a.y1 },
-          { x: a.x2, y: a.y2 },
-        ];
-        for (const p of ptsA) {
-          if (pointToSegmentDist(p, b) <= EPS) {
-            const u = projectParam(p, b);
-            if (u > 1e-5 && u < 1 - 1e-5) splits[j].push(u);
+
+          const b = rawSegments[j];
+          const bx = b.x2 - b.x1;
+          const by = b.y2 - b.y1;
+          const denom = ax * by - ay * bx;
+
+          if (Math.abs(denom) > 1e-8) {
+            const dx = b.x1 - a.x1;
+            const dy = b.y1 - a.y1;
+            const t = (dx * by - dy * bx) / denom;
+            const u = (dx * ay - dy * ax) / denom;
+            const uTol = EPS / Math.max(Math.hypot(bx, by), 1e-6);
+
+            if (t >= -tTol && t <= 1 + tTol && u >= -uTol && u <= 1 + uTol) {
+              const tc = Math.max(0, Math.min(1, t));
+              const uc = Math.max(0, Math.min(1, u));
+              if (tc > 1e-5 && tc < 1 - 1e-5) splits[i].push(tc);
+              if (uc > 1e-5 && uc < 1 - 1e-5) splits[j].push(uc);
+            }
+          } else {
+            // Collinear / overlapping segments: split at each other's endpoints
+            const ptsB = [
+              { x: b.x1, y: b.y1 },
+              { x: b.x2, y: b.y2 },
+            ];
+            for (const p of ptsB) {
+              if (pointToSegmentDist(p, a) <= EPS) {
+                const t = projectParam(p, a);
+                if (t > 1e-5 && t < 1 - 1e-5) splits[i].push(t);
+              }
+            }
+            const ptsA = [
+              { x: a.x1, y: a.y1 },
+              { x: a.x2, y: a.y2 },
+            ];
+            for (const p of ptsA) {
+              if (pointToSegmentDist(p, b) <= EPS) {
+                const u = projectParam(p, b);
+                if (u > 1e-5 && u < 1 - 1e-5) splits[j].push(u);
+              }
+            }
           }
         }
       }
     }
   }
 
-  // 2. Build snapped vertices & deduplicated atomic undirected edges
-  const vertexMap = new Map<string, number>();
+  // 2. Build snapped vertices & deduplicated atomic undirected edges (numeric keys, bebas alokasi string)
+  const vertexMap = new Map<number, number>();
   const vertices: PolygonPoint[] = [];
+  const VTX_BIAS = 1_000_000;
+  const VTX_STRIDE = 2_000_003;
 
   function getVertexId(x: number, y: number): number {
     const qx = Math.round(x * SNAP_SCALE);
     const qy = Math.round(y * SNAP_SCALE);
-    const key = `${qx},${qy}`;
+    const key = (qx + VTX_BIAS) * VTX_STRIDE + (qy + VTX_BIAS);
     const existing = vertexMap.get(key);
     if (existing !== undefined) return existing;
     const id = vertices.length;
@@ -447,22 +542,24 @@ export function findEnclosedRegionAt(
     return id;
   }
 
-  const edgeKeys = new Set<string>();
+  const edgeKeys = new Set<number>();
   const adj: number[][] = [];
+  const EDGE_STRIDE = 1_048_576; // aman hingga >1 juta vertex
 
   function addEdge(u: number, v: number) {
     if (u === v) return;
-    const lo = Math.min(u, v);
-    const hi = Math.max(u, v);
-    const key = `${lo}:${hi}`;
+    const lo = u < v ? u : v;
+    const hi = u < v ? v : u;
+    const key = lo * EDGE_STRIDE + hi;
     if (edgeKeys.has(key)) return;
     edgeKeys.add(key);
-    while (adj.length <= Math.max(u, v)) adj.push([]);
+    const maxNode = hi;
+    while (adj.length <= maxNode) adj.push([]);
     adj[u].push(v);
     adj[v].push(u);
   }
 
-  for (let i = 0; i < rawSegments.length; i++) {
+  for (let i = 0; i < segCount; i++) {
     const s = rawSegments[i];
     const ts = splits[i].sort((a, b) => a - b);
     const uniq: number[] = [ts[0]];
@@ -471,61 +568,92 @@ export function findEnclosedRegionAt(
         uniq.push(ts[k]);
       }
     }
+    const dx = s.x2 - s.x1;
+    const dy = s.y2 - s.y1;
     for (let k = 0; k < uniq.length - 1; k++) {
       const t0 = uniq[k];
       const t1 = uniq[k + 1];
-      const u = getVertexId(s.x1 + t0 * (s.x2 - s.x1), s.y1 + t0 * (s.y2 - s.y1));
-      const v = getVertexId(s.x1 + t1 * (s.x2 - s.x1), s.y1 + t1 * (s.y2 - s.y1));
+      const u = getVertexId(s.x1 + t0 * dx, s.y1 + t0 * dy);
+      const v = getVertexId(s.x1 + t1 * dx, s.y1 + t1 * dy);
       addEdge(u, v);
     }
   }
 
-  // Prune degree-1 dangling tails iteratively so they don't break face loops
-  // (We keep adj intact via a degree counter or just trace all half-edges;
-  // half-edge tracing naturally handles bridges, and pruning degree-1 simplifies cleanly.)
-  for (let u = 0; u < adj.length; u++) {
+  // Sort neighbors by angle & build compact half-edge offset table for O(1) Uint8Array visited tracking
+  const numNodes = adj.length;
+  const nodeOffsets = new Int32Array(numNodes + 1);
+  let totalHalfEdges = 0;
+  for (let u = 0; u < numNodes; u++) {
     const pu = vertices[u];
-    adj[u].sort((va, vb) => {
-      const pa = vertices[va];
-      const pb = vertices[vb];
-      return Math.atan2(pa.y - pu.y, pa.x - pu.x) - Math.atan2(pb.y - pu.y, pb.x - pu.x);
-    });
+    const nbs = adj[u];
+    if (nbs.length > 1) {
+      nbs.sort((va, vb) => {
+        const pa = vertices[va];
+        const pb = vertices[vb];
+        return Math.atan2(pa.y - pu.y, pa.x - pu.x) - Math.atan2(pb.y - pu.y, pb.x - pu.x);
+      });
+    }
+    nodeOffsets[u] = totalHalfEdges;
+    totalHalfEdges += nbs.length;
   }
+  nodeOffsets[numNodes] = totalHalfEdges;
 
-  // 3. Trace all minimal faces via directed half-edges
-  const visited = new Set<string>();
+  // 3. Trace all minimal faces via directed half-edges (Uint8Array visited + AABB fast reject)
+  const visited = new Uint8Array(totalHalfEdges);
   let bestFace: PolygonPoint[] | null = null;
   let bestArea = Infinity;
+  const maxSteps = totalHalfEdges + 4;
 
-  for (let u0 = 0; u0 < adj.length; u0++) {
-    for (const v0 of adj[u0]) {
-      const startKey = `${u0}->${v0}`;
-      if (visited.has(startKey)) continue;
+  for (let u0 = 0; u0 < numNodes; u0++) {
+    const startOff = nodeOffsets[u0];
+    const nbs0 = adj[u0];
+    for (let k0 = 0; k0 < nbs0.length; k0++) {
+      const startHe = startOff + k0;
+      if (visited[startHe] !== 0) continue;
 
       const faceIds: number[] = [];
       let u = u0;
-      let v = v0;
+      let heIdx = startHe;
+      let v = nbs0[k0];
       let steps = 0;
-      const maxSteps = edgeKeys.size * 2 + 4;
+      let fMinX = Infinity;
+      let fMaxX = -Infinity;
+      let fMinY = Infinity;
+      let fMaxY = -Infinity;
 
       while (steps < maxSteps) {
-        const key = `${u}->${v}`;
-        if (visited.has(key)) break;
-        visited.add(key);
+        if (visited[heIdx] !== 0) break;
+        visited[heIdx] = 1;
         faceIds.push(u);
+        const pu = vertices[u];
+        if (pu.x < fMinX) fMinX = pu.x;
+        if (pu.x > fMaxX) fMaxX = pu.x;
+        if (pu.y < fMinY) fMinY = pu.y;
+        if (pu.y > fMaxY) fMaxY = pu.y;
 
         const neighbors = adj[v];
         const backIdx = neighbors.indexOf(u);
         if (backIdx === -1) break;
         // Next clockwise-tightest turn in SVG coords (+y down)
-        const nextV = neighbors[(backIdx - 1 + neighbors.length) % neighbors.length];
+        const nextK = (backIdx - 1 + neighbors.length) % neighbors.length;
         u = v;
-        v = nextV;
+        heIdx = nodeOffsets[v] + nextK;
+        v = neighbors[nextK];
         steps++;
-        if (u === u0 && v === v0) break;
+        if (heIdx === startHe) break;
       }
 
-      if (faceIds.length < 3 || u !== u0 || v !== v0) continue;
+      if (faceIds.length < 3 || heIdx !== startHe) continue;
+
+      // Fast AABB reject sebelum alokasi poligon & pointInPolygon
+      if (
+        clickPoint.x < fMinX ||
+        clickPoint.x > fMaxX ||
+        clickPoint.y < fMinY ||
+        clickPoint.y > fMaxY
+      ) {
+        continue;
+      }
 
       const poly = faceIds.map((id) => vertices[id]);
       const signedArea = signedPolygonArea(poly);

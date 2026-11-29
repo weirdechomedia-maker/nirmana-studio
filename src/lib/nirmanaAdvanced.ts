@@ -291,14 +291,241 @@ export function generateRadialFanLines(
  * Smart Endpoint Snapping: mencari titik ujung / sudut objek terdekat agar garis & kurva
  * dapat menempel mulus pada objek yang sudah ada.
  */
-export function findSmartSnapPoint(
+interface IndexedSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+interface IndexedPoint {
+  x: number;
+  y: number;
+}
+
+interface IndexedCircle {
+  cx: number;
+  cy: number;
+  radius: number;
+}
+
+export interface SnapSpatialIndex {
+  readonly cellSize: number;
+  readonly objectCount: number;
+  readonly segments: readonly IndexedSegment[];
+  readonly points: readonly IndexedPoint[];
+  readonly circles: readonly IndexedCircle[];
+  readonly segGrid: ReadonlyMap<number, number[]>;
+  readonly ptGrid: ReadonlyMap<number, number[]>;
+  readonly circleGrid: ReadonlyMap<number, number[]>;
+}
+
+export interface SnapQueryStats {
+  candidateSegments: number;
+  candidatePoints: number;
+  intersectionChecks: number;
+  uniqueIntersections: number;
+  indexRebuilt: boolean;
+  indexBuildMs: number;
+  retrievalMs: number;
+  queryMs: number;
+}
+
+const SNAP_GRID_CELL_MM = 14;
+const SNAP_KEY_BIAS = 32768;
+const SNAP_KEY_STRIDE = 65536;
+
+function snapCellKey(cx: number, cy: number): number {
+  return (cx + SNAP_KEY_BIAS) * SNAP_KEY_STRIDE + (cy + SNAP_KEY_BIAS);
+}
+
+const snapIndexCache = new WeakMap<readonly DocumentObject[], SnapSpatialIndex>();
+
+function addToGrid(grid: Map<number, number[]>, key: number, idx: number) {
+  let bucket = grid.get(key);
+  if (!bucket) {
+    bucket = [];
+    grid.set(key, bucket);
+  }
+  bucket.push(idx);
+}
+
+function indexBox(
+  grid: Map<number, number[]>,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  invCell: number,
+  idx: number,
+) {
+  const minCx = Math.floor(minX * invCell);
+  const maxCx = Math.floor(maxX * invCell);
+  const minCy = Math.floor(minY * invCell);
+  const maxCy = Math.floor(maxY * invCell);
+  for (let cy = minCy; cy <= maxCy; cy++) {
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      addToGrid(grid, snapCellKey(cx, cy), idx);
+    }
+  }
+}
+
+/**
+ * Membangun Spatial Grid Index untuk semua titik jangkar, segmen garis solid, dan lingkaran.
+ * Di-cache otomatis per referensi array `objects` via WeakMap agar 60 FPS pointerMove tidak membangun ulang indeks.
+ */
+export function buildSnapSpatialIndex(
+  objects: readonly DocumentObject[],
+  cellSize = SNAP_GRID_CELL_MM,
+): SnapSpatialIndex {
+  const inv = 1 / cellSize;
+  const segments: IndexedSegment[] = [];
+  const points: IndexedPoint[] = [];
+  const circles: IndexedCircle[] = [];
+  const segGrid = new Map<number, number[]>();
+  const ptGrid = new Map<number, number[]>();
+  const circleGrid = new Map<number, number[]>();
+
+  const pushPoint = (x: number, y: number) => {
+    const idx = points.length;
+    points.push({ x, y });
+    addToGrid(ptGrid, snapCellKey(Math.floor(x * inv), Math.floor(y * inv)), idx);
+  };
+
+  const pushSeg = (x1: number, y1: number, x2: number, y2: number) => {
+    const minX = x1 < x2 ? x1 : x2;
+    const maxX = x1 > x2 ? x1 : x2;
+    const minY = y1 < y2 ? y1 : y2;
+    const maxY = y1 > y2 ? y1 : y2;
+    const idx = segments.length;
+    segments.push({ x1, y1, x2, y2, minX, maxX, minY, maxY });
+    indexBox(segGrid, minX, maxX, minY, maxY, inv, idx);
+  };
+
+  for (let oi = 0; oi < objects.length; oi++) {
+    const obj = objects[oi];
+    if (obj.type === "line") {
+      pushSeg(obj.x1, obj.y1, obj.x2, obj.y2);
+      pushPoint(obj.x1, obj.y1);
+      pushPoint(obj.x2, obj.y2);
+      pushPoint((obj.x1 + obj.x2) / 2, (obj.y1 + obj.y2) / 2);
+    } else if (obj.type === "arc") {
+      pushPoint(obj.x1, obj.y1);
+      pushPoint(obj.xm, obj.ym);
+      pushPoint(obj.x2, obj.y2);
+    } else if (obj.type === "rectangle") {
+      const rx2 = obj.x + obj.width;
+      const ry2 = obj.y + obj.height;
+      pushPoint(obj.x, obj.y);
+      pushPoint(rx2, obj.y);
+      pushPoint(obj.x, ry2);
+      pushPoint(rx2, ry2);
+      pushPoint(obj.x + obj.width / 2, obj.y + obj.height / 2);
+      pushSeg(obj.x, obj.y, rx2, obj.y);
+      pushSeg(rx2, obj.y, rx2, ry2);
+      pushSeg(rx2, ry2, obj.x, ry2);
+      pushSeg(obj.x, ry2, obj.x, obj.y);
+    } else if (obj.type === "point") {
+      pushPoint(obj.x, obj.y);
+    } else if (obj.type === "circle") {
+      pushPoint(obj.cx, obj.cy);
+      if (obj.radius > 0) {
+        const cIdx = circles.length;
+        circles.push({ cx: obj.cx, cy: obj.cy, radius: obj.radius });
+        indexBox(
+          circleGrid,
+          obj.cx - obj.radius,
+          obj.cx + obj.radius,
+          obj.cy - obj.radius,
+          obj.cy + obj.radius,
+          inv,
+          cIdx,
+        );
+      }
+    } else if (obj.type === "polygon") {
+      const pts = obj.points;
+      for (let i = 0; i < pts.length; i++) {
+        pushPoint(pts[i].x, pts[i].y);
+        if (pts.length <= 40) {
+          const nxt = pts[(i + 1) % pts.length];
+          pushSeg(pts[i].x, pts[i].y, nxt.x, nxt.y);
+        }
+      }
+    }
+  }
+
+  return {
+    cellSize,
+    objectCount: objects.length,
+    segments,
+    points,
+    circles,
+    segGrid,
+    ptGrid,
+    circleGrid,
+  };
+}
+
+function getOrBuildSnapIndex(
+  objects: readonly DocumentObject[],
+): { index: SnapSpatialIndex; rebuilt: boolean; buildMs: number } {
+  const cached = snapIndexCache.get(objects);
+  if (cached && cached.objectCount === objects.length) {
+    return { index: cached, rebuilt: false, buildMs: 0 };
+  }
+  const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+  const built = buildSnapSpatialIndex(objects);
+  const buildMs = typeof performance !== "undefined" ? performance.now() - t0 : 0;
+  snapIndexCache.set(objects, built);
+  return { index: built, rebuilt: true, buildMs };
+}
+
+function queryGridCandidates(
+  grid: ReadonlyMap<number, number[]>,
+  x: number,
+  y: number,
+  radius: number,
+  invCell: number,
+): number[] {
+  const minCx = Math.floor((x - radius) * invCell);
+  const maxCx = Math.floor((x + radius) * invCell);
+  const minCy = Math.floor((y - radius) * invCell);
+  const maxCy = Math.floor((y + radius) * invCell);
+
+  const seen = new Set<number>();
+  for (let cy = minCy; cy <= maxCy; cy++) {
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      const bucket = grid.get(snapCellKey(cx, cy));
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        seen.add(bucket[i]);
+      }
+    }
+  }
+  const result = Array.from(seen);
+  if (result.length > 1) result.sort((a, b) => a - b);
+  return result;
+}
+
+/**
+ * Varian findSmartSnapPoint dengan metrik diagnostik (untuk pengujian & benchmark).
+ */
+export function findSmartSnapPointWithStats(
   raw: Coordinate,
   objects: DocumentObject[],
   toleranceMm = 4.5,
   canvasWidth?: number,
   canvasHeight?: number,
   gridSpacingMm = 0,
-): Coordinate | null {
+): { point: Coordinate | null; stats: SnapQueryStats } {
+  const now = () => (typeof performance !== "undefined" ? performance.now() : 0);
+  const { index, rebuilt, buildMs } = getOrBuildSnapIndex(objects);
+  const tQueryStart = now();
+
   let best: Coordinate | null = null;
   let bestDist = toleranceMm;
 
@@ -310,7 +537,7 @@ export function findSmartSnapPoint(
     }
   };
 
-  // 1. PRIORITAS 1: Titik jangkar eksak (sudut kanvas, pusat, ujung/titik tengah garis, perpotongan 2 garis solid)
+  // 1. PRIORITAS 1: 9 titik jangkar kanvas (sudut, tengah sisi, pusat)
   if (canvasWidth && canvasHeight) {
     const cx = canvasWidth / 2;
     const cy = canvasHeight / 2;
@@ -326,54 +553,39 @@ export function findSmartSnapPoint(
     checkPoint(cx, cy, cornerBonus);
   }
 
-  const lines: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  const inv = 1 / index.cellSize;
+  const segTol = Math.max(4.0, toleranceMm * 0.9);
+  const segSearchRadius = Math.max(toleranceMm + 0.5, segTol);
 
-  for (const obj of objects) {
-    if (obj.type === "line") {
-      lines.push({ x1: obj.x1, y1: obj.y1, x2: obj.x2, y2: obj.y2 });
-      checkPoint(obj.x1, obj.y1);
-      checkPoint(obj.x2, obj.y2);
-      checkPoint((obj.x1 + obj.x2) / 2, (obj.y1 + obj.y2) / 2);
-    } else if (obj.type === "arc") {
-      checkPoint(obj.x1, obj.y1);
-      checkPoint(obj.xm, obj.ym);
-      checkPoint(obj.x2, obj.y2);
-    } else if (obj.type === "rectangle") {
-      const rx2 = obj.x + obj.width;
-      const ry2 = obj.y + obj.height;
-      checkPoint(obj.x, obj.y);
-      checkPoint(rx2, obj.y);
-      checkPoint(obj.x, ry2);
-      checkPoint(rx2, ry2);
-      checkPoint(obj.x + obj.width / 2, obj.y + obj.height / 2);
-      lines.push(
-        { x1: obj.x, y1: obj.y, x2: rx2, y2: obj.y },
-        { x1: rx2, y1: obj.y, x2: rx2, y2: ry2 },
-        { x1: rx2, y1: ry2, x2: obj.x, y2: ry2 },
-        { x1: obj.x, y1: ry2, x2: obj.x, y2: obj.y },
-      );
-    } else if (obj.type === "point") {
-      checkPoint(obj.x, obj.y);
-    } else if (obj.type === "circle") {
-      checkPoint(obj.cx, obj.cy);
-    } else if (obj.type === "polygon") {
-      const pts = obj.points;
-      for (let i = 0; i < pts.length; i++) {
-        checkPoint(pts[i].x, pts[i].y);
-        if (pts.length <= 40) {
-          const nxt = pts[(i + 1) % pts.length];
-          lines.push({ x1: pts[i].x, y1: pts[i].y, x2: nxt.x, y2: nxt.y });
-        }
-      }
-    }
+  const tRetStart = now();
+  const ptCandidates = queryGridCandidates(index.ptGrid, raw.x, raw.y, toleranceMm, inv);
+  const segCandidates = queryGridCandidates(index.segGrid, raw.x, raw.y, segSearchRadius, inv);
+  const retrievalMs = now() - tRetStart;
+
+  // Titik ujung, titik tengah, sudut, pusat objek dalam radius pencarian lokal
+  for (let i = 0; i < ptCandidates.length; i++) {
+    const pt = index.points[ptCandidates[i]];
+    checkPoint(pt.x, pt.y);
   }
 
-  // Perpotongan antara 2 garis solid yang bersilangan
-  if (lines.length >= 2 && lines.length <= 220) {
-    for (let i = 0; i < lines.length; i++) {
-      const a = lines[i];
-      for (let j = i + 1; j < lines.length; j++) {
-        const b = lines[j];
+  // Perpotongan 2 garis solid dalam radius lokal (TANPA batas 220 garis!)
+  let intersectionChecks = 0;
+  let uniqueIntersections = 0;
+  if (segCandidates.length >= 2) {
+    const seenIntersections = new Set<number>();
+    const IX_BIAS = 1_000_000;
+    const IX_STRIDE = 2_000_003;
+    const ixSearchR = toleranceMm + 0.5;
+
+    for (let i = 0; i < segCandidates.length; i++) {
+      const a = index.segments[segCandidates[i]];
+      for (let j = i + 1; j < segCandidates.length; j++) {
+        const b = index.segments[segCandidates[j]];
+        // Fast AABB reject antara 2 segmen kandidat
+        if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) {
+          continue;
+        }
+        intersectionChecks++;
         const denom = (a.x1 - a.x2) * (b.y1 - b.y2) - (a.y1 - a.y2) * (b.x1 - b.x2);
         if (Math.abs(denom) < 1e-6) continue;
         const t = ((a.x1 - b.x1) * (b.y1 - b.y2) - (a.y1 - b.y1) * (b.x1 - b.x2)) / denom;
@@ -381,21 +593,43 @@ export function findSmartSnapPoint(
         if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
           const ix = a.x1 + t * (a.x2 - a.x1);
           const iy = a.y1 + t * (a.y2 - a.y1);
+          if (Math.abs(raw.x - ix) > ixSearchR || Math.abs(raw.y - iy) > ixSearchR) {
+            continue;
+          }
+          const qx = Math.round(ix * 100);
+          const qy = Math.round(iy * 100);
+          const ixKey = (qx + IX_BIAS) * IX_STRIDE + (qy + IX_BIAS);
+          if (seenIntersections.has(ixKey)) continue;
+          seenIntersections.add(ixKey);
+          uniqueIntersections++;
           checkPoint(ix, iy, 0.5);
         }
       }
     }
   }
 
-  if (best) return best;
+  if (best) {
+    return {
+      point: best,
+      stats: {
+        candidateSegments: segCandidates.length,
+        candidatePoints: ptCandidates.length,
+        intersectionChecks,
+        uniqueIntersections,
+        indexRebuilt: rebuilt,
+        indexBuildMs: buildMs,
+        retrievalMs,
+        queryMs: now() - tQueryStart,
+      },
+    };
+  }
 
-  // 2. PRIORITAS 2: Magnet langsung ke BADAN GARIS SOLID (diutamakan di atas Base Grid!)
-  //    Jika grid aktif dan ada perpotongan baris/kolom grid pada garis solid tersebut, kunci tepat di titik potongnya.
-  const segTol = Math.max(4.0, toleranceMm * 0.9);
+  // 2. PRIORITAS 2: Magnet langsung ke BADAN GARIS SOLID (kandidat lokal Spatial Grid)
   let bestSegPt: Coordinate | null = null;
   let bestSegDist = segTol;
 
-  for (const seg of lines) {
+  for (let i = 0; i < segCandidates.length; i++) {
+    const seg = index.segments[segCandidates[i]];
     const dx = seg.x2 - seg.x1;
     const dy = seg.y2 - seg.y1;
     const lenSq = dx * dx + dy * dy;
@@ -409,7 +643,6 @@ export function findSmartSnapPoint(
       let chosenY = py;
       let chosenDist = d;
 
-      // Jika Base Grid aktif, cek apakah ada titik potong garis grid yang tepat jatuh di atas garis solid ini
       if (gridSpacingMm > 0 && isFinite(gridSpacingMm)) {
         let bestGridD = segTol * 0.95;
         if (Math.abs(dy) > 1e-4) {
@@ -449,24 +682,42 @@ export function findSmartSnapPoint(
     }
   }
 
-  // Cek juga tepi keliling lingkaran solid
-  for (const obj of objects) {
-    if (obj.type !== "circle" || obj.radius <= 0) continue;
-    const dc = Math.hypot(raw.x - obj.cx, raw.y - obj.cy);
-    if (dc < 1e-4) continue;
-    const rimDist = Math.abs(dc - obj.radius);
-    if (rimDist < bestSegDist) {
-      bestSegDist = rimDist;
-      bestSegPt = {
-        x: Number((obj.cx + ((raw.x - obj.cx) / dc) * obj.radius).toFixed(2)),
-        y: Number((obj.cy + ((raw.y - obj.cy) / dc) * obj.radius).toFixed(2)),
-      };
+  // Cek tepi keliling lingkaran solid dalam radius lokal
+  if (index.circles.length > 0) {
+    const circleCandidates = queryGridCandidates(index.circleGrid, raw.x, raw.y, segTol, inv);
+    for (let i = 0; i < circleCandidates.length; i++) {
+      const c = index.circles[circleCandidates[i]];
+      const dc = Math.hypot(raw.x - c.cx, raw.y - c.cy);
+      if (dc < 1e-4) continue;
+      const rimDist = Math.abs(dc - c.radius);
+      if (rimDist < bestSegDist) {
+        bestSegDist = rimDist;
+        bestSegPt = {
+          x: Number((c.cx + ((raw.x - c.cx) / dc) * c.radius).toFixed(2)),
+          y: Number((c.cy + ((raw.y - c.cy) / dc) * c.radius).toFixed(2)),
+        };
+      }
     }
   }
 
-  if (bestSegPt) return bestSegPt;
+  if (bestSegPt) {
+    return {
+      point: bestSegPt,
+      stats: {
+        candidateSegments: segCandidates.length,
+        candidatePoints: ptCandidates.length,
+        intersectionChecks,
+        uniqueIntersections,
+        indexRebuilt: rebuilt,
+        indexBuildMs: buildMs,
+        retrievalMs,
+        queryMs: now() - tQueryStart,
+      },
+    };
+  }
 
-  // 3. PRIORITAS 3: Magnet tepi kertas (mencegah garis sedikit berlebih/kurang di pinggir kanvas)
+  // 3. PRIORITAS 3: Magnet tepi kertas
+  let borderPt: Coordinate | null = null;
   if (canvasWidth && canvasHeight) {
     const edgeTol = 2.4;
     let sx = raw.x;
@@ -477,14 +728,47 @@ export function findSmartSnapPoint(
     if (Math.abs(raw.y) <= edgeTol) { sy = 0; snappedEdge = true; }
     else if (Math.abs(raw.y - canvasHeight) <= edgeTol) { sy = canvasHeight; snappedEdge = true; }
     if (snappedEdge) {
-      return {
+      borderPt = {
         x: Math.max(0, Math.min(canvasWidth, Number(sx.toFixed(2)))),
         y: Math.max(0, Math.min(canvasHeight, Number(sy.toFixed(2)))),
       };
     }
   }
 
-  return null;
+  return {
+    point: borderPt,
+    stats: {
+      candidateSegments: segCandidates.length,
+      candidatePoints: ptCandidates.length,
+      intersectionChecks,
+      uniqueIntersections,
+      indexRebuilt: rebuilt,
+      indexBuildMs: buildMs,
+      retrievalMs,
+      queryMs: now() - tQueryStart,
+    },
+  };
+}
+
+/**
+ * Smart Endpoint, Intersection & Solid-Line Snapping (Spatial Grid indexed, tanpa batas 220 garis).
+ */
+export function findSmartSnapPoint(
+  raw: Coordinate,
+  objects: DocumentObject[],
+  toleranceMm = 4.5,
+  canvasWidth?: number,
+  canvasHeight?: number,
+  gridSpacingMm = 0,
+): Coordinate | null {
+  return findSmartSnapPointWithStats(
+    raw,
+    objects,
+    toleranceMm,
+    canvasWidth,
+    canvasHeight,
+    gridSpacingMm,
+  ).point;
 }
 
 export interface AlignmentGuides {
