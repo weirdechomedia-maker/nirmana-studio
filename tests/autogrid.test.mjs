@@ -87,3 +87,26 @@ test("AUTO GRID: mode radial menghasilkan juring mandala konsentris tertutup & s
   const region = findEnclosedRegionAt({ x: 108, y: 133.5 }, objs, DEFAULT_LAYERS);
   assert.ok(region && polygonArea(region) > 30, "Juring radial harus bisa di-Fill tanpa bocor");
 });
+
+test("AUTO GRID CENTER ALIGNMENT: Diagonal, Isometrik & Radial berpusat tepat di (130, 140) pada kanvas 260x280 mm", () => {
+  const W = 260;
+  const H = 280;
+  const cx = W / 2; // 130
+  const cy = H / 2; // 140
+
+  for (const mode of ["diagonal", "isometric", "radial"]) {
+    const objs = generateAutoGridObjects(
+      baseOpts(mode, { sizeMm: 20, marginMm: 0, canvasWidth: W, canvasHeight: H, radialSpokes: 12 }),
+    );
+    const hitsCenter = objs.some(
+      (obj) =>
+        obj.type === "polygon" &&
+        obj.points.some((p) => Math.hypot(p.x - cx, p.y - cy) <= 0.02),
+    );
+    assert.equal(
+      hitsCenter,
+      true,
+      `Mode ${mode} harus memiliki simpul tepat di pusat kanvas (${cx}, ${cy}) agar presisi dengan Mirror ¼`,
+    );
+  }
+});

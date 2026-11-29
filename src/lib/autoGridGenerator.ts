@@ -207,19 +207,23 @@ export function generateAutoGridObjects(options: AutoGridOptions): DocumentObjec
   }
 
   if (mode === "diagonal") {
-    // Kisi belah ketupat 45° dengan panjang sisi = size (setengah diagonal = size / sqrt(2))
-    const halfD = size * Math.SQRT1_2;
-    const stepX = halfD * 2;
+    // Kisi belah ketupat 45° berpusat tepat di (centerX, centerY) dengan jarak diagonal = size (halfD = size / 2),
+    // menumpuk 1:1 dengan Base Grid Diagonal dan simetris tepat di titik pusat Mirror ¼!
+    const centerX = canvasWidth / 2;
+    const centerY = canvasHeight / 2;
+    const halfD = size * 0.5;
+    const stepX = size;
     const stepY = halfD;
-    const cols = Math.ceil((endX - startX) / stepX) + 2;
-    const rows = Math.ceil((endY - startY) / stepY) + 2;
+    const halfCols = Math.ceil((Math.max(centerX - startX, endX - centerX) + size) / stepX) + 1;
+    const halfRows = Math.ceil((Math.max(centerY - startY, endY - centerY) + size) / stepY) + 1;
 
-    for (let r = -1; r <= rows; r++) {
-      const cy = startY + r * stepY;
-      const xOffset = (r & 1) !== 0 ? halfD : 0;
-      for (let c = -1; c <= cols; c++) {
+    for (let r = -halfRows; r <= halfRows; r++) {
+      const cy = centerY + r * stepY;
+      // Saat r genap, geser +halfD agar titik (centerX, centerY) jatuh tepat di persimpangan 4 sudut belah ketupat
+      const xOffset = (r & 1) === 0 ? halfD : 0;
+      for (let c = -halfCols; c <= halfCols; c++) {
         if (cells.length >= maxCells) return cells;
-        const cx = startX + c * stepX + xOffset;
+        const cx = centerX + c * stepX + xOffset;
         pushClippedPoly([
           { x: cx, y: cy - halfD },
           { x: cx + halfD, y: cy },
@@ -232,20 +236,23 @@ export function generateAutoGridObjects(options: AutoGridOptions): DocumentObjec
   }
 
   if (mode === "isometric") {
-    // Kisi segitiga sama sisi 60° (siap diwarnai menjadi kubus 3D isometrik & heksagon)
+    // Kisi segitiga sama sisi 60° berpusat tepat di (centerX, centerY),
+    // menumpuk 1:1 dengan Base Grid Isometrik (garis vertikal + ±30°) dan simetris terhadap Mirror ¼!
+    const centerX = canvasWidth / 2;
+    const centerY = canvasHeight / 2;
     const s = size;
     const dx = s * (Math.sqrt(3) / 2);
     const halfS = s * 0.5;
-    const cols = Math.ceil((endX - startX) / dx) + 2;
-    const rows = Math.ceil((endY - startY) / s) + 2;
+    const halfCols = Math.ceil((Math.max(centerX - startX, endX - centerX) + dx) / dx) + 1;
+    const halfRows = Math.ceil((Math.max(centerY - startY, endY - centerY) + s) / s) + 1;
 
-    for (let c = -1; c <= cols; c++) {
-      const x0 = startX + c * dx;
+    for (let c = -halfCols; c <= halfCols; c++) {
+      const x0 = centerX + c * dx;
       const x1 = x0 + dx;
       const yShift = (c & 1) !== 0 ? halfS : 0;
-      for (let r = -1; r <= rows; r++) {
+      for (let r = -halfRows; r <= halfRows; r++) {
         if (cells.length >= maxCells) return cells;
-        const y0 = startY + r * s + yShift;
+        const y0 = centerY + r * s + yShift;
         // Segitiga menghadap kanan (▶)
         pushClippedPoly([
           { x: x0, y: y0 },

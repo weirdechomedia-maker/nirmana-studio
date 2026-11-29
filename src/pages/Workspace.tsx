@@ -4418,39 +4418,58 @@ export default function Workspace({ document, onBack }: Props) {
                     pointerEvents="none"
                   />
                 )}
-                {showGrid && gridStyle === "diagonal" && (
-                  <g pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
-                    {Array.from({ length: Math.ceil((width + height) / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
-                      const d = i * Math.max(4, gridSpacingMm);
-                      return (
-                        <g key={`diag-${i}`}>
-                          <line x1={d} y1={0} x2={0} y2={d} />
-                          <line x1={width - d} y1={0} x2={width} y2={d} />
-                        </g>
-                      );
-                    })}
-                  </g>
-                )}
-                {showGrid && gridStyle === "isometric" && (
-                  <g pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
-                    {Array.from({ length: Math.ceil(height / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
-                      const y = i * Math.max(4, gridSpacingMm);
-                      return <line key={`isoh-${i}`} x1={0} y1={y} x2={width} y2={y} />;
-                    })}
-                    {Array.from({ length: Math.ceil((width + height * 1.8) / Math.max(4, gridSpacingMm)) + 1 }, (_, i) => {
-                      const x = -height + i * Math.max(4, gridSpacingMm);
-                      const dx = height * 0.57735;
-                      return (
-                        <g key={`isod-${i}`}>
-                          <line x1={x} y1={0} x2={x + dx} y2={height} />
-                          <line x1={x + dx} y1={0} x2={x} y2={height} />
-                        </g>
-                      );
-                    })}
-                  </g>
-                )}
+                {showGrid && gridStyle === "diagonal" && (() => {
+                  const sp = Math.max(4, gridSpacingMm);
+                  const cx = width / 2;
+                  const cy = height / 2;
+                  const span = Math.max(width, height) * 1.5;
+                  const maxK = Math.ceil((width + height) / sp) + 1;
+                  return (
+                    <g clipPath="url(#nirmana-ref-clip)" pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
+                      {Array.from({ length: maxK * 2 + 1 }, (_, idx) => {
+                        const k = idx - maxK;
+                        const off = k * sp;
+                        return (
+                          <g key={`diag-${k}`}>
+                            <line x1={cx - span} y1={cy - span + off} x2={cx + span} y2={cy + span + off} />
+                            <line x1={cx - span} y1={cy + span + off} x2={cx + span} y2={cy - span + off} />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
+                {showGrid && gridStyle === "isometric" && (() => {
+                  const sp = Math.max(4, gridSpacingMm);
+                  const cx = width / 2;
+                  const cy = height / 2;
+                  const colStep = sp * (Math.sqrt(3) / 2);
+                  const maxC = Math.ceil(width / (2 * colStep)) + 1;
+                  const slope = 1 / Math.sqrt(3);
+                  const spanX = width;
+                  const maxK = Math.ceil((height + width * slope) / sp) + 1;
+                  return (
+                    <g clipPath="url(#nirmana-ref-clip)" pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
+                      {Array.from({ length: maxC * 2 + 1 }, (_, idx) => {
+                        const c = idx - maxC;
+                        const x = cx + c * colStep;
+                        return <line key={`isov-${c}`} x1={x} y1={0} x2={x} y2={height} />;
+                      })}
+                      {Array.from({ length: maxK * 2 + 1 }, (_, idx) => {
+                        const k = idx - maxK;
+                        const off = k * sp;
+                        return (
+                          <g key={`isod-${k}`}>
+                            <line x1={cx - spanX} y1={cy - spanX * slope + off} x2={cx + spanX} y2={cy + spanX * slope + off} />
+                            <line x1={cx - spanX} y1={cy + spanX * slope + off} x2={cx + spanX} y2={cy - spanX * slope + off} />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
                 {showGrid && gridStyle === "radial" && (
-                  <g pointerEvents="none" stroke="#d5ddd9" strokeWidth="0.28" fill="none">
+                  <g clipPath="url(#nirmana-ref-clip)" pointerEvents="none" stroke="#d5ddd9" strokeWidth="0.28" fill="none">
                     {Array.from({ length: Math.ceil(Math.hypot(width / 2, height / 2) / Math.max(5, gridSpacingMm)) }, (_, i) => (
                       <circle
                         key={`rc-${i}`}
@@ -4460,7 +4479,7 @@ export default function Workspace({ document, onBack }: Props) {
                       />
                     ))}
                     {Array.from({ length: radialSpokes }, (_, i) => {
-                      const a = (i / radialSpokes) * Math.PI * 2;
+                      const a = -Math.PI / 2 + (i / radialSpokes) * Math.PI * 2;
                       const rad = Math.hypot(width / 2, height / 2);
                       return (
                         <line
