@@ -11,8 +11,9 @@ interface Segment {
   y2: number;
 }
 
-const EPS = 1e-3;
-const SNAP_SCALE = 1000; // 0.001 mm snapping precision
+const EPS = 0.05; // 0.05 mm toleransi perpotongan (anti bocor akibat pembulatan toFixed(2)/mirror)
+const GAP_CLOSE_MM = 0.55; // 0.55 mm penutup celah mikro di bawah ketebalan garis stroke
+const SNAP_SCALE = 20; // 0.05 mm grid vertex merging
 
 function rotatePt(
   x: number,
@@ -274,13 +275,87 @@ function pointToSegmentDist(p: PolygonPoint, s: Segment): number {
  * Mencari poligon bidang tertutup terkecil yang dibatasi oleh semua garis/bentuk
  * terlihat pada kanvas dan melingkupi titik klik (clickPoint).
  */
+/**
+ * Menutup celah mikro (<= GAP_CLOSE_MM) pada ujung-ujung segmen terhadap ujung atau badan segmen lain
+ * agar garis yang secara visual sudah menempel (tertutup tinta stroke) tidak pernah bocor saat Fill.
+ */
+function healMicroGaps(segments: Segment[]): Segment[] {
+  const healed = segments.map((s) => ({ ...s }));
+  const n = healed.length;
+  // Pass 1: Snap ujung segmen yang hampir bertemu dengan ujung segmen lain
+  for (let i = 0; i < n; i++) {
+    const a = healed[i];
+    const endsA: [number, number][] = [
+      [a.x1, a.y1],
+      [a.x2, a.y2],
+    ];
+    for (let ea = 0; ea < 2; ea++) {
+      let [px, py] = endsA[ea];
+      let bestDist = GAP_CLOSE_MM;
+      let snapX = px;
+      let snapY = py;
+      let snapped = false;
+
+      // Cek ke ujung segmen lain dulu
+      for (let j = 0; j < n; j++) {
+        if (i === j) continue;
+        const b = healed[j];
+        const d1 = Math.hypot(px - b.x1, py - b.y1);
+        if (d1 > 1e-6 && d1 < bestDist) {
+          bestDist = d1;
+          snapX = b.x1;
+          snapY = b.y1;
+          snapped = true;
+        }
+        const d2 = Math.hypot(px - b.x2, py - b.y2);
+        if (d2 > 1e-6 && d2 < bestDist) {
+          bestDist = d2;
+          snapX = b.x2;
+          snapY = b.y2;
+          snapped = true;
+        }
+      }
+
+      // Jika belum menempel ke ujung lain, cek ke badan segmen lain (T-junction)
+      if (!snapped) {
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const b = healed[j];
+          const t = Math.max(0, Math.min(1, projectParam({ x: px, y: py }, b)));
+          const qx = b.x1 + t * (b.x2 - b.x1);
+          const qy = b.y1 + t * (b.y2 - b.y1);
+          const d = Math.hypot(px - qx, py - qy);
+          if (d > 1e-6 && d < bestDist) {
+            bestDist = d;
+            snapX = qx;
+            snapY = qy;
+            snapped = true;
+          }
+        }
+      }
+
+      if (snapped) {
+        if (ea === 0) {
+          a.x1 = snapX;
+          a.y1 = snapY;
+        } else {
+          a.x2 = snapX;
+          a.y2 = snapY;
+        }
+      }
+    }
+  }
+  return healed;
+}
+
 export function findEnclosedRegionAt(
   clickPoint: PolygonPoint,
   objects: DocumentObject[],
   layers: DocumentLayer[],
 ): PolygonPoint[] | null {
-  const rawSegments = extractBoundarySegments(objects, layers);
-  if (rawSegments.length < 3) return null;
+  const extracted = extractBoundarySegments(objects, layers);
+  if (extracted.length < 3) return null;
+  const rawSegments = healMicroGaps(extracted);
 
   // 1. Precompute bounding boxes
   const boxes = rawSegments.map((s) => ({
