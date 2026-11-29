@@ -86,6 +86,10 @@ import { exportDocumentAsTimelapse } from "../lib/exportTimelapse";
 import ColorPalettePanel from "../components/ColorPalettePanel";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import {
+  generateAutoGridObjects,
+  type AutoGridMode,
+} from "../lib/autoGridGenerator";
+import {
   pushHistoryEntry,
   safeRunRegionFill,
   shouldWarnBeforeUnload,
@@ -661,6 +665,7 @@ export default function Workspace({ document, onBack }: Props) {
   const [activeStrokeWidth, setActiveStrokeWidth] = useState<number>(0.7);
   const [activeOpacity, setActiveOpacity] = useState<number>(1);
   const [activeBlendMode, setActiveBlendMode] = useState<BlendMode>("normal");
+  const [autoGridMode, setAutoGridMode] = useState<AutoGridMode>("square");
   const [autoGridSize, setAutoGridSize] = useState<number>(20);
   const [autoGridMargin, setAutoGridMargin] = useState<number>(0);
   const [autoGridNewLayer, setAutoGridNewLayer] = useState<boolean>(true);
@@ -3502,23 +3507,13 @@ export default function Workspace({ document, onBack }: Props) {
       maxMargin,
     );
 
-    const startX = margin;
-    const endX = width - margin;
-    const startY = margin;
-    const endY = height - margin;
-    if (endX <= startX || endY <= startY) return;
-
-    const xs: number[] = [];
-    for (let x = startX; x < endX - 0.01; x += size) {
-      xs.push(Number(x.toFixed(3)));
-    }
-    xs.push(Number(endX.toFixed(3)));
-
-    const ys: number[] = [];
-    for (let y = startY; y < endY - 0.01; y += size) {
-      ys.push(Number(y.toFixed(3)));
-    }
-    ys.push(Number(endY.toFixed(3)));
+    const modeLabels: Record<AutoGridMode, string> = {
+      square: "Kotak",
+      diagonal: "Diagonal",
+      isometric: "Isometrik",
+      radial: "Radial",
+    };
+    const modeLabel = modeLabels[autoGridMode];
 
     let targetLayerId = activeLayerId;
     let nextLayers = layers;
@@ -3528,7 +3523,7 @@ export default function Workspace({ document, onBack }: Props) {
         layers.length > 0 ? Math.max(...layers.map((l) => l.order)) + 1 : 0;
       const gridLayer: DocumentLayer = {
         id: generateUuid(),
-        name: `Auto Grid ${size} mm`,
+        name: `Auto Grid ${modeLabel} ${size} mm`,
         visible: true,
         locked: false,
         order: nextOrder,
@@ -3538,51 +3533,34 @@ export default function Workspace({ document, onBack }: Props) {
     }
 
     const strokeColor = activeStroke === "none" ? "#202820" : activeStroke;
-    const newCells: DocumentObject[] = [];
-
-    for (let row = 0; row < ys.length - 1; row++) {
-      const y = ys[row];
-      const cellH = Number((ys[row + 1] - y).toFixed(3));
-      if (cellH <= 0.01) continue;
-
-      for (let col = 0; col < xs.length - 1; col++) {
-        const x = xs[col];
-        const cellW = Number((xs[col + 1] - x).toFixed(3));
-        if (cellW <= 0.01) continue;
-
-        newCells.push({
-          id: generateUuid(),
-          type: "rectangle",
-          layerId: targetLayerId,
-          x,
-          y,
-          width: cellW,
-          height: cellH,
-          fill: "none",
-          stroke: strokeColor,
-          strokeWidth: activeStrokeWidth,
-          opacity: activeOpacity,
-        });
-      }
-    }
+    const newCells = generateAutoGridObjects({
+      mode: autoGridMode,
+      sizeMm: size,
+      marginMm: margin,
+      canvasWidth: width,
+      canvasHeight: height,
+      radialSpokes,
+      layerId: targetLayerId,
+      strokeColor,
+      strokeWidth: activeStrokeWidth,
+      opacity: activeOpacity,
+      genId: generateUuid,
+    });
 
     if (newCells.length === 0) return;
 
+    const historyLabel = `Auto Grid ${modeLabel} ${size} mm (${newCells.length} sel)`;
     const nextObjects = [...objects, ...newCells];
     if (autoGridNewLayer) {
       setLayers(nextLayers);
       setActiveLayerId(targetLayerId);
       setObjects(nextObjects);
-      const entry = createHistoryEntry(
-        `Auto Grid ${size} mm (${newCells.length} kotak)`,
-        nextObjects,
-        nextLayers,
-      );
+      const entry = createHistoryEntry(historyLabel, nextObjects, nextLayers);
       const updated = pushHistoryEntry(history, historyIndex, entry);
       setHistory(updated.history);
       setHistoryIndex(updated.index);
     } else {
-      commitObjects(nextObjects, `Auto Grid ${size} mm (${newCells.length} kotak)`);
+      commitObjects(nextObjects, historyLabel);
     }
     clearSelection();
   }
@@ -6029,6 +6007,39 @@ export default function Workspace({ document, onBack }: Props) {
                     <strong>{autoGridSize} mm</strong>
                   </div>
 
+                  <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                    {([
+                      { id: "square", label: "Kotak" },
+                      { id: "diagonal", label: "Diagonal" },
+                      { id: "isometric", label: "Isometrik" },
+                      { id: "radial", label: "Radial" },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={autoGridMode === m.id ? "active" : ""}
+                        onClick={() => setAutoGridMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {autoGridMode === "radial" && (
+                    <label className="ws-property ws-property-edit" style={{ marginBottom: 4 }}>
+                      <span>Sektor Radial ({radialSpokes})</span>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={6}
+                        max={48}
+                        step={2}
+                        value={radialSpokes}
+                        onChange={(e) => setRadialSpokes(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                  )}
+
                   <input
                     type="range"
                     className="ws-autogrid-slider"
@@ -6105,7 +6116,7 @@ export default function Workspace({ document, onBack }: Props) {
                     disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
                     onClick={generateAutoGrid}
                   >
-                    + Buat Auto Grid ({autoGridSize} mm)
+                    + Buat Auto Grid {autoGridMode === "square" ? "Kotak" : autoGridMode === "diagonal" ? "Diagonal" : autoGridMode === "isometric" ? "Isometrik" : "Radial"} ({autoGridSize} mm)
                   </button>
 
                   {editableStrokeObjects.length > 0 && (
