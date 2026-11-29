@@ -1060,7 +1060,7 @@ footer { display: flex; justify-content: space-between; color: #696a62; font-siz
 /* --- v21: Landing Page Layout Alignment, Typography & Responsive Polish --- */
 body {
   background: #141518;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .app-shell {
