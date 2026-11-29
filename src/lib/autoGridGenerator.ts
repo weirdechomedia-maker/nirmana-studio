@@ -17,7 +17,7 @@ export interface AutoGridOptions {
   maxCells?: number;
 }
 
-const DEFAULT_MAX_CELLS = 1400;
+const DEFAULT_MAX_CELLS = 7500;
 
 function roundPt(x: number, y: number): PolygonPoint {
   return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) };
