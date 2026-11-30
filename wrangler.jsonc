@@ -6,5 +6,12 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "GALLERY_DB",
+      "database_name": "nirmana-gallery",
+      "database_id": "ebbc94d0-07b4-467c-accb-cd1e77e28fd7"
+    }
+  ]
 }
