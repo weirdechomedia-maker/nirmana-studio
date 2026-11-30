@@ -1896,6 +1896,24 @@ export default function Workspace({ document, onBack }: Props) {
 
       const position = getRawCoordinate(event);
 
+      // Jika tool Fill mengetuk langsung pada objek Point/Dot, langsung timpa warna titik tersebut
+      const hitPoint = [...objects].reverse().find((obj) => {
+        if (obj.type !== "point") return false;
+        const layer = layers.find((l) => l.id === obj.layerId);
+        if (!layer || !layer.visible || layer.locked) return false;
+        const hitRadius = Math.max(obj.size ?? 1.5, 2.2);
+        return Math.hypot(position.x - obj.x, position.y - obj.y) <= hitRadius;
+      });
+      if (hitPoint && hitPoint.type === "point" && activeFill !== "none") {
+        const next = objects.map((obj) =>
+          obj.id === hitPoint.id ? { ...obj, fill: activeFill, opacity: activeOpacity } : obj,
+        );
+        commitObjects(next, "Warna titik diubah");
+        clearFillNotice();
+        clearSelection();
+        return;
+      }
+
       // Fast path: jika klik berada di dalam kotak (RectangleObject) yang tidak dipotong
       // oleh garis/bentuk lain, langsung isi warna kotak tersebut (< 1 ms, instan di grid 5 mm).
       const visibleLayerIds = new Set(
@@ -2034,18 +2052,23 @@ export default function Workspace({ document, onBack }: Props) {
       }
 
       const targetArea = polygonArea(regionPoints);
-      const existingFillIndex = objects.findIndex((obj) => {
+      let existingFillIndex = -1;
+      for (let idx = objects.length - 1; idx >= 0; idx--) {
+        const obj = objects[idx];
         if (
           obj.type !== "polygon" ||
           obj.stroke !== "none" ||
           obj.layerId !== activeLayerId
         ) {
-          return false;
+          continue;
         }
-        if (!pointInPolygon(position, obj.points)) return false;
+        if (!pointInPolygon(position, obj.points)) continue;
         const area = polygonArea(obj.points);
-        return Math.abs(area - targetArea) <= Math.max(targetArea * 0.05, 0.2);
-      });
+        if (Math.abs(area - targetArea) <= Math.max(targetArea * 0.05, 0.2)) {
+          existingFillIndex = idx;
+          break;
+        }
+      }
 
       if (existingFillIndex !== -1) {
         if (activeFill === "none") {
@@ -2077,7 +2100,8 @@ export default function Workspace({ document, onBack }: Props) {
         opacity: activeOpacity,
       };
 
-      // Sisipkan di urutan paling bawah agar semua garis batas tetap terlihat jelas di atas warna isi.
+      // Sisipkan tepat di atas bidang berwarna yang sudah ada di titik klik (agar belahan baru
+      // tidak tertimpa warna lama di bawahnya), tetapi tetap di bawah garis pembelah di atasnya.
       const mirroredFills = expandObjectWithMirror(
         regionPoly,
         mirrorMode,
@@ -2085,8 +2109,42 @@ export default function Workspace({ document, onBack }: Props) {
         height,
         generateUuid,
       );
+      let insertAfterIdx = -1;
+      for (let idx = objects.length - 1; idx >= 0; idx--) {
+        const obj = objects[idx];
+        if (obj.layerId && !visibleLayerIds.has(obj.layerId)) continue;
+        const hasVisibleFill =
+          (obj.type === "polygon" || obj.type === "rectangle" || obj.type === "circle") &&
+          obj.fill &&
+          obj.fill !== "none";
+        if (!hasVisibleFill) continue;
+        let contains = false;
+        if (obj.type === "polygon") {
+          contains = pointInPolygon(position, obj.points);
+        } else if (obj.type === "rectangle") {
+          contains =
+            position.x >= obj.x &&
+            position.x <= obj.x + obj.width &&
+            position.y >= obj.y &&
+            position.y <= obj.y + obj.height;
+        } else if (obj.type === "circle") {
+          contains = Math.hypot(position.x - obj.cx, position.y - obj.cy) <= obj.radius;
+        }
+        if (contains) {
+          insertAfterIdx = idx;
+          break;
+        }
+      }
+      const nextObjects =
+        insertAfterIdx >= 0
+          ? [
+              ...objects.slice(0, insertAfterIdx + 1),
+              ...mirroredFills,
+              ...objects.slice(insertAfterIdx + 1),
+            ]
+          : [...mirroredFills, ...objects];
       commitObjects(
-        [...mirroredFills, ...objects],
+        nextObjects,
         mirroredFills.length > 1
           ? `Bidang diisi warna (${mirroredFills.length}× Mirror)`
           : "Bidang diisi warna",
@@ -2224,6 +2282,49 @@ export default function Workspace({ document, onBack }: Props) {
     if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
 
     const position = snapToGrid(getRawCoordinate(event));
+    const pointColor =
+      activeFill !== "none"
+        ? activeFill
+        : activeStroke !== "none"
+          ? activeStroke
+          : "#202820";
+
+    // Jika mengetuk tepat di atas titik yang sudah ada, timpa warna/bentuk titik lama (tidak menumpuk duplikat)
+    const mirrorCoords = getMirrorPoints(position, mirrorMode, width, height);
+    const replaceIds = new Set<string>();
+    const hitTol = Math.max(pointSize, 2.0);
+    for (const mc of mirrorCoords) {
+      const existingPt = [...objects].reverse().find((obj) => {
+        if (obj.type !== "point") return false;
+        const layer = layers.find((l) => l.id === obj.layerId);
+        if (!layer || !layer.visible || layer.locked) return false;
+        return Math.hypot(mc.x - obj.x, mc.y - obj.y) <= Math.max(obj.size ?? 1.5, hitTol);
+      });
+      if (existingPt) replaceIds.add(existingPt.id);
+    }
+
+    if (replaceIds.size > 0) {
+      const next = objects.map((obj) =>
+        replaceIds.has(obj.id) && obj.type === "point"
+          ? {
+              ...obj,
+              fill: pointColor,
+              size: pointSize,
+              shape: pointShape,
+              opacity: activeOpacity,
+              blendMode: activeBlendMode,
+            }
+          : obj,
+      );
+      commitObjects(
+        next,
+        replaceIds.size > 1
+          ? `Warna titik ditimpa (${replaceIds.size}× Mirror)`
+          : "Warna titik ditimpa",
+      );
+      clearSelection();
+      return;
+    }
 
     const point: DocumentObject = {
       id: generateUuid(),
@@ -2233,14 +2334,14 @@ export default function Workspace({ document, onBack }: Props) {
       y: position.y,
       size: pointSize,
       shape: pointShape,
-      fill: activeFill !== "none" ? activeFill : (activeStroke !== "none" ? activeStroke : "#202820"),
+      fill: pointColor,
       opacity: activeOpacity,
       blendMode: activeBlendMode,
     };
 
     const mirroredPts = expandObjectWithMirror(point, mirrorMode, width, height, generateUuid);
     commitObjects([...objects, ...mirroredPts], mirroredPts.length > 1 ? `Point dibuat (${mirroredPts.length}× Mirror)` : "Point dibuat");
-    selectOnly(point.id);
+    clearSelection();
   }
 
   function handlePointerDown(event: PointerEvent<SVGSVGElement>) {
