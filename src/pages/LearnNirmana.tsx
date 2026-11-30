@@ -1,4 +1,5 @@
 import { ArrowUpRight, BookOpen } from "lucide-react";
+import { useLang } from "../lib/i18n";
 
 interface LearnNirmanaProps {
   onStartPractice: (title: string) => void;
@@ -6,12 +7,18 @@ interface LearnNirmanaProps {
 
 const MODULES = [
   {
-    code: "01 · ELEMEN DASAR",
-    title: "Titik, Garis, dan Bidang",
-    summary:
+    codeId: "01 · ELEMEN DASAR",
+    codeEn: "01 · CORE ELEMENTS",
+    titleId: "Titik, Garis, dan Bidang",
+    titleEn: "Points, Lines, and Planes",
+    summaryId:
       "Titik adalah unit visual terkecil yang membentuk arah saat berderet menjadi garis, lalu membentuk bidang tertutup saat saling bertemu.",
-    tip: "Gunakan tool Point, Line, Rectangle, dan Polygon untuk melatih ritme pengulangan dari bentuk sederhana.",
-    practiceTitle: "Latihan 01 — Titik & Garis",
+    summaryEn:
+      "Points are the smallest visual units that create direction when aligned into lines, and form enclosed planes when they intersect.",
+    tipId: "Gunakan tool Point, Line, Rectangle, dan Polygon untuk melatih ritme pengulangan dari bentuk sederhana.",
+    tipEn: "Use Point, Line, Rectangle, and Polygon tools to practice rhythmic repetition from simple geometric forms.",
+    practiceTitleId: "Latihan 01 — Titik & Garis",
+    practiceTitleEn: "Practice 01 — Points & Lines",
     svg: (
       <svg viewBox="0 0 240 120" className="learn-card-svg" aria-hidden="true">
         <rect width="240" height="120" fill="#16181d" />
@@ -26,12 +33,18 @@ const MODULES = [
     ),
   },
   {
-    code: "02 · SKALA NILAI",
-    title: "Gradasi 11 Turunan Warna",
-    summary:
+    codeId: "02 · SKALA NILAI",
+    codeEn: "02 · VALUE SCALE",
+    titleId: "Gradasi 11 Turunan Warna",
+    titleEn: "11-Step Color Gradation",
+    summaryId:
       "Skala 11 tingkat dari terang (tint) ke gelap (shade) membantu menciptakan kedalaman ruang, fokus visual, dan transisi halus tanpa warna bertabrakan.",
-    tip: "Buka Palet Warna → pilih Monochrome untuk melatih kontras nilai, lalu beralih ke mode Warna untuk harmoni monokromatik.",
-    practiceTitle: "Latihan 02 — Gradasi 11 Warna",
+    summaryEn:
+      "An 11-step scale from tint to shade creates spatial depth, visual hierarchy, and smooth tonal transitions without clashing colors.",
+    tipId: "Buka Palet Warna → pilih Monochrome untuk melatih kontras nilai, lalu beralih ke mode Warna untuk harmoni monokromatik.",
+    tipEn: "Open the Color Palette → pick Monochrome to practice value contrast, then switch to Color mode for monochromatic harmony.",
+    practiceTitleId: "Latihan 02 — Gradasi 11 Warna",
+    practiceTitleEn: "Practice 02 — 11-Step Gradation",
     svg: (
       <svg viewBox="0 0 240 120" className="learn-card-svg" aria-hidden="true">
         <rect width="240" height="120" fill="#16181d" />
@@ -52,12 +65,18 @@ const MODULES = [
     ),
   },
   {
-    code: "03 · KOMPOSISI",
-    title: "Irama, Simetri, & Radial",
-    summary:
+    codeId: "03 · KOMPOSISI",
+    codeEn: "03 · COMPOSITION",
+    titleId: "Irama, Simetri, & Radial",
+    titleEn: "Rhythm, Symmetry, & Radial",
+    summaryId:
       "Pengulangan terukur menghasilkan irama; sumbu simetri menciptakan stabilitas, sedangkan pola radial memusatkan perhatian ke satu titik fokus.",
-    tip: "Coba panel Layout → Preset Komposisi (2×2, 3×3, Simetri, Radial) lalu warnai setiap sektor dengan tool Fill.",
-    practiceTitle: "Latihan 03 — Komposisi Radial",
+    summaryEn:
+      "Measured repetition builds rhythm; symmetry axes create stability, while radial structures draw the eye toward a central focal point.",
+    tipId: "Coba panel Layout → Preset Komposisi (2×2, 3×3, Simetri, Radial) lalu warnai setiap sektor dengan tool Fill.",
+    tipEn: "Try the Layout panel → Composition Presets (2×2, 3×3, Symmetry, Radial), then color each enclosed sector with the Fill tool.",
+    practiceTitleId: "Latihan 03 — Komposisi Radial",
+    practiceTitleEn: "Practice 03 — Radial Composition",
     svg: (
       <svg viewBox="0 0 240 120" className="learn-card-svg" aria-hidden="true">
         <rect width="240" height="120" fill="#16181d" />
@@ -70,12 +89,18 @@ const MODULES = [
     ),
   },
   {
-    code: "04 · OP-ART",
-    title: "Ilusi Optik & Efek 3D",
-    summary:
+    codeId: "04 · OP-ART",
+    codeEn: "04 · OP-ART",
+    titleId: "Ilusi Optik & Efek 3D",
+    titleEn: "Optical Illusion & 3D Depth",
+    summaryId:
       "Kontras tinggi antar-bidang dipadukan dengan bayangan lembut (shadow) di tepi garis atau titik bintang-4 di sudut kotak mampu menipu persepsi kedalaman mata.",
-    tip: "Gunakan Auto Grid 20 mm + Point model Bintang 4 (✦) warna hitam-putih, atau oleskan Brush mode Shadow 3D di tepi garis lengkung.",
-    practiceTitle: "Latihan 04 — Ilusi Optik 3D",
+    summaryEn:
+      "High contrast combined with soft shadows along curves or 4-point star accents at grid intersections tricks the eye into perceiving 3D motion and depth.",
+    tipId: "Gunakan Auto Grid 20 mm + Point model Bintang 4 (✦) warna hitam-putih, atau oleskan Brush mode Shadow 3D di tepi garis lengkung.",
+    tipEn: "Combine Auto Grid 20 mm + 4-Point Star (✦) dots in black & white, or paint Shadow 3D brush strokes along curved lines.",
+    practiceTitleId: "Latihan 04 — Ilusi Optik 3D",
+    practiceTitleEn: "Practice 04 — 3D Optical Illusion",
     svg: (
       <svg viewBox="0 0 240 120" className="learn-card-svg" aria-hidden="true">
         <rect width="240" height="120" fill="#16181d" />
@@ -111,39 +136,44 @@ const MODULES = [
 ];
 
 export default function LearnNirmana({ onStartPractice }: LearnNirmanaProps) {
+  const { pick } = useLang();
+
   return (
     <div className="content pro-home-content">
       <section className="section-heading">
         <div>
           <span className="eyebrow">
-            <BookOpen size={13} /> PANDUAN FUNDAMENTAL
+            <BookOpen size={13} /> {pick("PANDUAN FUNDAMENTAL", "FUNDAMENTALS GUIDE")}
           </span>
           <h1 className="projects-title">
-            Belajar <em>Nirmana.</em>
+            {pick(<>Belajar <em>Nirmana.</em></>, <>Learn <em>Nirmana &amp; Op-Art.</em></>)}
           </h1>
           <p className="projects-subtitle">
-            Ringkasan prinsip komposisi visual, skala warna 11 tingkat, dan teknik ilusi optik yang bisa langsung Anda praktikkan di kanvas.
+            {pick(
+              "Ringkasan prinsip komposisi visual, skala warna 11 tingkat, dan teknik ilusi optik yang bisa langsung Anda praktikkan di kanvas.",
+              "Core visual composition principles, 11-step value scales, and optical illusion techniques ready to practice directly on canvas.",
+            )}
           </p>
         </div>
       </section>
 
       <section className="learn-grid">
         {MODULES.map((mod) => (
-          <article key={mod.code} className="learn-card">
+          <article key={mod.codeId} className="learn-card">
             <div className="learn-card-media">{mod.svg}</div>
             <div className="learn-card-body">
-              <span className="pro-feature-tag">{mod.code}</span>
-              <h3>{mod.title}</h3>
-              <p>{mod.summary}</p>
+              <span className="pro-feature-tag">{pick(mod.codeId, mod.codeEn)}</span>
+              <h3>{pick(mod.titleId, mod.titleEn)}</h3>
+              <p>{pick(mod.summaryId, mod.summaryEn)}</p>
               <div className="learn-tip">
-                <strong>Praktik di Studio:</strong> {mod.tip}
+                <strong>{pick("Praktik di Studio:", "Studio Practice:")}</strong> {pick(mod.tipId, mod.tipEn)}
               </div>
               <button
                 type="button"
                 className="learn-action-btn"
-                onClick={() => onStartPractice(mod.practiceTitle)}
+                onClick={() => onStartPractice(pick(mod.practiceTitleId, mod.practiceTitleEn))}
               >
-                Latihan di Kanvas <ArrowUpRight size={15} />
+                {pick("Latihan di Kanvas", "Practice on Canvas")} <ArrowUpRight size={15} />
               </button>
             </div>
           </article>

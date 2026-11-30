@@ -20,6 +20,7 @@ import {
   Cloud,
   LogOut,
   LogIn,
+  Globe,
 } from "lucide-react";
 import NewDocument from "./pages/NewDocument";
 import Workspace from "./pages/Workspace";
@@ -37,6 +38,7 @@ import { createDocumentSettings, createNirmanaDocument } from "./engine/document
 import { generateUuid } from "./lib/uuid";
 import { getPointShapePath, getSmoothBrushPath } from "./lib/pointShapes";
 import { SUPPORT_CONFIG } from "./config/support";
+import { useLang } from "./lib/i18n";
 import {
   backupProjectsToDrive,
   restoreProjectsFromDrive,
@@ -50,12 +52,12 @@ import {
 } from "./lib/googleDriveSync";
 import "./styles/main.css";
 
-const menu = [
-  { label: "Beranda", icon: Grid2X2 },
-  { label: "Proyek Saya", icon: FolderOpen },
-  { label: "Belajar Nirmana", icon: BookOpen },
-  { label: "Inspirasi", icon: Lightbulb },
-];
+const menuItems = [
+  { id: "home", labelId: "Beranda", labelEn: "Home", icon: Grid2X2 },
+  { id: "projects", labelId: "Proyek Saya", labelEn: "My Projects", icon: FolderOpen },
+  { id: "learn", labelId: "Belajar Nirmana", labelEn: "Learn Nirmana", icon: BookOpen },
+  { id: "inspiration", labelId: "Galeri & Inspirasi", labelEn: "Gallery & Ideas", icon: Lightbulb },
+] as const;
 
 function getThumbnailArcPath(
   p1: { x: number; y: number },
@@ -238,6 +240,8 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 }
 
 function App() {
+  const { lang, setLang, toggleLang, pick } = useLang();
+  const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn) }));
   const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
   const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
   const [newDocumentBackPage, setNewDocumentBackPage] = useState<"home" | "projects">("home");
@@ -518,6 +522,19 @@ function App() {
     }
   }
 
+  const langToggleButton = (
+    <button
+      type="button"
+      className="lang-toggle-btn"
+      onClick={toggleLang}
+      title={pick("Ganti ke Bahasa Inggris (EN)", "Switch to Indonesian (ID)")}
+      aria-label={pick("Ganti Bahasa", "Switch Language")}
+    >
+      <Globe size={13} />
+      <span>{lang.toUpperCase()}</span>
+    </button>
+  );
+
   const accountButton = (
     <button
       type="button"
@@ -558,10 +575,10 @@ function App() {
             {activeModal === "donate"
               ? "Donate for Dev"
               : activeModal === "settings"
-                ? "Pengaturan Studio"
+                ? pick("Pengaturan Studio", "Studio Settings")
                 : activeModal === "account"
-                  ? "Akun Google & Cloud Sync"
-                  : "Panduan Cepat Nirmana Studio"}
+                  ? pick("Akun Google & Cloud Sync", "Google Account & Cloud Sync")
+                  : pick("Panduan Cepat Nirmana Studio", "Nirmana Studio Quick Guide")}
           </h3>
           <button
             type="button"
@@ -735,8 +752,31 @@ function App() {
           <div className="studio-modal-body">
             <div className="settings-row">
               <div>
-                <strong>Meja Kerja Kanvas Default</strong>
-                <span>Pilih latar di luar kertas saat membuka Workspace.</span>
+                <strong>{pick("Bahasa Antarmuka", "Interface Language")}</strong>
+                <span>{pick("Otomatis mengikuti bahasa browser, bisa diubah kapan saja.", "Auto-detects your browser language; switch anytime.")}</span>
+              </div>
+              <div className="settings-segmented">
+                <button
+                  type="button"
+                  className={lang === "id" ? "active" : ""}
+                  onClick={() => setLang("id")}
+                >
+                  ID
+                </button>
+                <button
+                  type="button"
+                  className={lang === "en" ? "active" : ""}
+                  onClick={() => setLang("en")}
+                >
+                  EN
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div>
+                <strong>{pick("Meja Kerja Kanvas Default", "Default Canvas Backdrop")}</strong>
+                <span>{pick("Pilih latar di luar kertas saat membuka Workspace.", "Choose the desk backdrop around the canvas.")}</span>
               </div>
               <div className="settings-segmented">
                 <button
@@ -758,8 +798,8 @@ function App() {
 
             <div className="settings-row">
               <div>
-                <strong>Penyimpanan Lokal</strong>
-                <span>{projects.length} proyek tersimpan aman di IndexedDB perangkat ini.</span>
+                <strong>{pick("Penyimpanan Lokal", "Local Storage")}</strong>
+                <span>{pick(`${projects.length} proyek tersimpan aman di IndexedDB perangkat ini.`, `${projects.length} projects saved locally in IndexedDB on this device.`)}</span>
               </div>
               <button
                 type="button"
@@ -769,12 +809,12 @@ function App() {
                   setPage("projects");
                 }}
               >
-                Kelola Proyek
+                {pick("Kelola Proyek", "Manage Projects")}
               </button>
             </div>
 
             <div className="settings-meta">
-              Nirmana Studio v30 · {SUPPORT_CONFIG.appDomain} · Ekosistem {SUPPORT_CONFIG.ecosystemName}
+              Nirmana Studio v38 · {SUPPORT_CONFIG.appDomain} · {pick("Ekosistem", "Ecosystem")} {SUPPORT_CONFIG.ecosystemName}
             </div>
           </div>
         )}
@@ -845,7 +885,7 @@ function App() {
               title="Pengaturan"
               onClick={() => setActiveModal("settings")}
             >
-              <Settings size={18} /><span>Pengaturan</span>
+              <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
             <div
               className="help-card is-clickable"
@@ -855,18 +895,19 @@ function App() {
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
               <CircleHelp size={20} />
-              <strong>Butuh bantuan?</strong>
-              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+              <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
+              <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v30</div>
+            <div className="version">NIRMANA STUDIO · v38</div>
           </div>
         </aside>
 
         <section className="main-area">
           <header className="topbar">
-            <div className="breadcrumb">Workspace <span>/</span> Proyek Saya</div>
+            <div className="breadcrumb">Workspace <span>/</span> {pick("Proyek Saya", "My Projects")}</div>
             <div className="top-actions">
               <span className="status"><i /> Local workspace</span>
+              {langToggleButton}
               {accountButton}
             </div>
           </header>
@@ -875,8 +916,8 @@ function App() {
             <div className="projects-heading">
               <div>
                 <span className="eyebrow">YOUR CREATIVE LIBRARY</span>
-                <h1>Proyek <em>saya.</em></h1>
-                <p>Semua dokumen tersimpan di perangkat ini.</p>
+                <h1>{pick(<>Proyek <em>saya.</em></>, <>My <em>Projects.</em></>)}</h1>
+                <p>{pick("Semua dokumen tersimpan di perangkat ini.", "All documents saved locally on this device.")}</p>
               </div>
               <div className="projects-actions">
                 <input
@@ -904,7 +945,7 @@ function App() {
                   <Upload size={16} /> {importing ? "Mengimpor..." : "Import"}
                 </button>
                 <button className="primary-button" onClick={() => startNewDocument("projects")}>
-                  <Plus size={18} /> Proyek baru
+                  <Plus size={18} /> {pick("Proyek baru", "New Project")}
                 </button>
               </div>
             </div>
@@ -919,15 +960,15 @@ function App() {
             ) : projects.length === 0 ? (
               <div className="projects-empty">
                 <FolderOpen size={34} />
-                <h2>Belum ada proyek</h2>
-                <p>Dokumen yang kamu buat dan simpan akan muncul di sini.</p>
+                <h2>{pick("Belum ada proyek", "No projects yet")}</h2>
+                <p>{pick("Dokumen yang kamu buat dan simpan akan muncul di sini.", "Documents you create and save will appear here.")}</p>
                 <button className="primary-button" onClick={() => startNewDocument("projects")}>
-                  <Plus size={18} /> Buat proyek pertama
+                  <Plus size={18} /> {pick("Buat proyek pertama", "Create first project")}
                 </button>
               </div>
             ) : (
               <>
-                <div className="projects-count">{projects.length} dokumen tersimpan</div>
+                <div className="projects-count">{projects.length} {pick("dokumen tersimpan", "saved documents")}</div>
                 <div className="projects-grid">
                   {projects.map((project) => (
                     <article className="project-card" key={project.id}>
@@ -942,7 +983,7 @@ function App() {
                           Diperbarui {new Date(project.settings.updatedAt).toLocaleString("id-ID")}
                         </span>
                         <div className="project-card-actions">
-                          <button onClick={() => handleOpenProject(project)}>Buka proyek</button>
+                          <button onClick={() => handleOpenProject(project)}>{pick("Buka proyek", "Open project")}</button>
                           <button
                             className="project-export"
                             title="Export proyek"
@@ -975,7 +1016,7 @@ function App() {
 
   if (page === "learn" || page === "inspiration") {
     const activeIndex = page === "learn" ? 2 : 3;
-    const crumbLabel = page === "learn" ? "Belajar Nirmana" : "Inspirasi";
+    const crumbLabel = page === "learn" ? pick("Belajar Nirmana", "Learn Nirmana") : pick("Galeri & Inspirasi", "Gallery & Ideas");
 
     return (
       <main className="app-shell">
@@ -1023,7 +1064,7 @@ function App() {
               title="Pengaturan"
               onClick={() => setActiveModal("settings")}
             >
-              <Settings size={18} /><span>Pengaturan</span>
+              <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
             <div
               className="help-card is-clickable"
@@ -1033,10 +1074,10 @@ function App() {
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
               <CircleHelp size={20} />
-              <strong>Butuh bantuan?</strong>
-              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+              <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
+              <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v30</div>
+            <div className="version">NIRMANA STUDIO · v38</div>
           </div>
         </aside>
 
@@ -1045,6 +1086,7 @@ function App() {
             <div className="breadcrumb">Workspace <span>/</span> {crumbLabel}</div>
             <div className="top-actions">
               <span className="status"><i /> Local workspace</span>
+              {langToggleButton}
               {accountButton}
             </div>
           </header>
@@ -1057,6 +1099,7 @@ function App() {
             />
           ) : (
             <InspirationGallery
+              projects={projects}
               onUseIdea={(paper, orientation, title) =>
                 void handleQuickStart(paper, orientation, title)
               }
@@ -1104,7 +1147,7 @@ function App() {
               title="Pengaturan"
               onClick={() => setActiveModal("settings")}
             >
-              <Settings size={18} /><span>Pengaturan</span>
+              <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
             <div
               className="help-card is-clickable"
@@ -1114,18 +1157,19 @@ function App() {
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
               <CircleHelp size={20} />
-              <strong>Butuh bantuan?</strong>
-              <p>Panduan cepat gestur, Auto Grid, Mirror &amp; Export.</p>
+              <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
+              <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v30</div>
+            <div className="version">NIRMANA STUDIO · v38</div>
           </div>
       </aside>
 
       <section className="main-area">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> Beranda</div>
+          <div className="breadcrumb">Workspace <span>/</span> {pick("Beranda", "Home")}</div>
           <div className="top-actions">
             <span className="status"><i /> Local workspace</span>
+            {langToggleButton}
             {accountButton}
           </div>
         </header>
@@ -1140,18 +1184,23 @@ function App() {
                 <span>NIRMANA STUDIO · VECTOR &amp; OP-ART ENGINE</span>
               </div>
               <h1 className="pro-hero-title">
-                Ruang presisi untuk<br />
-                <em>berkarya Nirmana.</em>
+                {pick(
+                  <>Ruang presisi untuk<br /><em>berkarya Nirmana.</em></>,
+                  <>Precision studio for<br /><em>Nirmana &amp; Op-Art.</em></>,
+                )}
               </h1>
               <p className="pro-hero-desc">
-                Bangun komposisi titik, garis, bidang, Auto Grid, palet 11 turunan warna, hingga efek shadow 3D &amp; ilusi optik langsung di browser.
+                {pick(
+                  "Bangun komposisi titik, garis, bidang, Auto Grid, palet 11 turunan warna, hingga efek shadow 3D & ilusi optik langsung di browser.",
+                  "Create geometric point, line, and plane compositions with Auto Grid, 11-step color harmony palettes, 3D shadows, and optical illusions right in your browser.",
+                )}
               </p>
               <div className="pro-hero-actions">
                 <button className="primary-button pro-cta-primary" onClick={() => startNewDocument("home")}>
-                  <Plus size={18} /> Kanvas Baru <ArrowUpRight size={16} />
+                  <Plus size={18} /> {pick("Kanvas Baru", "New Canvas")} <ArrowUpRight size={16} />
                 </button>
                 <button className="pro-cta-secondary" onClick={() => setPage("projects")}>
-                  <FolderOpen size={16} /> Proyek Saya
+                  <FolderOpen size={16} /> {pick("Proyek Saya", "My Projects")}
                   {projects.length > 0 && <span className="pro-count-pill">{projects.length}</span>}
                 </button>
               </div>
@@ -1219,9 +1268,9 @@ function App() {
           <section className="section-heading pro-section-head">
             <div>
               <span className="eyebrow">QUICK START</span>
-              <h2>Mulai Cepat</h2>
+              <h2>{pick("Mulai Cepat", "Quick Start")}</h2>
             </div>
-            <span className="muted">1 klik langsung masuk kanvas</span>
+            <span className="muted">{pick("1 klik langsung masuk kanvas", "1 click straight to canvas")}</span>
           </section>
 
           <section className="pro-quickstart-grid">
@@ -1233,7 +1282,7 @@ function App() {
               <div className="pro-qs-thumb is-portrait" />
               <div className="pro-qs-info">
                 <strong>A4 Portrait</strong>
-                <span>210 × 297 mm · Standar Dwimatra</span>
+                <span>210 × 297 mm · {pick("Standar Dwimatra", "2D Composition Standard")}</span>
               </div>
               <ArrowUpRight size={15} className="pro-qs-arrow" />
             </button>
@@ -1246,7 +1295,7 @@ function App() {
               <div className="pro-qs-thumb is-landscape" />
               <div className="pro-qs-info">
                 <strong>A4 Landscape</strong>
-                <span>297 × 210 mm · Komposisi Lebar</span>
+                <span>297 × 210 mm · {pick("Komposisi Lebar", "Wide Composition")}</span>
               </div>
               <ArrowUpRight size={15} className="pro-qs-arrow" />
             </button>
@@ -1259,7 +1308,7 @@ function App() {
               <div className="pro-qs-thumb is-a3" />
               <div className="pro-qs-info">
                 <strong>A3 Studio</strong>
-                <span>297 × 420 mm · Kanvas Besar</span>
+                <span>297 × 420 mm · {pick("Kanvas Besar", "Large Canvas")}</span>
               </div>
               <ArrowUpRight size={15} className="pro-qs-arrow" />
             </button>
@@ -1271,8 +1320,8 @@ function App() {
             >
               <div className="pro-qs-thumb is-custom"><Plus size={18} /></div>
               <div className="pro-qs-info">
-                <strong>Ukuran Custom</strong>
-                <span>Atur lebar &amp; tinggi bebas (mm)</span>
+                <strong>{pick("Ukuran Custom", "Custom Size")}</strong>
+                <span>{pick("Atur lebar & tinggi bebas (mm)", "Set custom width & height (mm)")}</span>
               </div>
               <ArrowUpRight size={15} className="pro-qs-arrow" />
             </button>
@@ -1283,10 +1332,10 @@ function App() {
               <section className="section-heading pro-section-head">
                 <div>
                   <span className="eyebrow">RECENT WORKS</span>
-                  <h2>Lanjutkan Karya Terbaru</h2>
+                  <h2>{pick("Lanjutkan Karya Terbaru", "Continue Recent Works")}</h2>
                 </div>
                 <button type="button" className="pro-link-btn" onClick={() => setPage("projects")}>
-                  Lihat semua ({projects.length}) <MoveRight size={15} />
+                  {pick("Lihat semua", "View all")} ({projects.length}) <MoveRight size={15} />
                 </button>
               </section>
 
@@ -1319,31 +1368,31 @@ function App() {
           <section className="section-heading pro-section-head">
             <div>
               <span className="eyebrow">STUDIO CAPABILITIES</span>
-              <h2>Alat Desain Lengkap</h2>
+              <h2>{pick("Alat Desain Lengkap", "Complete Vector Toolkit")}</h2>
             </div>
-            <span className="muted">Siap pakai tanpa instalasi</span>
+            <span className="muted">{pick("Siap pakai tanpa instalasi", "Ready in browser, zero install")}</span>
           </section>
 
           <section className="pro-features-bento">
             <div className="pro-feature-tile">
               <span className="pro-feature-tag">01 · COLOR</span>
-              <h3>Palet 11 Turunan</h3>
-              <p>Mode Monochrome &amp; Warna dengan gradasi tint–shade presisi untuk harmoni Nirmana.</p>
+              <h3>{pick("Palet 11 Turunan", "11-Step Color Palette")}</h3>
+              <p>{pick("Mode Monochrome & Warna dengan gradasi tint–shade presisi untuk harmoni Nirmana.", "Monochrome & Color modes with precise tint-to-shade gradations for balanced harmony.")}</p>
             </div>
             <div className="pro-feature-tile">
               <span className="pro-feature-tag">02 · GEOMETRY</span>
-              <h3>Auto Grid &amp; Fill Irisan</h3>
-              <p>Buat grid 5–300 mm otomatis dan warnai tiap ruang irisan dengan anti-celah halus.</p>
+              <h3>{pick("Auto Grid & Fill Irisan", "Auto Grid & Region Fill")}</h3>
+              <p>{pick("Buat grid 5–300 mm otomatis dan warnai tiap ruang irisan dengan anti-celah halus.", "Generate 5–300 mm fillable grids and color enclosed intersections with micro-gap healing.")}</p>
             </div>
             <div className="pro-feature-tile">
               <span className="pro-feature-tag">03 · OP-ART</span>
-              <h3>Shadow 3D &amp; Titik Ilusi</h3>
-              <p>Kuas airbrush berbayang lembut dan 5 model titik (termasuk bintang 4 ilusi optik).</p>
+              <h3>{pick("Shadow 3D & Titik Ilusi", "3D Shadow & Illusion Points")}</h3>
+              <p>{pick("Kuas airbrush berbayang lembut dan 5 model titik (termasuk bintang 4 ilusi optik).", "Soft airbrush 3D shadow strokes and 5 geometric point styles including 4-point optical stars.")}</p>
             </div>
             <div className="pro-feature-tile">
               <span className="pro-feature-tag">04 · EXPORT</span>
               <h3>PNG 200 DPI &amp; SVG</h3>
-              <p>Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.</p>
+              <p>{pick("Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.", "Export clean print-ready artwork without guide lines, or save editable .nirmana project files.")}</p>
             </div>
           </section>
 

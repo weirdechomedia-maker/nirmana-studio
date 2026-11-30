@@ -5,6 +5,7 @@ import {
   createDocumentSettings,
   createNirmanaDocument,
 } from "../engine/documentFactory";
+import { useLang } from "../lib/i18n";
 import type { Orientation, PaperSize } from "../types/document";
 import "./NewDocument.css";
 
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function NewDocument({ onBack, onCreate }: Props) {
+  const { pick } = useLang();
   const [name, setName] = useState("Untitled Nirmana");
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
@@ -31,7 +33,12 @@ export default function NewDocument({ onBack, onCreate }: Props) {
 
   function handleCreate() {
     if (width <= 0 || height <= 0 || width > 2000 || height > 2000) {
-      alert("Ukuran kanvas harus lebih dari 0 dan maksimal 2000 mm.");
+      alert(
+        pick(
+          "Ukuran kanvas harus lebih dari 0 dan maksimal 2000 mm.",
+          "Canvas size must be greater than 0 and at most 2000 mm.",
+        ),
+      );
       return;
     }
 
@@ -49,7 +56,7 @@ export default function NewDocument({ onBack, onCreate }: Props) {
     <main className="new-document">
       <header className="newdoc-header">
         <button className="back-button" onClick={onBack}>
-          <ArrowLeft size={17} /> Kembali
+          <ArrowLeft size={17} /> {pick("Kembali", "Back")}
         </button>
         <span>NEW PROJECT / 001</span>
       </header>
@@ -57,22 +64,34 @@ export default function NewDocument({ onBack, onCreate }: Props) {
       <div className="newdoc-content">
         <section className="newdoc-intro">
           <span className="eyebrow">START A NEW CREATION</span>
-          <h1>Siapkan ruang<br /><em>berkaryamu.</em></h1>
-          <p>Tentukan media kerja sebelum mulai bereksperimen dengan komposisi.</p>
+          <h1>
+            {pick(
+              <>Siapkan ruang<br /><em>berkaryamu.</em></>,
+              <>Set up your<br /><em>creative canvas.</em></>,
+            )}
+          </h1>
+          <p>
+            {pick(
+              "Tentukan media kerja sebelum mulai bereksperimen dengan komposisi.",
+              "Choose your canvas dimensions before building geometric & Op-Art compositions.",
+            )}
+          </p>
         </section>
 
         <div className="setup-layout">
           <section className="setup-form">
-            <label className="field-label" htmlFor="document-name">NAMA DOKUMEN</label>
+            <label className="field-label" htmlFor="document-name">
+              {pick("NAMA DOKUMEN", "DOCUMENT NAME")}
+            </label>
             <input
               id="document-name"
               className="text-field"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Nama karya"
+              placeholder={pick("Nama karya", "Artwork title")}
             />
 
-            <label className="field-label">UKURAN KERTAS</label>
+            <label className="field-label">{pick("UKURAN KERTAS", "PAPER SIZE")}</label>
             <div className="paper-options">
               {(["A4", "A3", "CUSTOM"] as PaperSize[]).map((size) => (
                 <button
@@ -83,7 +102,7 @@ export default function NewDocument({ onBack, onCreate }: Props) {
                   <strong>{size === "CUSTOM" ? "Custom" : size}</strong>
                   <span>
                     {size === "A4" ? "210 × 297 mm" :
-                     size === "A3" ? "297 × 420 mm" : "Atur sendiri"}
+                     size === "A3" ? "297 × 420 mm" : pick("Atur sendiri", "Custom mm")}
                   </span>
                 </button>
               ))}
@@ -91,16 +110,16 @@ export default function NewDocument({ onBack, onCreate }: Props) {
 
             {paper === "CUSTOM" && (
               <div className="custom-fields">
-                <label>Lebar (mm)
+                <label>{pick("Lebar (mm)", "Width (mm)")}
                   <NumericInput min={10} max={2000} integer value={customWidth} onCommit={setCustomWidth} />
                 </label>
-                <label>Tinggi (mm)
+                <label>{pick("Tinggi (mm)", "Height (mm)")}
                   <NumericInput min={10} max={2000} integer value={customHeight} onCommit={setCustomHeight} />
                 </label>
               </div>
             )}
 
-            <label className="field-label">ORIENTASI</label>
+            <label className="field-label">{pick("ORIENTASI", "ORIENTATION")}</label>
             <div className="orientation-options">
               <button className={orientation === "portrait" ? "selected" : ""}
                 onClick={() => setOrientation("portrait")}>
@@ -113,7 +132,7 @@ export default function NewDocument({ onBack, onCreate }: Props) {
             </div>
 
             <button className="create-button" onClick={handleCreate}>
-              <FilePlus2 size={18} /> Buat Kanvas <ArrowRight size={18} />
+              <FilePlus2 size={18} /> {pick("Buat Kanvas", "Create Canvas")} <ArrowRight size={18} />
             </button>
           </section>
 

@@ -2,6 +2,80 @@ const DEFAULT_MODEL = "gemini-4-hydrogen";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const MAX_BASE64_LEN = 5_500_000;
 
+const GALLERY_CATEGORIES = new Set([
+  "op-art",
+  "garis",
+  "bidang",
+  "titik",
+  "warna",
+  "simetri",
+  "radial",
+]);
+const MAX_GALLERY_IMAGE_CHARS = 320_000;
+const GALLERY_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function validateGalleryPayload(body) {
+  if (!body || typeof body !== "object") {
+    return { ok: false, error: "Payload JSON tidak valid." };
+  }
+  const title = typeof body.title === "string" ? body.title.trim().replace(/\s+/g, " ") : "";
+  const authorName = typeof body.authorName === "string" ? body.authorName.trim().replace(/\s+/g, " ") : "";
+  const category = typeof body.category === "string" ? body.category.trim().toLowerCase() : "";
+  const technique = typeof body.technique === "string" ? body.technique.trim().replace(/\s+/g, " ") : "";
+  const imageData = typeof body.imageData === "string" ? body.imageData.trim() : "";
+
+  if (title.length < 2 || title.length > 80) {
+    return { ok: false, error: "Judul karya harus 2–80 karakter." };
+  }
+  if (authorName.length < 2 || authorName.length > 40) {
+    return { ok: false, error: "Nama kreator harus 2–40 karakter." };
+  }
+  if (!GALLERY_CATEGORIES.has(category)) {
+    return { ok: false, error: "Kategori karya tidak valid." };
+  }
+  if (technique.length > 160) {
+    return { ok: false, error: "Catatan teknik maksimal 160 karakter." };
+  }
+  if (!imageData || imageData.length > MAX_GALLERY_IMAGE_CHARS) {
+    return { ok: false, error: "Gambar kosong atau melebihi batas ukuran (maks ~240 KB)." };
+  }
+  if (!GALLERY_DATA_URL_RE.test(imageData)) {
+    return { ok: false, error: "Format gambar harus JPG, PNG, atau WebP." };
+  }
+
+  return { ok: true, data: { title, authorName, category, technique, imageData } };
+}
+
+function verifyAdminAuth(request, env) {
+  const expected = typeof env.GALLERY_ADMIN_KEY === "string" ? env.GALLERY_ADMIN_KEY.trim() : "";
+  if (!expected) {
+    return {
+      ok: false,
+      status: 503,
+      error: "GALLERY_ADMIN_KEY belum dipasang di Cloudflare Worker Secrets.",
+    };
+  }
+  const provided = (request.headers.get("x-admin-key") || "").trim();
+  if (!timingSafeEqualStr(provided, expected)) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Kunci kurator tidak valid.",
+    };
+  }
+  return { ok: true };
+}
+
 function buildVisionPrompt(includeColors) {
   const colorInstruction = includeColors
     ? `For "modular_grid" with COLOR enabled, you may include a 6-digit hex color string (e.g. "#111111", "#ef4444") as the LAST element of cellRects ([u,v,uw,uh,"#hex"]) or cellPolygons ({"points":[[u,v],...],"fill":"#hex"}).`
@@ -281,9 +355,212 @@ async function callGeminiVision(apiKey, model, mimeType, imageBase64, includeCol
   });
 }
 
+async function handleGalleryRoutes(request, env, url) {
+  const db = env.GALLERY_DB;
+
+  if (url.pathname === "/api/gallery" && request.method === "GET") {
+    if (!db) {
+      return jsonResponse({ ok: true, configured: false, items: [] });
+    }
+    const category = (url.searchParams.get("category") || "all").trim().toLowerCase();
+    const limitRaw = Number(url.searchParams.get("limit") || 40);
+    const limit = Math.max(1, Math.min(60, Number.isFinite(limitRaw) ? Math.round(limitRaw) : 40));
+
+    try {
+      const stmt =
+        category !== "all" && GALLERY_CATEGORIES.has(category)
+          ? db
+              .prepare(
+                `SELECT id, title, author_name, category, technique, image_data, status, likes, curator_note, created_at, reviewed_at
+                 FROM gallery_artworks
+                 WHERE status = 'approved' AND category = ?
+                 ORDER BY created_at DESC
+                 LIMIT ?`,
+              )
+              .bind(category, limit)
+          : db
+              .prepare(
+                `SELECT id, title, author_name, category, technique, image_data, status, likes, curator_note, created_at, reviewed_at
+                 FROM gallery_artworks
+                 WHERE status = 'approved'
+                 ORDER BY created_at DESC
+                 LIMIT ?`,
+              )
+              .bind(limit);
+      const { results } = await stmt.all();
+      return jsonResponse({ ok: true, configured: true, items: results || [] });
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: "Gagal membaca Galeri Komunitas.", detail: String(err).slice(0, 180) },
+        500,
+      );
+    }
+  }
+
+  if (url.pathname === "/api/gallery/submit" && request.method === "POST") {
+    if (!db) {
+      return jsonResponse(
+        { ok: false, error: "Database Galeri Komunitas (D1 GALLERY_DB) belum terpasang." },
+        503,
+      );
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Body JSON tidak valid." }, 400);
+    }
+    const check = validateGalleryPayload(body);
+    if (!check.ok) {
+      return jsonResponse({ ok: false, error: check.error }, 400);
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    try {
+      await db
+        .prepare(
+          `INSERT INTO gallery_artworks
+           (id, title, author_name, category, technique, image_data, status, likes, curator_note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, '', ?)`,
+        )
+        .bind(
+          id,
+          check.data.title,
+          check.data.authorName,
+          check.data.category,
+          check.data.technique,
+          check.data.imageData,
+          now,
+        )
+        .run();
+      return jsonResponse({ ok: true, id, status: "pending" }, 201);
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: "Gagal menyimpan kiriman karya.", detail: String(err).slice(0, 180) },
+        500,
+      );
+    }
+  }
+
+  if (url.pathname === "/api/gallery/like" && request.method === "POST") {
+    if (!db) {
+      return jsonResponse({ ok: false, error: "Database Galeri belum terpasang." }, 503);
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Body JSON tidak valid." }, 400);
+    }
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    if (!id || id.length > 64) {
+      return jsonResponse({ ok: false, error: "ID karya tidak valid." }, 400);
+    }
+    try {
+      await db
+        .prepare("UPDATE gallery_artworks SET likes = likes + 1 WHERE id = ? AND status = 'approved'")
+        .bind(id)
+        .run();
+      const row = await db
+        .prepare("SELECT likes FROM gallery_artworks WHERE id = ?")
+        .bind(id)
+        .first();
+      return jsonResponse({ ok: true, id, likes: Number(row?.likes ?? 0) });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: "Gagal mencatat suka.", detail: String(err).slice(0, 180) }, 500);
+    }
+  }
+
+  if (url.pathname === "/api/gallery/admin/list" && request.method === "GET") {
+    const auth = verifyAdminAuth(request, env);
+    if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    if (!db) {
+      return jsonResponse({ ok: false, error: "Database D1 GALLERY_DB belum terpasang." }, 503);
+    }
+    const statusParam = (url.searchParams.get("status") || "pending").trim().toLowerCase();
+    const allowedStatuses = new Set(["pending", "approved", "rejected"]);
+    try {
+      const listStmt = allowedStatuses.has(statusParam)
+        ? db
+            .prepare(
+              `SELECT id, title, author_name, category, technique, image_data, status, likes, curator_note, created_at, reviewed_at
+               FROM gallery_artworks
+               WHERE status = ?
+               ORDER BY created_at DESC
+               LIMIT 60`,
+            )
+            .bind(statusParam)
+        : db.prepare(
+            `SELECT id, title, author_name, category, technique, image_data, status, likes, curator_note, created_at, reviewed_at
+             FROM gallery_artworks
+             ORDER BY created_at DESC
+             LIMIT 60`,
+          );
+      const { results } = await listStmt.all();
+      const countsRes = await db
+        .prepare("SELECT status, COUNT(*) as total FROM gallery_artworks GROUP BY status")
+        .all();
+      const counts = { pending: 0, approved: 0, rejected: 0 };
+      for (const row of countsRes.results || []) {
+        if (row.status in counts) counts[row.status] = Number(row.total) || 0;
+      }
+      return jsonResponse({ ok: true, items: results || [], counts });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: "Gagal memuat antrean kurasi.", detail: String(err).slice(0, 180) }, 500);
+    }
+  }
+
+  if (url.pathname === "/api/gallery/admin/review" && request.method === "POST") {
+    const auth = verifyAdminAuth(request, env);
+    if (!auth.ok) return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    if (!db) {
+      return jsonResponse({ ok: false, error: "Database D1 GALLERY_DB belum terpasang." }, 503);
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Body JSON tidak valid." }, 400);
+    }
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    const action = typeof body?.action === "string" ? body.action.trim().toLowerCase() : "";
+    const note = typeof body?.note === "string" ? body.note.trim().slice(0, 160) : "";
+
+    if (!id || id.length > 64) {
+      return jsonResponse({ ok: false, error: "ID karya tidak valid." }, 400);
+    }
+    if (!["approve", "reject", "delete"].includes(action)) {
+      return jsonResponse({ ok: false, error: "Aksi kurasi harus approve, reject, atau delete." }, 400);
+    }
+
+    try {
+      if (action === "delete") {
+        await db.prepare("DELETE FROM gallery_artworks WHERE id = ?").bind(id).run();
+        return jsonResponse({ ok: true, id, action: "delete" });
+      }
+      const nextStatus = action === "approve" ? "approved" : "rejected";
+      const now = new Date().toISOString();
+      await db
+        .prepare("UPDATE gallery_artworks SET status = ?, curator_note = ?, reviewed_at = ? WHERE id = ?")
+        .bind(nextStatus, note, now, id)
+        .run();
+      return jsonResponse({ ok: true, id, status: nextStatus });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: "Gagal memperbarui status kurasi.", detail: String(err).slice(0, 180) }, 500);
+    }
+  }
+
+  return jsonResponse({ ok: false, error: "Method atau endpoint galeri tidak ditemukan." }, 404);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/gallery" || url.pathname.startsWith("/api/gallery/")) {
+      return handleGalleryRoutes(request, env, url);
+    }
 
     if (url.pathname === "/api/ai-trace") {
       if (request.method !== "POST") {
