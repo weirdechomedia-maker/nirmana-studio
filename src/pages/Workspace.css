@@ -1675,3 +1675,62 @@
 .ws-canvas-area.is-zoomed {
   padding: 120px 100px 160px 100px !important;
 }
+
+/* v37.1: Static Floating Palette Box (tidak ikut membesar/mengecil saat kanvas di-zoom) */
+.ws-floating-palette {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(92vw, 440px);
+  padding: 6px 8px;
+  border-radius: 999px;
+  background: rgba(24, 27, 32, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(10px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.ws-floating-palette::-webkit-scrollbar {
+  display: none;
+}
+.ws-fp-swatch {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e5e7eb;
+  background: #232730;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.ws-fp-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #8bbd45;
+  transform: scale(1.1);
+}
+.ws-fp-close {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #d1d5db;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}

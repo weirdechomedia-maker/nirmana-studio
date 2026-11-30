@@ -84,6 +84,7 @@ import {
 } from "../lib/imageToVector";
 import { exportDocumentAsTimelapse } from "../lib/exportTimelapse";
 import ColorPalettePanel from "../components/ColorPalettePanel";
+import NumericInput from "../components/NumericInput";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import {
   generateAutoGridObjects,
@@ -727,7 +728,10 @@ export default function Workspace({ document, onBack }: Props) {
   const [eraserPoints, setEraserPoints] = useState<Coordinate[]>([]);
   const [gridStyle, setGridStyle] = useState<GridStyle>("square");
   const [radialSpokes, setRadialSpokes] = useState<number>(16);
-  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null });
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
+  const [floatingPaletteOpen, setFloatingPaletteOpen] = useState<boolean>(false);
+  const [paperTexture, setPaperTexture] = useState<"none" | "sketch" | "watercolor" | "linen">("none");
+  const [paperTextureOpacity, setPaperTextureOpacity] = useState<number>(0.22);
   const [drawCrosshair, setDrawCrosshair] = useState<Coordinate | null>(null);
   const [pointShape, setPointShape] = useState<PointShape>("star4");
   const [pointSize, setPointSize] = useState<number>(2.5);
@@ -2543,21 +2547,34 @@ export default function Workspace({ document, onBack }: Props) {
       dy = clamp(dy, -minY, height - maxY);
     }
 
-    const movedObjects = dragState.originalObjects.map((object) =>
-      dragState.selectedIds.includes(object.id)
+    const dragIdSet = new Set(dragState.selectedIds);
+    let movedObjects = dragState.originalObjects.map((object) =>
+      dragIdSet.has(object.id)
         ? translateObjectScreen(object, dx, dy)
         : object,
     );
+    const guides = computeAlignmentGuides(dragIdSet, movedObjects, width, height, 2.5);
+    if (guides.snapDx !== 0 || guides.snapDy !== 0) {
+      const snappedDx = Number.isFinite(minX)
+        ? clamp(dx + guides.snapDx, -minX, width - maxX)
+        : dx + guides.snapDx;
+      const snappedDy = Number.isFinite(minY)
+        ? clamp(dy + guides.snapDy, -minY, height - maxY)
+        : dy + guides.snapDy;
+      movedObjects = dragState.originalObjects.map((object) =>
+        dragIdSet.has(object.id)
+          ? translateObjectScreen(object, snappedDx, snappedDy)
+          : object,
+      );
+    }
     setObjects(movedObjects);
-    setAlignmentGuides(
-      computeAlignmentGuides(new Set(dragState.selectedIds), movedObjects, width, height, 2.5),
-    );
+    setAlignmentGuides(guides);
   }
 
   function handlePointerUp(event: PointerEvent<SVGSVGElement>) {
     pointerDownRef.current = false;
     setDrawCrosshair(null);
-    setAlignmentGuides({ verticalX: null, horizontalY: null });
+    setAlignmentGuides({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
 
     if (panStateRef.current) {
       panStateRef.current = null;
@@ -2852,7 +2869,7 @@ export default function Workspace({ document, onBack }: Props) {
     setBrushPoints([]);
     setEraserPoints([]);
     setDrawCrosshair(null);
-    setAlignmentGuides({ verticalX: null, horizontalY: null });
+    setAlignmentGuides({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
     panStateRef.current = null;
     setIsPanning(false);
     clearSelection();
@@ -4316,6 +4333,16 @@ export default function Workspace({ document, onBack }: Props) {
             >
               {canvasBackdrop === "dark" ? <Sun size={14} /> : <Moon size={14} />}
             </button>
+            <span className="ws-zoom-sep" aria-hidden="true" />
+            <button
+              type="button"
+              title={floatingPaletteOpen ? "Tutup Palet Melayang" : "Buka Palet Warna Melayang (Ukuran Statis)"}
+              aria-label="Palet Warna Melayang"
+              style={floatingPaletteOpen ? { color: "#a3e635" } : undefined}
+              onClick={() => setFloatingPaletteOpen((v) => !v)}
+            >
+              <Palette size={14} />
+            </button>
             {refImageUrl && (
               <>
                 <span className="ws-zoom-sep" aria-hidden="true" />
@@ -4331,6 +4358,45 @@ export default function Workspace({ document, onBack }: Props) {
               </>
             )}
           </div>
+
+          {floatingPaletteOpen && (
+            <div className="ws-floating-palette" role="toolbar" aria-label="Palet Warna Melayang">
+              <button
+                type="button"
+                className={`ws-fp-swatch ${activeFill === "none" ? "active" : ""}`}
+                title="Tanpa Isi"
+                onClick={() => applyFillColor("none")}
+              >
+                ∅
+              </button>
+              {[
+                "#111827", "#ffffff", "#ef4444", "#f97316", "#f59e0b", "#eab308",
+                "#84cc16", "#22c55e", "#14b8a6", "#06b6d4", "#3b82f6", "#6366f1",
+                "#8b5cf6", "#ec4899", "#92400e", "#64748b",
+              ].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  className={`ws-fp-swatch ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
+                  style={{ background: hex }}
+                  title={hex}
+                  onClick={() => {
+                    if (activeTool === "brush") setBrushColor(hex);
+                    else applyFillColor(hex);
+                  }}
+                />
+              ))}
+              <button
+                type="button"
+                className="ws-fp-close"
+                title="Tutup Palet Melayang"
+                aria-label="Tutup Palet Melayang"
+                onClick={() => setFloatingPaletteOpen(false)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -4452,6 +4518,32 @@ export default function Workspace({ document, onBack }: Props) {
                   <clipPath id="nirmana-ref-clip">
                     <rect x={0} y={0} width={width} height={height} />
                   </clipPath>
+                  {paperTexture === "sketch" && (
+                    <filter id="nirmana-tex-sketch" x="0%" y="0%" width="100%" height="100%">
+                      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" stitchTiles="stitch" result="noise" />
+                      <feColorMatrix type="saturate" values="0" in="noise" result="gray" />
+                      <feComponentTransfer in="gray">
+                        <feFuncR type="linear" slope="0.45" intercept="0.55" />
+                        <feFuncG type="linear" slope="0.45" intercept="0.55" />
+                        <feFuncB type="linear" slope="0.45" intercept="0.55" />
+                      </feComponentTransfer>
+                    </filter>
+                  )}
+                  {paperTexture === "watercolor" && (
+                    <filter id="nirmana-tex-watercolor" x="0%" y="0%" width="100%" height="100%">
+                      <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="5" seed="7" stitchTiles="stitch" result="noise" />
+                      <feDiffuseLighting in="noise" lightingColor="#f7f4eb" surfaceScale="2.2">
+                        <feDistantLight azimuth="45" elevation="58" />
+                      </feDiffuseLighting>
+                    </filter>
+                  )}
+                  {paperTexture === "linen" && (
+                    <pattern id="nirmana-tex-linen" width="3" height="3" patternUnits="userSpaceOnUse">
+                      <rect width="3" height="3" fill="#f8f6f0" />
+                      <path d="M 0 0.75 H 3 M 0 2.25 H 3" stroke="#d6cfc2" strokeWidth="0.35" opacity="0.7" />
+                      <path d="M 0.75 0 V 3 M 2.25 0 V 3" stroke="#cbc3b4" strokeWidth="0.35" opacity="0.65" />
+                    </pattern>
+                  )}
                 </defs>
 
                 <rect width={width} height={height} fill={canvasBackground} />
@@ -5270,6 +5362,25 @@ export default function Workspace({ document, onBack }: Props) {
                     </g>
                   </g>
                 )}
+                {paperTexture !== "none" && (
+                  <rect
+                    x={0}
+                    y={0}
+                    width={width}
+                    height={height}
+                    fill={paperTexture === "linen" ? "url(#nirmana-tex-linen)" : "#ffffff"}
+                    filter={
+                      paperTexture === "sketch"
+                        ? "url(#nirmana-tex-sketch)"
+                        : paperTexture === "watercolor"
+                          ? "url(#nirmana-tex-watercolor)"
+                          : undefined
+                    }
+                    opacity={paperTextureOpacity}
+                    style={{ mixBlendMode: "multiply" }}
+                    pointerEvents="none"
+                  />
+                )}
               </svg>
             </div>
           </div>
@@ -5683,6 +5794,41 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 </div>
 
+                <div className="ws-autogrid-box" style={{ marginBottom: 8 }}>
+                  <div className="ws-autogrid-header">
+                    <span>Layer Tekstur Kertas</span>
+                    <strong>{paperTexture === "none" ? "Polos" : `${Math.round(paperTextureOpacity * 100)}%`}</strong>
+                  </div>
+                  <div className="ws-layout-segmented" style={{ marginBottom: paperTexture !== "none" ? 6 : 0 }}>
+                    {([
+                      { id: "none", label: "Polos" },
+                      { id: "sketch", label: "Sketsa" },
+                      { id: "watercolor", label: "Aquarel" },
+                      { id: "linen", label: "Linen" },
+                    ] as const).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={paperTexture === t.id ? "active" : ""}
+                        onClick={() => setPaperTexture(t.id)}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  {paperTexture !== "none" && (
+                    <input
+                      type="range"
+                      className="ws-autogrid-slider"
+                      min={5}
+                      max={60}
+                      step={5}
+                      value={Math.round(paperTextureOpacity * 100)}
+                      onChange={(e) => setPaperTextureOpacity(Number(e.currentTarget.value) / 100)}
+                    />
+                  )}
+                </div>
+
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
                     <span>Live Mirror (Simetri Langsung)</span>
@@ -5755,32 +5901,32 @@ export default function Workspace({ document, onBack }: Props) {
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 6 }}>
                       <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
                         <span>Kolom</span>
-                        <input type="number" min={1} max={20} value={propRepeatCols} onChange={(e) => setPropRepeatCols(clamp(Number(e.currentTarget.value) || 1, 1, 20))} />
+                        <NumericInput min={1} max={20} integer value={propRepeatCols} onCommit={setPropRepeatCols} />
                       </label>
                       <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
                         <span>Baris</span>
-                        <input type="number" min={1} max={20} value={propRepeatRows} onChange={(e) => setPropRepeatRows(clamp(Number(e.currentTarget.value) || 1, 1, 20))} />
+                        <NumericInput min={1} max={20} integer value={propRepeatRows} onCommit={setPropRepeatRows} />
                       </label>
                       <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
                         <span>Jarak</span>
-                        <input type="number" min={-50} max={100} value={propRepeatGap} onChange={(e) => setPropRepeatGap(clamp(Number(e.currentTarget.value) || 0, -50, 100))} />
+                        <NumericInput min={-50} max={100} value={propRepeatGap} onCommit={setPropRepeatGap} />
                       </label>
                     </div>
                   ) : propRepeatMode === "step-scale" ? (
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 6 }}>
                       <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
                         <span>Jumlah ({propRepeatSteps}×)</span>
-                        <input type="number" min={1} max={24} value={propRepeatSteps} onChange={(e) => setPropRepeatSteps(clamp(Number(e.currentTarget.value) || 1, 1, 24))} />
+                        <NumericInput min={1} max={24} integer value={propRepeatSteps} onCommit={setPropRepeatSteps} />
                       </label>
                       <label className="ws-property ws-property-edit" style={{ flexDirection: "column", alignItems: "stretch", gap: 2 }}>
                         <span>Skala ({propRepeatScalePct}%)</span>
-                        <input type="number" min={40} max={150} value={propRepeatScalePct} onChange={(e) => setPropRepeatScalePct(clamp(Number(e.currentTarget.value) || 85, 40, 150))} />
+                        <NumericInput min={40} max={150} integer value={propRepeatScalePct} onCommit={setPropRepeatScalePct} />
                       </label>
                     </div>
                   ) : (
                     <label className="ws-property ws-property-edit" style={{ marginBottom: 6 }}>
                       <span>Jumlah Putar ({propRepeatSteps}×)</span>
-                      <input type="number" min={2} max={36} value={propRepeatSteps} onChange={(e) => setPropRepeatSteps(clamp(Number(e.currentTarget.value) || 8, 2, 36))} />
+                      <NumericInput min={2} max={36} integer value={propRepeatSteps} onCommit={setPropRepeatSteps} />
                     </label>
                   )}
                   <button
@@ -6155,13 +6301,11 @@ export default function Workspace({ document, onBack }: Props) {
                 </label>
                 <label className="ws-property ws-property-edit">
                   <span>Jarak Grid ({gridUnit})</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
+                  <NumericInput
+                    min={0.5}
+                    max={300}
                     value={gridSpacing}
-                    key={`gs-${gridUnit}`}
-                    onChange={(e) => handleGridSpacingChange(e.currentTarget.value)}
+                    onCommit={(v) => handleGridSpacingChange(String(v))}
                   />
                 </label>
                 <div className="ws-property">
@@ -6239,35 +6383,23 @@ export default function Workspace({ document, onBack }: Props) {
 
                   <label className="ws-property ws-property-edit">
                     <span>Ukuran (5–300 mm)</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={5}
                       max={300}
-                      step={1}
+                      integer
                       value={autoGridSize}
-                      onChange={(e) => {
-                        const v = Number(e.currentTarget.value);
-                        if (Number.isFinite(v)) {
-                          setAutoGridSize(clamp(v, 5, 300));
-                        }
-                      }}
+                      onCommit={setAutoGridSize}
                     />
                   </label>
 
                   <label className="ws-property ws-property-edit">
                     <span>Margin Tepi (mm)</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       max={Math.max(0, Math.floor(Math.min(width, height) / 2) - 1)}
-                      step={1}
+                      integer
                       value={autoGridMargin}
-                      onChange={(e) => {
-                        const v = Number(e.currentTarget.value);
-                        if (Number.isFinite(v) && v >= 0) {
-                          setAutoGridMargin(v);
-                        }
-                      }}
+                      onCommit={setAutoGridMargin}
                     />
                   </label>
 

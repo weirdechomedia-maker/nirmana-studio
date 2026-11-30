@@ -1,3 +1,4 @@
+import NumericInput from "../components/NumericInput";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, FilePlus2 } from "lucide-react";
 import {
@@ -91,12 +92,10 @@ export default function NewDocument({ onBack, onCreate }: Props) {
             {paper === "CUSTOM" && (
               <div className="custom-fields">
                 <label>Lebar (mm)
-                  <input type="number" min="1" max="2000" value={customWidth}
-                    onChange={(e) => setCustomWidth(Number(e.target.value))} />
+                  <NumericInput min={10} max={2000} integer value={customWidth} onCommit={setCustomWidth} />
                 </label>
                 <label>Tinggi (mm)
-                  <input type="number" min="1" max="2000" value={customHeight}
-                    onChange={(e) => setCustomHeight(Number(e.target.value))} />
+                  <NumericInput min={10} max={2000} integer value={customHeight} onCommit={setCustomHeight} />
                 </label>
               </div>
             )}

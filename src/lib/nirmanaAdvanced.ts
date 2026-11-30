@@ -774,10 +774,14 @@ export function findSmartSnapPoint(
 export interface AlignmentGuides {
   verticalX: number | null;
   horizontalY: number | null;
+  snapDx: number;
+  snapDy: number;
 }
 
 /**
- * Smart Alignment Guides: menghitung garis bantu sejajar pusat kanvas / objek lain saat drag.
+ * Smart Alignment Guides + Magnetic Snap:
+ * Menghitung garis bantu sejajar & offset magnetis (snapDx, snapDy) terhadap pusat/tepi kanvas
+ * serta pusat, tepi sejajar, dan tepi berlawanan (menempel rapi) objek lain saat drag.
  */
 export function computeAlignmentGuides(
   draggedIds: Set<string>,
@@ -796,39 +800,69 @@ export function computeAlignmentGuides(
     maxX = Math.max(maxX, b.maxX);
     maxY = Math.max(maxY, b.maxY);
   }
-  if (!Number.isFinite(minX)) return { verticalX: null, horizontalY: null };
+  if (!Number.isFinite(minX)) {
+    return { verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 };
+  }
 
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
 
   let verticalX: number | null = null;
   let horizontalY: number | null = null;
+  let bestDxAbs = toleranceMm + 1e-6;
+  let bestDyAbs = toleranceMm + 1e-6;
+  let snapDx = 0;
+  let snapDy = 0;
 
-  if (Math.abs(cx - canvasWidth / 2) <= toleranceMm) verticalX = canvasWidth / 2;
-  if (Math.abs(cy - canvasHeight / 2) <= toleranceMm) horizontalY = canvasHeight / 2;
-
-  if (verticalX === null || horizontalY === null) {
-    for (const obj of objects) {
-      if (draggedIds.has(obj.id)) continue;
-      const b = getObjectBBox(obj);
-      if (!b) continue;
-      const ocx = (b.minX + b.maxX) / 2;
-      const ocy = (b.minY + b.maxY) / 2;
-      if (verticalX === null) {
-        if (Math.abs(cx - ocx) <= toleranceMm) verticalX = ocx;
-        else if (Math.abs(minX - b.minX) <= toleranceMm) verticalX = b.minX;
-        else if (Math.abs(maxX - b.maxX) <= toleranceMm) verticalX = b.maxX;
-      }
-      if (horizontalY === null) {
-        if (Math.abs(cy - ocy) <= toleranceMm) horizontalY = ocy;
-        else if (Math.abs(minY - b.minY) <= toleranceMm) horizontalY = b.minY;
-        else if (Math.abs(maxY - b.maxY) <= toleranceMm) horizontalY = b.maxY;
-      }
-      if (verticalX !== null && horizontalY !== null) break;
+  const tryX = (currentX: number, targetX: number) => {
+    const delta = targetX - currentX;
+    const abs = Math.abs(delta);
+    if (abs < bestDxAbs) {
+      bestDxAbs = abs;
+      snapDx = Number(delta.toFixed(3));
+      verticalX = Number(targetX.toFixed(2));
     }
+  };
+
+  const tryY = (currentY: number, targetY: number) => {
+    const delta = targetY - currentY;
+    const abs = Math.abs(delta);
+    if (abs < bestDyAbs) {
+      bestDyAbs = abs;
+      snapDy = Number(delta.toFixed(3));
+      horizontalY = Number(targetY.toFixed(2));
+    }
+  };
+
+  // 1. Pusat & tepi kanvas
+  tryX(cx, canvasWidth / 2);
+  tryX(minX, 0);
+  tryX(maxX, canvasWidth);
+  tryY(cy, canvasHeight / 2);
+  tryY(minY, 0);
+  tryY(maxY, canvasHeight);
+
+  // 2. Pusat, tepi sejajar, dan tepi menempel (kiri-ke-kanan / atas-ke-bawah) terhadap objek lain
+  for (const obj of objects) {
+    if (draggedIds.has(obj.id)) continue;
+    const b = getObjectBBox(obj);
+    if (!b) continue;
+    const ocx = (b.minX + b.maxX) / 2;
+    const ocy = (b.minY + b.maxY) / 2;
+    tryX(cx, ocx);
+    tryX(minX, b.minX);
+    tryX(maxX, b.maxX);
+    tryX(minX, b.maxX);
+    tryX(maxX, b.minX);
+
+    tryY(cy, ocy);
+    tryY(minY, b.minY);
+    tryY(maxY, b.maxY);
+    tryY(minY, b.maxY);
+    tryY(maxY, b.minY);
   }
 
-  return { verticalX, horizontalY };
+  return { verticalX, horizontalY, snapDx, snapDy };
 }
 
 /**
