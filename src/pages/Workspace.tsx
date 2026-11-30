@@ -87,6 +87,11 @@ import ColorPalettePanel from "../components/ColorPalettePanel";
 import NumericInput from "../components/NumericInput";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import {
+  computeGridNumberLabels,
+  type GridNumberLayout,
+  type GridNumberMode,
+} from "../lib/gridNumbers";
+import {
   generateAutoGridObjects,
   type AutoGridMode,
 } from "../lib/autoGridGenerator";
@@ -652,6 +657,11 @@ function createHistoryEntry(
 
 export default function Workspace({ document, onBack }: Props) {
   const [showGrid, setShowGrid] = useState(true);
+  const [showGridNumbers, setShowGridNumbers] = useState(false);
+  const [gridNumberMode, setGridNumberMode] = useState<GridNumberMode>("symmetry");
+  const [gridNumberLayout, setGridNumberLayout] = useState<GridNumberLayout>("axes");
+  const [gridNumberOpacity, setGridNumberOpacity] = useState(0.55);
+  const [rectScalePct, setRectScalePct] = useState(100);
   // --- Stage 3.2: Grid System (per-dokumen; snapping OFF default) ---
   const [gridSpacing, setGridSpacing] = useState<number>(() => {
     const v = document.settings.gridSpacing;
@@ -3590,6 +3600,24 @@ export default function Workspace({ document, onBack }: Props) {
     });
   }
 
+  function applyRectangleScale(percent: number) {
+    if (!selectedObject || selectedObject.type !== "rectangle") return;
+    if (!Number.isFinite(percent) || percent <= 0) return;
+    const factor = Math.max(0.05, Math.min(20, percent / 100));
+    const newW = Math.max(1, Number((selectedObject.width * factor).toFixed(2)));
+    const newH = Math.max(1, Number((selectedObject.height * factor).toFixed(2)));
+    const cx = selectedObject.x + selectedObject.width / 2;
+    const cy = selectedObject.y + selectedObject.height / 2;
+    const nextX = Number((cx - newW / 2).toFixed(2));
+    const nextY = Number((cy - newH / 2).toFixed(2));
+    const next = objects.map((obj) =>
+      obj.id === selectedObject.id && obj.type === "rectangle"
+        ? { ...obj, x: nextX, y: nextY, width: newW, height: newH }
+        : obj,
+    );
+    commitObjects(next, `Skala kotak ${Math.round(percent)}%`);
+  }
+
   function applyFillColor(color: string) {
     setActiveFill(color);
     const editableIds = getEditableSelectedIds();
@@ -4747,6 +4775,45 @@ export default function Workspace({ document, onBack }: Props) {
                   </g>
                 )}
 
+                {showGridNumbers && (() => {
+                  const overlay = computeGridNumberLabels(
+                    width,
+                    height,
+                    gridSpacingMm,
+                    gridNumberMode,
+                    gridNumberLayout,
+                  );
+                  const fontSize = Number(
+                    Math.max(1.8, Math.min(gridSpacingMm * 0.42, 6.2)).toFixed(2),
+                  );
+                  return (
+                    <g
+                      pointerEvents="none"
+                      className="ws-grid-numbers"
+                      opacity={gridNumberOpacity}
+                    >
+                      {overlay.labels.map((lbl) => (
+                        <text
+                          key={lbl.key}
+                          x={lbl.x}
+                          y={lbl.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={fontSize}
+                          fontWeight="700"
+                          fontFamily="'DM Mono', 'JetBrains Mono', monospace"
+                          fill="#0f172a"
+                          stroke="#ffffff"
+                          strokeWidth={Number((fontSize * 0.16).toFixed(2))}
+                          paintOrder="stroke"
+                        >
+                          {lbl.text}
+                        </text>
+                      ))}
+                    </g>
+                  );
+                })()}
+
                 {mirrorMode !== "off" && (
                   <g pointerEvents="none" className="ws-mirror-guides">
                     {(mirrorMode === "horizontal" ||
@@ -5328,6 +5395,12 @@ export default function Workspace({ document, onBack }: Props) {
                   const prevSeg = autoExtendLine && Math.hypot(linePreview.x - lineStart.x, linePreview.y - lineStart.y) >= 2
                     ? extendLineToBoundaries(lineStart, linePreview, objects, width, height)
                     : { x1: lineStart.x, y1: lineStart.y, x2: linePreview.x, y2: linePreview.y };
+                  const lenMm = Math.hypot(prevSeg.x2 - prevSeg.x1, prevSeg.y2 - prevSeg.y1);
+                  const cells = (lenMm / Math.max(0.5, gridSpacingMm)).toFixed(1).replace(/\.0$/, "");
+                  const midX = (prevSeg.x1 + prevSeg.x2) / 2;
+                  const midY = (prevSeg.y1 + prevSeg.y2) / 2 - 4;
+                  const hudText = `${lenMm.toFixed(1).replace(/\.0$/, "")} mm · ${cells} kotak`;
+                  const hudW = Math.max(28, hudText.length * 2.15 + 6);
                   return (
                     <>
                       <circle cx={prevSeg.x1} cy={prevSeg.y1} r="1.5" fill="#8bbd45" />
@@ -5341,6 +5414,29 @@ export default function Workspace({ document, onBack }: Props) {
                         strokeDasharray="2 1"
                       />
                       <circle cx={prevSeg.x2} cy={prevSeg.y2} r="1.2" fill="#8bbd45" />
+                      {lenMm >= 1 && (
+                        <g pointerEvents="none">
+                          <rect
+                            x={Math.max(2, Math.min(width - hudW - 2, midX - hudW / 2))}
+                            y={Math.max(2, midY - 4)}
+                            width={hudW}
+                            height={7.5}
+                            rx={2}
+                            fill="rgba(17, 24, 39, 0.88)"
+                          />
+                          <text
+                            x={Math.max(2, Math.min(width - hudW - 2, midX - hudW / 2)) + hudW / 2}
+                            y={Math.max(2, midY - 4) + 3.9}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize="3.4"
+                            fontWeight="600"
+                            fill="#d8f36a"
+                          >
+                            {hudText}
+                          </text>
+                        </g>
+                      )}
                     </>
                   );
                 })()}
@@ -5376,19 +5472,48 @@ export default function Workspace({ document, onBack }: Props) {
                   </>
                 )}
 
-                {shapeStart && shapePreview && activeTool === "rectangle" && (
-                  <rect
-                    x={Math.min(shapeStart.x, shapePreview.x)}
-                    y={Math.min(shapeStart.y, shapePreview.y)}
-                    width={Math.abs(shapePreview.x - shapeStart.x)}
-                    height={Math.abs(shapePreview.y - shapeStart.y)}
-                    fill="rgba(139,189,69,0.08)"
-                    stroke="#8bbd45"
-                    strokeWidth="0.7"
-                    strokeDasharray="2 1"
-                    pointerEvents="none"
-                  />
-                )}
+                {shapeStart && shapePreview && activeTool === "rectangle" && (() => {
+                  const rx = Math.min(shapeStart.x, shapePreview.x);
+                  const ry = Math.min(shapeStart.y, shapePreview.y);
+                  const rw = Math.abs(shapePreview.x - shapeStart.x);
+                  const rh = Math.abs(shapePreview.y - shapeStart.y);
+                  const cW = (rw / Math.max(0.5, gridSpacingMm)).toFixed(1).replace(/\.0$/, "");
+                  const cH = (rh / Math.max(0.5, gridSpacingMm)).toFixed(1).replace(/\.0$/, "");
+                  const hudText = `${rw.toFixed(0)}×${rh.toFixed(0)} mm · ${cW}×${cH} kotak`;
+                  const hudW = Math.max(36, hudText.length * 2.15 + 6);
+                  const hudX = Math.max(2, Math.min(width - hudW - 2, rx + rw / 2 - hudW / 2));
+                  const hudY = ry >= 10 ? ry - 9.5 : ry + rh + 2;
+                  return (
+                    <g pointerEvents="none">
+                      <rect
+                        x={rx}
+                        y={ry}
+                        width={rw}
+                        height={rh}
+                        fill="rgba(139,189,69,0.08)"
+                        stroke="#8bbd45"
+                        strokeWidth="0.7"
+                        strokeDasharray="2 1"
+                      />
+                      {(rw >= 1 || rh >= 1) && (
+                        <>
+                          <rect x={hudX} y={hudY} width={hudW} height={7.5} rx={2} fill="rgba(17, 24, 39, 0.88)" />
+                          <text
+                            x={hudX + hudW / 2}
+                            y={hudY + 3.9}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize="3.4"
+                            fontWeight="600"
+                            fill="#d8f36a"
+                          >
+                            {hudText}
+                          </text>
+                        </>
+                      )}
+                    </g>
+                  );
+                })()}
 
                 {shapeStart && shapePreview && activeTool === "circle" && (
                   <circle
@@ -6420,6 +6545,66 @@ export default function Workspace({ document, onBack }: Props) {
                   </select>
                 </div>
 
+                <div className="ws-autogrid-box" style={{ marginBottom: 8 }}>
+                  <label className="ws-property ws-property-toggle" style={{ marginBottom: showGridNumbers ? 6 : 0 }}>
+                    <span>Angka &amp; Peta Grid (Panduan)</span>
+                    <input
+                      type="checkbox"
+                      checked={showGridNumbers}
+                      onChange={(e) => setShowGridNumbers(e.currentTarget.checked)}
+                    />
+                  </label>
+                  {showGridNumbers && (
+                    <>
+                      <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                        {([
+                          { id: "symmetry", label: "1..0..1" },
+                          { id: "sequential", label: "1,2,3" },
+                          { id: "mm", label: "mm" },
+                        ] as const).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className={gridNumberMode === m.id ? "active" : ""}
+                            onClick={() => setGridNumberMode(m.id)}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                        {([
+                          { id: "axes", label: "Tepi" },
+                          { id: "diag-slash", label: "Diag /" },
+                          { id: "diag-backslash", label: "Diag \\" },
+                          { id: "pyramid", label: "Wajik" },
+                        ] as const).map((ly) => (
+                          <button
+                            key={ly.id}
+                            type="button"
+                            className={gridNumberLayout === ly.id ? "active" : ""}
+                            onClick={() => setGridNumberLayout(ly.id)}
+                          >
+                            {ly.label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="ws-property ws-property-edit" style={{ marginBottom: 2 }}>
+                        <span>Opasitas ({Math.round(gridNumberOpacity * 100)}%)</span>
+                        <input
+                          type="range"
+                          className="ws-autogrid-slider"
+                          min={20}
+                          max={90}
+                          step={5}
+                          value={Math.round(gridNumberOpacity * 100)}
+                          onChange={(e) => setGridNumberOpacity(Number(e.currentTarget.value) / 100)}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+
                 <div className="ws-autogrid-box">
                   <div className="ws-autogrid-header">
                     <span>Auto Grid (Garis Nyata)</span>
@@ -6693,8 +6878,65 @@ export default function Workspace({ document, onBack }: Props) {
                   <>
                     <label className="ws-property ws-property-edit"><span>X (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x} key={`rx-${selectedObject.id}-${selectedObject.x}`} onBlur={(e) => updateSelectedGeometry("x", e.currentTarget.value)} /></label>
                     <label className="ws-property ws-property-edit"><span>Y (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y} key={`ry-${selectedObject.id}-${selectedObject.y}`} onBlur={(e) => updateSelectedGeometry("y", e.currentTarget.value)} /></label>
-                    <label className="ws-property ws-property-edit"><span>Lebar (mm)</span><input type="number" min={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} step={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} defaultValue={selectedObject.width} key={`rw-${selectedObject.id}-${selectedObject.width}`} onBlur={(e) => updateSelectedGeometry("width", e.currentTarget.value)} /></label>
-                    <label className="ws-property ws-property-edit"><span>Tinggi (mm)</span><input type="number" min={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} step={snapEnabled ? gridSpacingMm : POSITION_INTERVAL_MM} defaultValue={selectedObject.height} key={`rh-${selectedObject.id}-${selectedObject.height}`} onBlur={(e) => updateSelectedGeometry("height", e.currentTarget.value)} /></label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Lebar (mm)</span>
+                      <NumericInput min={1} max={2000} value={selectedObject.width} onCommit={(v) => updateSelectedGeometry("width", String(v))} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Tinggi (mm)</span>
+                      <NumericInput min={1} max={2000} value={selectedObject.height} onCommit={(v) => updateSelectedGeometry("height", String(v))} />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Lebar (kotak · {gridSpacingMm}mm)</span>
+                      <NumericInput
+                        min={0.5}
+                        max={200}
+                        value={Number((selectedObject.width / Math.max(0.5, gridSpacingMm)).toFixed(2))}
+                        onCommit={(cells) => updateSelectedGeometry("width", String(Number((cells * gridSpacingMm).toFixed(2))))}
+                      />
+                    </label>
+                    <label className="ws-property ws-property-edit">
+                      <span>Tinggi (kotak · {gridSpacingMm}mm)</span>
+                      <NumericInput
+                        min={0.5}
+                        max={200}
+                        value={Number((selectedObject.height / Math.max(0.5, gridSpacingMm)).toFixed(2))}
+                        onCommit={(cells) => updateSelectedGeometry("height", String(Number((cells * gridSpacingMm).toFixed(2))))}
+                      />
+                    </label>
+                    <div className="ws-autogrid-box" style={{ marginTop: 6 }}>
+                      <div className="ws-autogrid-header">
+                        <span>Skala Kotak (%)</span>
+                      </div>
+                      <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                        {[50, 75, 125, 150, 200].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => applyRectangleScale(pct)}
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                        <NumericInput
+                          min={10}
+                          max={500}
+                          integer
+                          value={rectScalePct}
+                          onCommit={setRectScalePct}
+                        />
+                        <button
+                          type="button"
+                          className="ws-btn-small"
+                          style={{ whiteSpace: "nowrap" }}
+                          onClick={() => applyRectangleScale(rectScalePct)}
+                        >
+                          Terapkan %
+                        </button>
+                      </div>
+                    </div>
                   </>
                 ) : selectedObject.type === "circle" ? (
                   <>
