@@ -242,7 +242,13 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 function App() {
   const { lang, setLang, toggleLang, pick } = useLang();
   const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn) }));
-  const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
+  const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("curator") === "1" ? "inspiration" : "home";
+    } catch {
+      return "home";
+    }
+  });
   const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
   const [newDocumentBackPage, setNewDocumentBackPage] = useState<"home" | "projects">("home");
   const [document, setDocument] = useState<NirmanaDocument | null>(null);

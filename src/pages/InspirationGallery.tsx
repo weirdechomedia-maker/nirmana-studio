@@ -274,7 +274,15 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitNotice, setSubmitNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  // Curator modal state
+  // Curator modal state (tersembunyi dari publik: hanya aktif via ?curator=1 atau ketuk judul 5x)
+  const [curatorModeVisible, setCuratorModeVisible] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("curator") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [titleTapCount, setTitleTapCount] = useState(0);
   const [showCurator, setShowCurator] = useState(false);
   const [adminKey, setAdminKey] = useState(() => {
     try {
@@ -489,7 +497,20 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
           <span className="eyebrow">
             <Lightbulb size={13} /> {pick("GALERI KOMUNITAS & INSPIRASI", "COMMUNITY GALLERY & INSPIRATION")}
           </span>
-          <h1 className="projects-title">
+          <h1
+            className="projects-title"
+            onClick={() => {
+              const next = titleTapCount + 1;
+              if (next >= 5) {
+                setTitleTapCount(0);
+                setCuratorModeVisible(true);
+                setShowCurator(true);
+                if (adminKey.trim()) void loadCuratorQueue(adminKey, curatorStatus);
+              } else {
+                setTitleTapCount(next);
+              }
+            }}
+          >
             {pick(<>Galeri <em>Nirmana.</em></>, <>Nirmana <em>Gallery.</em></>)}
           </h1>
           <p className="projects-subtitle">
@@ -511,18 +532,20 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
           >
             <ImagePlus size={16} /> {pick("Kirim Karya", "Submit Artwork")}
           </button>
-          <button
-            type="button"
-            className="project-refresh"
-            onClick={() => {
-              setShowCurator(true);
-              if (adminKey.trim()) {
-                void loadCuratorQueue(adminKey, curatorStatus);
-              }
-            }}
-          >
-            <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
-          </button>
+          {curatorModeVisible && (
+            <button
+              type="button"
+              className="project-refresh"
+              onClick={() => {
+                setShowCurator(true);
+                if (adminKey.trim()) {
+                  void loadCuratorQueue(adminKey, curatorStatus);
+                }
+              }}
+            >
+              <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
+            </button>
+          )}
         </div>
       </section>
 
