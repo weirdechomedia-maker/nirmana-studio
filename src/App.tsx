@@ -713,8 +713,10 @@ function App() {
                   <div className="donate-qris-caption">
                     <strong>QRIS {SUPPORT_CONFIG.qrisDisplayName}</strong>
                     <span>
-                      Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet lainnya.
-                      {" "}Atas nama terdaftar sementara: <em>{SUPPORT_CONFIG.qrisRegisteredName}</em>.
+                      {pick(
+                        "Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet & m-banking lainnya.",
+                        "Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, or any QRIS-supported bank/e-wallet.",
+                      )}
                     </span>
                   </div>
                   <a
