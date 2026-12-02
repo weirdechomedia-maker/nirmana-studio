@@ -1943,3 +1943,12 @@
   font-weight: 700;
   color: #94a3b8;
 }
+
+.ws-canvas-area.is-drawing-tool {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+.ws-paper {
+  touch-action: none;
+  overscroll-behavior: none;
+}

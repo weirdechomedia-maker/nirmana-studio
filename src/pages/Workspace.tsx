@@ -2565,6 +2565,7 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (activeTool === "brush") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const start = getUnclampedCoordinate(event);
       setBrushPoints([start]);
@@ -2573,6 +2574,7 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (activeTool === "eraser" && eraserMode === "manual") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
       const start = getRawCoordinate(event);
       setEraserPoints([start]);
@@ -2581,6 +2583,7 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (activeTool === "line") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
 
       const start = snapToGrid(getRawCoordinate(event));
@@ -2591,6 +2594,7 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (activeTool === "rectangle" || activeTool === "circle") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
 
       const start = snapToGrid(getRawCoordinate(event));
@@ -4982,7 +4986,7 @@ export default function Workspace({ document, onBack }: Props) {
           </button>
 
           <div
-            className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""} ${activeTool === "hand" ? (isPanning ? "is-hand-tool is-panning" : "is-hand-tool") : ""} ${zoomMode === "manual" ? "is-zoomed" : ""}`}
+            className={`ws-canvas-area ${canvasBackdrop === "light" ? "is-light-backdrop" : ""} ${activeTool === "hand" ? (isPanning ? "is-hand-tool is-panning" : "is-hand-tool") : "is-drawing-tool"} ${zoomMode === "manual" ? "is-zoomed" : ""}`}
             ref={canvasAreaRef}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
@@ -5046,7 +5050,7 @@ export default function Workspace({ document, onBack }: Props) {
             >
               <svg
                 style={{ isolation: "isolate" }}
-                className={`ws-paper ${activeTool === "point" || activeTool === "line" || activeTool === "polygon" || activeTool === "arc" || activeTool === "text" || activeTool === "fill" || activeTool === "brush" || (activeTool === "eraser" && eraserMode === "manual") ? "drawing-mode" : ""} ${activeTool === "hand" ? (isPanning ? "pan-mode is-panning" : "pan-mode") : ""}`}
+                className={`ws-paper ${activeTool === "point" || activeTool === "line" || activeTool === "rectangle" || activeTool === "circle" || activeTool === "polygon" || activeTool === "arc" || activeTool === "text" || activeTool === "fill" || activeTool === "brush" || (activeTool === "eraser" && eraserMode === "manual") ? "drawing-mode" : ""} ${activeTool === "hand" ? (isPanning ? "pan-mode is-panning" : "pan-mode") : ""}`}
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox={`0 0 ${width} ${height}`}
                 role="img"
