@@ -1734,3 +1734,212 @@
   cursor: pointer;
   padding: 0;
 }
+
+/* --- v40.0 Stage 1: Download Menu, Layer Blend Mode Select & Floating Recent Swatches --- */
+.ws-download-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ws-download-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 235px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  background: #171a20;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  z-index: 60;
+}
+
+.ws-download-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #e5e7eb;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.ws-download-menu button:hover:not(:disabled) {
+  background: #252b35;
+  color: #d8f36a;
+}
+
+.ws-download-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ws-layer-row {
+  flex-wrap: wrap;
+}
+
+.ws-layer-blend-select {
+  width: 100%;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #14171c;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ws-layer-blend-select:focus {
+  outline: none;
+  border-color: #d8f36a;
+}
+
+.ws-fp-swatch.ws-fp-recent {
+  box-shadow: inset 0 0 0 1.5px rgba(216, 243, 106, 0.75);
+}
+
+/* --- v41.0 Stage 2: Textured Brushes & Lighting Layer Controls --- */
+.ws-brush-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.ws-brush-tex-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.ws-brush-pill {
+  padding: 6px 5px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #171a20;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ws-brush-pill:hover {
+  border-color: rgba(216, 243, 106, 0.6);
+  color: #ffffff;
+}
+
+.ws-brush-pill.active {
+  background: #252b35;
+  border-color: #d8f36a;
+  color: #d8f36a;
+}
+
+.ws-lighting-layer-box {
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(216, 243, 106, 0.06);
+  border: 1px solid rgba(216, 243, 106, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-lighting-layer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+/* --- v42.0 Stage 3: Special Effects Menu (Auto-Shading 3D & Dynamic Deformation) --- */
+.ws-fx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 10px;
+  background: #14171c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ws-fx-hint {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #9ca3af;
+}
+
+.ws-fx-compass-3x3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.ws-fx-dir-btn {
+  font-size: 13px;
+  padding: 7px 2px;
+}
+
+.ws-fx-compass-sun {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: rgba(216, 243, 106, 0.14);
+  border: 1px solid rgba(216, 243, 106, 0.45);
+  color: #d8f36a;
+}
+
+/* --- v43.2: Custom Invert Brush Preview --- */
+.ws-invert-preview-box {
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-invert-swatches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #14171c;
+}
+
+.ws-invert-swatch-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 9px;
+  color: #cbd5e1;
+}
+
+.ws-invert-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.ws-invert-arrow {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
+}

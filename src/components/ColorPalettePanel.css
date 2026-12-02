@@ -467,3 +467,216 @@
   transform: scale(1.08);
   box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #d8f36a;
 }
+
+/* --- v40.0 Stage 1: Recent Colors, Eyedropper Feedback & Multi-Stop Gradient --- */
+.ws-palette-segmented-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.ws-palette-segmented-4 button {
+  font-size: 10px;
+  padding: 6px 2px;
+}
+
+.ws-eyedropper-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #bae6fd;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.ws-eyedropper-feedback-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+}
+
+.ws-recent-colors-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+  background: #14161b;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+}
+
+.ws-recent-clear-btn {
+  border: none;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.ws-recent-clear-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ws-recent-colors-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.ws-recent-color-chip {
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ws-recent-color-chip:hover {
+  transform: scale(1.08);
+}
+
+.ws-recent-color-chip.active {
+  box-shadow: 0 0 0 2px #d8f36a;
+  transform: scale(1.06);
+}
+
+.ws-gradient-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: #14161b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+}
+
+.ws-gradient-preview {
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.ws-gradient-dir-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.ws-gradient-stops-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ws-gradient-stop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ws-gradient-stop-row input[type="color"] {
+  width: 24px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ws-gradient-stop-row input[type="range"] {
+  flex: 1;
+  accent-color: #d8f36a;
+  cursor: pointer;
+}
+
+.ws-gradient-remove-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #23262e;
+  color: #fca5a5;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ws-gradient-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.ws-gradient-preset-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1b1e25;
+  color: #cbd5e1;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.ws-gradient-preset-btn:hover {
+  border-color: #d8f36a;
+  color: #ffffff;
+}
+
+.ws-gradient-preset-bar {
+  width: 100%;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.ws-gradient-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.ws-palette-blend-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* --- v40.1: 3x3 Lighting Compass Grid & Crisp Stop Row --- */
+.ws-gradient-compass-3x3 {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.ws-gradient-dir-btn {
+  font-size: 13px;
+  padding: 6px 2px;
+  line-height: 1;
+}
+
+.ws-gradient-stop-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-gradient-stop-row {
+  gap: 4px;
+}
+
+.ws-gradient-stop-row .ws-palette-hex-readout {
+  min-width: 28px;
+  text-align: right;
+  font-size: 9.5px;
+}

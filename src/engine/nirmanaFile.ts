@@ -5,7 +5,10 @@ const FORMAT = "aispora-nirmana";
 const FORMAT_VERSION = 1;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
-const VALID_BLEND_MODES = new Set(["normal", "difference", "exclusion", "multiply", "screen"]);
+const VALID_BLEND_MODES = new Set(["normal", "multiply", "screen", "overlay", "difference", "exclusion"]);
+const VALID_GRADIENT_DIRECTIONS = new Set(["linear-h", "linear-left", "linear-v", "linear-up", "diag-45", "diag-135", "diag-nw", "diag-sw", "radial"]);
+const VALID_BRUSH_TEXTURES = new Set(["smooth", "charcoal", "spray", "ink", "glow", "invert"]);
+const VALID_BRUSH_LIGHTING = new Set(["none", "highlight", "shadow", "rim"]);
 const VALID_POINT_SHAPES = new Set([
   "circle",
   "star4",
@@ -45,6 +48,28 @@ function validateObject(value: unknown): value is DocumentObject {
 
   if (value.fill !== undefined && typeof value.fill !== "string") {
     return false;
+  }
+
+  if (value.fillGradient !== undefined && value.fillGradient !== null) {
+    if (
+      !isRecord(value.fillGradient) ||
+      typeof value.fillGradient.direction !== "string" ||
+      !VALID_GRADIENT_DIRECTIONS.has(value.fillGradient.direction) ||
+      !Array.isArray(value.fillGradient.stops) ||
+      value.fillGradient.stops.length < 2 ||
+      value.fillGradient.stops.length > 4 ||
+      !value.fillGradient.stops.every(
+        (stop) =>
+          isRecord(stop) &&
+          isFiniteNumber(stop.offset) &&
+          stop.offset >= 0 &&
+          stop.offset <= 100 &&
+          typeof stop.color === "string" &&
+          (stop.opacity === undefined || (isFiniteNumber(stop.opacity) && stop.opacity >= 0 && stop.opacity <= 1)),
+      )
+    ) {
+      return false;
+    }
   }
 
   if (value.stroke !== undefined && typeof value.stroke !== "string") {
@@ -139,7 +164,13 @@ function validateObject(value: unknown): value is DocumentObject {
         isFiniteNumber(value.strokeWidth) &&
         value.strokeWidth >= 0 &&
         (value.blur === undefined ||
-          (isFiniteNumber(value.blur) && value.blur >= 0))
+          (isFiniteNumber(value.blur) && value.blur >= 0)) &&
+        (value.texture === undefined ||
+          (typeof value.texture === "string" && VALID_BRUSH_TEXTURES.has(value.texture))) &&
+        (value.textureIntensity === undefined ||
+          (isFiniteNumber(value.textureIntensity) && value.textureIntensity >= 0 && value.textureIntensity <= 1)) &&
+        (value.lightingPreset === undefined ||
+          (typeof value.lightingPreset === "string" && VALID_BRUSH_LIGHTING.has(value.lightingPreset)))
       );
 
     case "text":
@@ -196,7 +227,9 @@ function validateDocument(value: unknown): value is NirmanaDocument {
       typeof layer.name === "string" &&
       typeof layer.visible === "boolean" &&
       typeof layer.locked === "boolean" &&
-      isFiniteNumber(layer.order),
+      isFiniteNumber(layer.order) &&
+      (layer.blendMode === undefined ||
+        (typeof layer.blendMode === "string" && VALID_BLEND_MODES.has(layer.blendMode))),
   );
 
   return validLayers && value.objects.every(validateObject);

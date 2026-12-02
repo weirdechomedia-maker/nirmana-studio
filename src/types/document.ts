@@ -2,7 +2,37 @@ export type PaperSize = "A4" | "A3" | "CUSTOM";
 export type Orientation = "portrait" | "landscape";
 export type MeasurementUnit = "mm";
 export type PointShape = "circle" | "star4" | "diamond" | "plus" | "square";
-export type BlendMode = "normal" | "difference" | "exclusion" | "multiply" | "screen";
+export type BrushTexture = "smooth" | "charcoal" | "spray" | "ink" | "glow" | "invert";
+export type BrushLightingPreset = "none" | "highlight" | "shadow" | "rim";
+export type BlendMode =
+  | "normal"
+  | "multiply"
+  | "screen"
+  | "overlay"
+  | "difference"
+  | "exclusion";
+
+export type GradientDirection =
+  | "linear-h"
+  | "linear-left"
+  | "linear-v"
+  | "linear-up"
+  | "diag-45"
+  | "diag-135"
+  | "diag-nw"
+  | "diag-sw"
+  | "radial";
+
+export interface GradientStop {
+  offset: number; // 0..100
+  color: string;
+  opacity?: number; // 0..1 (opsional, untuk overlay pencahayaan non-destruktif)
+}
+
+export interface GradientFill {
+  direction: GradientDirection;
+  stops: GradientStop[]; // 2..4 titik warna
+}
 
 export interface DocumentSettings {
   name: string;
@@ -26,10 +56,12 @@ export interface DocumentLayer {
   visible: boolean;
   locked: boolean;
   order: number;
+  blendMode?: BlendMode;
 }
 
 export interface ObjectStyle {
   fill?: string;
+  fillGradient?: GradientFill | null;
   stroke?: string;
   strokeWidth?: number;
   opacity?: number;
@@ -124,6 +156,9 @@ export interface BrushObject extends ObjectStyle {
   points: PolygonPoint[];
   strokeWidth: number;
   blur?: number;
+  texture?: BrushTexture;
+  textureIntensity?: number;
+  lightingPreset?: BrushLightingPreset;
   rotation?: number;
   pivotX?: number;
   pivotY?: number;

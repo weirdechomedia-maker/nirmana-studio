@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -59,22 +60,60 @@ import {
   type PaperSize,
   type PointShape,
   type BlendMode,
+  type BrushLightingPreset,
+  type BrushTexture,
+  type GradientFill,
 } from "../types/document";
 import {
-  getBlurFilterId,
+  ALL_BLEND_MODES,
+  DIAGONAL_PATTERN_MODES,
+  collectUniqueGradients,
+  generateDiagonalLineSegments,
+  getGradientDefId,
+  getLinearGradientCoords,
+  gradientToCss,
+  loadRecentColors,
+  normalizeGradientFill,
+  pushRecentColor,
+  resolveLayerBlendMode,
+  saveRecentColors,
+  type DiagonalPatternMode,
+} from "../lib/stage1ColorLayer";
+import {
   getPointShapePath,
   getSmoothBrushPath,
 } from "../lib/pointShapes";
 import {
-  applyOpArtDistortion,
+  BRUSH_LIGHTING_MODES,
+  BRUSH_TEXTURES,
+  buildTaperedStrokePath,
+  collectUniqueAirbrushGradients,
+  collectUniqueBrushFilters,
+  computeInvertBlendColor,
+  computeInvertIntersectionColor,
+  findOrCreateLightingLayer,
+  getAirbrushGradientId,
+  getBloomLayerBlurIds,
+  getBrushFilterSpec,
+  lightenForCore,
+  sampleAirbrushDabs,
+} from "../lib/stage2BrushLighting";
+import {
+  AUTO_SHADING_MODES,
+  DYNAMIC_DEFORM_MODES,
+  LIGHT_DIRECTION_PRESETS,
+  applyDynamicPatternDeformation,
+  computeAuto3DShading,
+  type AutoShadingMode,
+  type DynamicDeformMode,
+} from "../lib/stage3SpecialEffects";
+import {
   computeAlignmentGuides,
   findSmartSnapPoint,
-  generateAuto3DShadows,
   generateAutoTilePattern,
   generateRadialFanLines,
   smartGroupObjectsByColor,
   type AlignmentGuides,
-  type DistortionMode,
   type GridStyle,
 } from "../lib/nirmanaAdvanced";
 import {
@@ -91,6 +130,16 @@ import {
   type GridNumberLayout,
   type GridNumberMode,
 } from "../lib/gridNumbers";
+import {
+  GENERATOR_COLOR_PRESETS,
+  GENERATOR_STYLES,
+  createRandomRecipe,
+  generateNirmanaArtwork,
+  parsePromptToRecipe,
+  type GeneratorDensity,
+  type NirmanaGeneratorStyle,
+  type NirmanaRecipe,
+} from "../lib/nirmanaGenerator";
 import {
   generateAutoGridObjects,
   type AutoGridMode,
@@ -124,7 +173,7 @@ interface Props {
 }
 
 type Tool = "select" | "hand" | "point" | "line" | "rectangle" | "circle" | "arc" | "polygon" | "brush" | "text" | "fill" | "eyedropper" | "eraser";
-type RightDrawerTab = "layout" | "grid" | "palette" | "brush" | "layers" | "inspector" | "document";
+type RightDrawerTab = "layout" | "grid" | "palette" | "brush" | "effects" | "layers" | "inspector" | "document";
 
 interface Coordinate {
   x: number;
@@ -662,6 +711,15 @@ export default function Workspace({ document, onBack }: Props) {
   const [gridNumberLayout, setGridNumberLayout] = useState<GridNumberLayout>("axes");
   const [gridNumberOpacity, setGridNumberOpacity] = useState(0.55);
   const [rectScalePct, setRectScalePct] = useState(100);
+  const [genPrompt, setGenPrompt] = useState("");
+  const [genStyle, setGenStyle] = useState<NirmanaGeneratorStyle>("opart-relief");
+  const [genColor, setGenColor] = useState("#ef4444");
+  const [genMonochrome, setGenMonochrome] = useState(false);
+  const [genDensity, setGenDensity] = useState<GeneratorDensity>("medium");
+  const [genWithShadows, setGenWithShadows] = useState(true);
+  const [genReplaceCanvas, setGenReplaceCanvas] = useState(true);
+  const [genBusy, setGenBusy] = useState(false);
+  const [genStatusMsg, setGenStatusMsg] = useState("");
   // --- Stage 3.2: Grid System (per-dokumen; snapping OFF default) ---
   const [gridSpacing, setGridSpacing] = useState<number>(() => {
     const v = document.settings.gridSpacing;
@@ -677,7 +735,46 @@ export default function Workspace({ document, onBack }: Props) {
     () => document.settings.background || "#ffffff",
   );
   const [activeFill, setActiveFill] = useState<string>("none");
+  const [activeFillGradient, setActiveFillGradient] = useState<GradientFill | null>(null);
+  const [recentColors, setRecentColors] = useState<string[]>(() => loadRecentColors());
+  const [lastSampledColor, setLastSampledColor] = useState<string | null>(null);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState<boolean>(false);
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    function handleOutside(e: globalThis.MouseEvent) {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+        setDownloadMenuOpen(false);
+      }
+    }
+    function handleEsc(e: globalThis.KeyboardEvent) {
+      if (e.key === "Escape") setDownloadMenuOpen(false);
+    }
+    window.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      window.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [downloadMenuOpen]);
+  const [diagonalPatternMode, setDiagonalPatternMode] = useState<DiagonalPatternMode>("cross");
   const [activeStroke, setActiveStroke] = useState<string>("#202820");
+
+  function recordRecentColor(color: string) {
+    setRecentColors((prev) => {
+      const next = pushRecentColor(prev, color);
+      if (next.length !== prev.length || next[0] !== prev[0]) {
+        saveRecentColors(next);
+      }
+      return next;
+    });
+  }
+
+  function clearRecentColors() {
+    setRecentColors([]);
+    saveRecentColors([]);
+  }
   const [activeStrokeWidth, setActiveStrokeWidth] = useState<number>(0.7);
   const [activeOpacity, setActiveOpacity] = useState<number>(1);
   const [activeBlendMode, setActiveBlendMode] = useState<BlendMode>("normal");
@@ -730,9 +827,49 @@ export default function Workspace({ document, onBack }: Props) {
   const [activeRightDrawer, setActiveRightDrawer] = useState<RightDrawerTab | null>(null);
   const [brushPoints, setBrushPoints] = useState<Coordinate[]>([]);
   const [brushMode, setBrushMode] = useState<"solid" | "shadow">("shadow");
-  const [brushSize, setBrushSize] = useState<number>(4);
-  const [brushBlur, setBrushBlur] = useState<number>(3);
-  const [brushColor, setBrushColor] = useState<string>("#1a1a1a");
+  const [brushTexture, setBrushTexture] = useState<BrushTexture>("spray");
+  const [brushTextureIntensity, setBrushTextureIntensity] = useState<number>(0.7);
+  const [brushLightingPreset, setBrushLightingPreset] = useState<BrushLightingPreset>("shadow");
+  const [autoLightingLayer, setAutoLightingLayer] = useState<boolean>(true);
+  const [brushSize, setBrushSize] = useState<number>(5);
+  const [brushBlur, setBrushBlur] = useState<number>(3.5);
+  const [brushOpacity, setBrushOpacity] = useState<number>(0.42);
+  const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>("multiply");
+  const [brushColor, setBrushColor] = useState<string>("#0f172a");
+  const [brushInvertSoft, setBrushInvertSoft] = useState<boolean>(false);
+  const [fxLightDir, setFxLightDir] = useState<string>("se");
+  const [fxShadingMode, setFxShadingMode] = useState<AutoShadingMode>("bevel-gradient");
+  const [fxShadingIntensity, setFxShadingIntensity] = useState<number>(0.65);
+  const [fxShadowDist, setFxShadowDist] = useState<number>(3);
+  const [fxDeformMode, setFxDeformMode] = useState<DynamicDeformMode>("wave-h");
+  const [fxDeformStrength, setFxDeformStrength] = useState<number>(0.55);
+  const [fxDeformFreq, setFxDeformFreq] = useState<number>(2);
+
+  function selectBrushLightingPreset(preset: BrushLightingPreset) {
+    const meta = BRUSH_LIGHTING_MODES.find((m) => m.id === preset);
+    setBrushLightingPreset(preset);
+    setBrushMode(preset === "none" ? "solid" : "shadow");
+    setActiveTool("brush");
+    if (meta) {
+      setBrushTexture(meta.defaultTexture);
+      setBrushColor(meta.defaultColor);
+      if (meta.defaultBlur > 0) setBrushBlur(meta.defaultBlur);
+      setBrushOpacity(meta.defaultOpacity);
+      setBrushBlendMode(meta.blendMode);
+    }
+  }
+
+  function ensureLightingLayerNow(preset: Exclude<BrushLightingPreset, "none">) {
+    const result = findOrCreateLightingLayer(layers, preset, generateUuid);
+    if (result.created || result.targetLayer.id !== activeLayerId) {
+      setLayers(result.layers);
+      setActiveLayerId(result.targetLayer.id);
+      if (result.created) {
+        commitDocumentState(objects, result.layers, `Layer ${result.targetLayer.name} dibuat`);
+      }
+      clearSelection();
+    }
+  }
   const [eraserMode, setEraserMode] = useState<"manual" | "object">("manual");
   const [eraserSize, setEraserSize] = useState<number>(6);
   const [eraserPoints, setEraserPoints] = useState<Coordinate[]>([]);
@@ -1323,6 +1460,16 @@ export default function Workspace({ document, onBack }: Props) {
     }
   }
 
+  function updateLayerBlendMode(layer: DocumentLayer, nextMode: BlendMode) {
+    commitDocumentState(
+      objects,
+      layers.map((item) =>
+        item.id === layer.id ? { ...item, blendMode: nextMode } : item,
+      ),
+      `Blend mode ${layer.name} diubah ke ${nextMode}`,
+    );
+  }
+
   function mergeLayerDown() {
     const source = layers.find((layer) => layer.id === activeLayerId);
     if (!source) {
@@ -1671,6 +1818,14 @@ export default function Workspace({ document, onBack }: Props) {
     };
   }
 
+  function getUnclampedCoordinate(event: { clientX: number; clientY: number; currentTarget: Element }): Coordinate {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * width,
+      y: ((event.clientY - rect.top) / rect.height) * height,
+    };
+  }
+
   // Konversi spacing ke mm (untuk penggunaan internal).
   const gridSpacingMm = gridUnit === "cm" ? gridSpacing * 10 : gridSpacing;
 
@@ -1869,19 +2024,36 @@ export default function Workspace({ document, onBack }: Props) {
       const position = getRawCoordinate(event);
       const hit = findObjectAt(position, event.currentTarget);
       if (hit) {
-        const sampled =
-          hit.type === "text"
-            ? hit.color
-            : hit.fill && hit.fill !== "none"
-              ? hit.fill
-              : hit.stroke && hit.stroke !== "none"
-                ? hit.stroke
-                : "#202820";
-        setActiveFill(sampled);
-        setActiveStroke(sampled);
-        setBrushColor(sampled);
+        if (hit.fillGradient) {
+          const normGrad = normalizeGradientFill(hit.fillGradient);
+          setActiveFillGradient(normGrad);
+          const firstColor = normGrad.stops[0]?.color ?? "#1e88e5";
+          setActiveFill(firstColor);
+          for (const st of normGrad.stops) {
+            recordRecentColor(st.color);
+          }
+          setLastSampledColor(`grad:${normGrad.direction}`);
+        } else {
+          const sampled =
+            hit.type === "text"
+              ? hit.color
+              : hit.fill && hit.fill !== "none"
+                ? hit.fill
+                : hit.stroke && hit.stroke !== "none"
+                  ? hit.stroke
+                  : "#202820";
+          setActiveFillGradient(null);
+          setActiveFill(sampled);
+          setActiveStroke(sampled);
+          setBrushColor(sampled);
+          recordRecentColor(sampled);
+          setLastSampledColor(sampled);
+        }
       } else {
+        setActiveFillGradient(null);
         setActiveFill(canvasBackground);
+        recordRecentColor(canvasBackground);
+        setLastSampledColor(canvasBackground);
       }
       setActiveTool("select");
       return;
@@ -1914,9 +2086,14 @@ export default function Workspace({ document, onBack }: Props) {
         const hitRadius = Math.max(obj.size ?? 1.5, 2.2);
         return Math.hypot(position.x - obj.x, position.y - obj.y) <= hitRadius;
       });
-      if (hitPoint && hitPoint.type === "point" && activeFill !== "none") {
+      const resolvedFill = activeFillGradient
+        ? (activeFillGradient.stops[0]?.color ?? "#1e88e5")
+        : activeFill;
+      if (hitPoint && hitPoint.type === "point" && (resolvedFill !== "none" || activeFillGradient)) {
         const next = objects.map((obj) =>
-          obj.id === hitPoint.id ? { ...obj, fill: activeFill, opacity: activeOpacity } : obj,
+          obj.id === hitPoint.id
+            ? { ...obj, fill: resolvedFill, fillGradient: activeFillGradient, opacity: activeOpacity }
+            : obj,
         );
         commitObjects(next, "Warna titik diubah");
         clearFillNotice();
@@ -1997,7 +2174,7 @@ export default function Workspace({ document, onBack }: Props) {
 
           const next = objects.map((obj) =>
             targetRectIds.has(obj.id)
-              ? { ...obj, fill: activeFill, opacity: activeOpacity }
+              ? { ...obj, fill: resolvedFill, fillGradient: activeFillGradient, opacity: activeOpacity }
               : obj,
           );
           commitObjects(
@@ -2049,7 +2226,7 @@ export default function Workspace({ document, onBack }: Props) {
         }
         const next = objects.map((obj) =>
           obj.id === directTarget.id
-            ? { ...obj, fill: activeFill, opacity: activeOpacity }
+            ? { ...obj, fill: resolvedFill, fillGradient: activeFillGradient, opacity: activeOpacity }
             : obj,
         );
         commitObjects(
@@ -2087,7 +2264,7 @@ export default function Workspace({ document, onBack }: Props) {
         } else {
           const next = objects.map((obj, idx) =>
             idx === existingFillIndex
-              ? { ...obj, fill: activeFill, opacity: activeOpacity }
+              ? { ...obj, fill: resolvedFill, fillGradient: activeFillGradient, opacity: activeOpacity }
               : obj,
           );
           commitObjects(next, "Warna bidang diubah");
@@ -2104,7 +2281,8 @@ export default function Workspace({ document, onBack }: Props) {
         type: "polygon",
         layerId: activeLayerId,
         points: regionPoints,
-        fill: activeFill,
+        fill: resolvedFill,
+        fillGradient: activeFillGradient,
         stroke: "none",
         strokeWidth: 0,
         opacity: activeOpacity,
@@ -2183,7 +2361,8 @@ export default function Workspace({ document, onBack }: Props) {
           type: "polygon",
           layerId: activeLayerId,
           points: polygonPoints.map((point) => ({ ...point })),
-          fill: "none",
+          fill: activeFillGradient ? (activeFillGradient.stops[0]?.color ?? "#1e88e5") : activeFill,
+          fillGradient: activeFillGradient,
           stroke: activeStroke,
           strokeWidth: activeStrokeWidth,
           opacity: activeOpacity,
@@ -2344,7 +2523,8 @@ export default function Workspace({ document, onBack }: Props) {
       y: position.y,
       size: pointSize,
       shape: pointShape,
-      fill: pointColor,
+      fill: activeFillGradient ? (activeFillGradient.stops[0]?.color ?? pointColor) : pointColor,
+      fillGradient: activeFillGradient,
       opacity: activeOpacity,
       blendMode: activeBlendMode,
     };
@@ -2386,7 +2566,7 @@ export default function Workspace({ document, onBack }: Props) {
     if (activeTool === "brush") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
       event.currentTarget.setPointerCapture(event.pointerId);
-      const start = getRawCoordinate(event);
+      const start = getUnclampedCoordinate(event);
       setBrushPoints([start]);
       return;
     }
@@ -2537,9 +2717,10 @@ export default function Workspace({ document, onBack }: Props) {
     const position = getRawCoordinate(event);
 
     if (activeTool === "brush" && brushPoints.length > 0) {
+      const freePos = getUnclampedCoordinate(event);
       const last = brushPoints[brushPoints.length - 1];
-      if (Math.hypot(position.x - last.x, position.y - last.y) >= 0.6) {
-        setBrushPoints((prev) => [...prev, position]);
+      if (Math.hypot(freePos.x - last.x, freePos.y - last.y) >= 0.6) {
+        setBrushPoints((prev) => [...prev, freePos]);
       }
       return;
     }
@@ -2699,7 +2880,7 @@ export default function Workspace({ document, onBack }: Props) {
     }
 
     if (activeTool === "brush" && brushPoints.length > 0) {
-      const end = getRawCoordinate(event);
+      const end = getUnclampedCoordinate(event);
       const pts =
         Math.hypot(
           end.x - brushPoints[brushPoints.length - 1].x,
@@ -2708,28 +2889,76 @@ export default function Workspace({ document, onBack }: Props) {
           ? [...brushPoints, end]
           : brushPoints;
 
+      let targetLayerId = activeLayerId;
+      let nextLayersForStroke = layers;
+      let layerWasCreated = false;
+
+      if (autoLightingLayer && brushLightingPreset !== "none") {
+        const res = findOrCreateLightingLayer(layers, brushLightingPreset, generateUuid);
+        targetLayerId = res.targetLayer.id;
+        nextLayersForStroke = res.layers;
+        layerWasCreated = res.created;
+      }
+
+      const effectiveBlur =
+        brushLightingPreset !== "none" ||
+        brushMode === "shadow" ||
+        brushTexture === "glow" ||
+        brushTexture === "spray"
+          ? brushBlur
+          : 0;
+
+      const isInvertBrush = brushTexture === "invert";
+      const routedToLightingLayer =
+        !isInvertBrush && autoLightingLayer && brushLightingPreset !== "none";
+      const effectiveTargetLayerId = isInvertBrush ? activeLayerId : targetLayerId;
+      const effectiveStrokeColor = isInvertBrush
+        ? computeInvertBlendColor(brushColor, canvasBackground)
+        : brushColor;
       const strokeObj: DocumentObject = {
         id: generateUuid(),
         type: "brush",
-        layerId: activeLayerId,
+        layerId: effectiveTargetLayerId,
         points: pts,
-        stroke: brushColor,
+        stroke: effectiveStrokeColor,
         strokeWidth: brushSize,
-        blur: brushMode === "shadow" ? brushBlur : 0,
-        opacity: activeOpacity,
-        blendMode: activeBlendMode,
+        blur: isInvertBrush ? 0 : effectiveBlur,
+        texture: brushTexture,
+        textureIntensity: brushTextureIntensity,
+        lightingPreset: isInvertBrush ? "none" : brushLightingPreset,
+        opacity: isInvertBrush ? 1 : brushOpacity,
+        // Mode Inversi memakai difference/exclusion langsung di layer kerja agar warna saling berbalik saat bertemu
+        blendMode: isInvertBrush
+          ? brushInvertSoft
+            ? "exclusion"
+            : "difference"
+          : routedToLightingLayer
+            ? "normal"
+            : brushBlendMode,
       };
       const mirroredStrokes = expandObjectWithMirror(strokeObj, mirrorMode, width, height, generateUuid);
-      commitObjects(
-        [...objects, ...mirroredStrokes],
-        brushMode === "shadow"
-          ? mirroredStrokes.length > 1
-            ? `Shadow 3D (${mirroredStrokes.length}× Mirror)`
-            : "Shadow 3D dibuat"
-          : mirroredStrokes.length > 1
-            ? `Kuas (${mirroredStrokes.length}× Mirror)`
-            : "Goresan kuas dibuat",
-      );
+      const nextObjectsForStroke = [...objects, ...mirroredStrokes];
+      const strokeLabel =
+        brushLightingPreset === "highlight"
+          ? "Sorot Cahaya 3D"
+          : brushLightingPreset === "rim"
+            ? "Rim Light Tepi"
+            : brushMode === "shadow"
+              ? "Shadow 3D"
+              : brushTexture !== "smooth"
+                ? `Kuas ${brushTexture}`
+                : "Goresan kuas";
+      const fullLabel =
+        mirroredStrokes.length > 1
+          ? `${strokeLabel} (${mirroredStrokes.length}× Mirror)`
+          : `${strokeLabel} dibuat`;
+
+      // Jangan membajak activeLayerId pengguna agar tool Fill/Garis tetap di layer kerja utamanya
+      if (layerWasCreated) {
+        commitDocumentState(nextObjectsForStroke, nextLayersForStroke, fullLabel);
+      } else {
+        commitObjects(nextObjectsForStroke, fullLabel);
+      }
       setBrushPoints([]);
       return;
     }
@@ -2825,7 +3054,8 @@ export default function Workspace({ document, onBack }: Props) {
             y: Math.min(shapeStart.y, end.y),
             width: rectWidth,
             height: rectHeight,
-            fill: "none",
+            fill: activeFillGradient ? (activeFillGradient.stops[0]?.color ?? "#1e88e5") : activeFill,
+            fillGradient: activeFillGradient,
             stroke: activeStroke,
             strokeWidth: activeStrokeWidth,
             opacity: activeOpacity,
@@ -2861,7 +3091,8 @@ export default function Workspace({ document, onBack }: Props) {
             cx: shapeStart.x,
             cy: shapeStart.y,
             radius,
-            fill: "none",
+            fill: activeFillGradient ? (activeFillGradient.stops[0]?.color ?? "#1e88e5") : activeFill,
+            fillGradient: activeFillGradient,
             stroke: activeStroke,
             strokeWidth: activeStrokeWidth,
             opacity: activeOpacity,
@@ -2987,17 +3218,62 @@ export default function Workspace({ document, onBack }: Props) {
     setDragState(null);
   }
 
-  function handleApplyDistortion(mode: DistortionMode) {
-    const visibleLayerIds = new Set(layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+
+
+  function handleApplyAuto3DShading() {
+    const visibleLayerIds = new Set(
+      layers.filter((l) => l.visible && !l.locked).map((l) => l.id),
+    );
     const targetIds = new Set(
       selectedIds.length > 0
         ? selectedIds
-        : objects.filter((o) => !o.layerId || visibleLayerIds.has(o.layerId)).map((o) => o.id),
+        : objects
+            .filter((o) => !o.layerId || visibleLayerIds.has(o.layerId))
+            .map((o) => o.id),
     );
     if (targetIds.size === 0) return;
-    const next = applyOpArtDistortion(objects, targetIds, mode, 0.72, width, height);
-    const label = mode === "bulge" ? "Distorsi Cembung (Bulge)" : mode === "pinch" ? "Distorsi Cekung (Pinch)" : "Distorsi Pusaran (Swirl)";
-    commitObjects(next, label);
+
+    const result = computeAuto3DShading(objects, layers, targetIds, {
+      lightDirId: fxLightDir,
+      mode: fxShadingMode,
+      intensity: fxShadingIntensity,
+      shadowDistanceMm: fxShadowDist,
+      genId: generateUuid,
+    });
+    if (result.shadedCount === 0 && result.createdEffectsCount === 0) return;
+
+    const dirLabel =
+      LIGHT_DIRECTION_PRESETS.find((d) => d.id === fxLightDir)?.icon ?? "↖";
+    commitDocumentState(
+      result.objects,
+      result.layers,
+      `Auto-Shading 3D (${dirLabel}) diterapkan`,
+    );
+  }
+
+  function handleApplyDynamicDeform() {
+    const visibleLayerIds = new Set(
+      layers.filter((l) => l.visible && !l.locked).map((l) => l.id),
+    );
+    const targetIds = new Set(
+      selectedIds.length > 0
+        ? selectedIds
+        : objects
+            .filter((o) => !o.layerId || visibleLayerIds.has(o.layerId))
+            .map((o) => o.id),
+    );
+    if (targetIds.size === 0) return;
+
+    const next = applyDynamicPatternDeformation(objects, targetIds, {
+      mode: fxDeformMode,
+      strength: fxDeformStrength,
+      frequency: fxDeformFreq,
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+    const modeLabel =
+      DYNAMIC_DEFORM_MODES.find((m) => m.id === fxDeformMode)?.label ?? "Deformasi Optik";
+    commitObjects(next, `Deformasi ${modeLabel} diterapkan`);
   }
 
   function handleProportionalRepeat() {
@@ -3129,41 +3405,6 @@ export default function Workspace({ document, onBack }: Props) {
     } finally {
       setTracingImage(false);
     }
-  }
-
-  function handleAuto3DShadows() {
-    const visibleLayerIds = new Set(layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
-    const targetIds = new Set(
-      selectedIds.length > 0
-        ? selectedIds
-        : objects.filter((o) => !o.layerId || visibleLayerIds.has(o.layerId)).map((o) => o.id),
-    );
-    if (targetIds.size === 0) return;
-
-    let shadowLayer = layers.find((l) => l.name === "Bayangan 3D");
-    let nextLayers = layers;
-    if (!shadowLayer) {
-      shadowLayer = {
-        id: generateUuid(),
-        name: "Bayangan 3D",
-        visible: true,
-        locked: false,
-        order: -1,
-      };
-      nextLayers = [shadowLayer, ...layers].map((l, idx) => ({ ...l, order: idx }));
-      setLayers(nextLayers);
-    }
-
-    const shadows = generateAuto3DShadows(
-      objects,
-      targetIds,
-      shadowLayer.id,
-      3.2,
-      42,
-      generateUuid,
-    );
-    if (shadows.length === 0) return;
-    commitObjects([...shadows, ...objects], `Simulasi Kedalaman 3D (${shadows.length} bayangan)`);
   }
 
   function handleSmartGroupByColor() {
@@ -3600,6 +3841,58 @@ export default function Workspace({ document, onBack }: Props) {
     });
   }
 
+  function runArtworkGenerator(recipe: NirmanaRecipe, labelPrefix = "Karya Otomatis") {
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) {
+      setGenStatusMsg("Pilih layer aktif yang tidak terkunci.");
+      return;
+    }
+    const generated = generateNirmanaArtwork(
+      recipe,
+      width,
+      height,
+      activeLayerId,
+      generateUuid,
+    );
+    const nextObjects = genReplaceCanvas ? generated : [...objects, ...generated];
+    commitObjects(nextObjects, `${labelPrefix} (${generated.length} objek)`);
+    clearSelection();
+    setGenStyle(recipe.style);
+    setGenColor(recipe.baseColor);
+    setGenMonochrome(recipe.monochrome);
+    setGenDensity(recipe.density);
+    setGenWithShadows(recipe.withShadows);
+    setGenStatusMsg(`Selesai! ${generated.length} objek vektor siap diedit di kanvas.`);
+  }
+
+  async function handleGenerateFromPrompt() {
+    const clean = genPrompt.trim();
+    if (!clean) {
+      setGenStatusMsg("Ketik ide karya dulu, misalnya: wajik gradasi merah atau ilusi bintang biru.");
+      return;
+    }
+    setGenBusy(true);
+    setGenStatusMsg("Menerjemahkan ide ke komposisi vektor...");
+    try {
+      const res = await fetch("/api/ai-generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: clean }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && data.recipe) {
+        runArtworkGenerator(data.recipe as NirmanaRecipe, "Karya AI");
+      } else {
+        const localRecipe = parsePromptToRecipe(clean, Date.now());
+        runArtworkGenerator(localRecipe, "Karya Generator");
+      }
+    } catch {
+      const localRecipe = parsePromptToRecipe(clean, Date.now());
+      runArtworkGenerator(localRecipe, "Karya Generator");
+    } finally {
+      setGenBusy(false);
+    }
+  }
+
   function applyRectangleScale(percent: number) {
     if (!selectedObject || selectedObject.type !== "rectangle") return;
     if (!Number.isFinite(percent) || percent <= 0) return;
@@ -3620,6 +3913,8 @@ export default function Workspace({ document, onBack }: Props) {
 
   function applyFillColor(color: string) {
     setActiveFill(color);
+    setActiveFillGradient(null);
+    if (color !== "none") recordRecentColor(color);
     const editableIds = getEditableSelectedIds();
     if (editableIds.length === 0) return;
 
@@ -3627,16 +3922,53 @@ export default function Workspace({ document, onBack }: Props) {
     const next = objects.map((obj) => {
       if (!editableSet.has(obj.id)) return obj;
       if (obj.type === "text") {
-        return { ...obj, color: color === "none" ? "#202820" : color };
+        return { ...obj, color: color === "none" ? "#202820" : color, fillGradient: null };
       }
-      return { ...obj, fill: color };
+      return { ...obj, fill: color, fillGradient: null };
     });
     commitObjects(next, "Warna isi diubah");
   }
 
+  function applyFillGradient(gradient: GradientFill | null) {
+    if (!gradient) {
+      setActiveFillGradient(null);
+      const editableIds = getEditableSelectedIds();
+      if (editableIds.length === 0) return;
+      const editableSet = new Set(editableIds);
+      const next = objects.map((obj) =>
+        editableSet.has(obj.id) ? { ...obj, fillGradient: null } : obj,
+      );
+      commitObjects(next, "Gradasi isi dimatikan");
+      return;
+    }
+
+    const norm = normalizeGradientFill(gradient);
+    setActiveFillGradient(norm);
+    const fallbackColor = norm.stops[0]?.color ?? "#1e88e5";
+    setActiveFill(fallbackColor);
+    for (const st of norm.stops) {
+      recordRecentColor(st.color);
+    }
+
+    const editableIds = getEditableSelectedIds();
+    if (editableIds.length === 0) return;
+    const editableSet = new Set(editableIds);
+    const next = objects.map((obj) => {
+      if (!editableSet.has(obj.id)) return obj;
+      if (obj.type === "text") {
+        return { ...obj, color: fallbackColor, fillGradient: norm };
+      }
+      return { ...obj, fill: fallbackColor, fillGradient: norm };
+    });
+    commitObjects(next, "Multi-Stop Gradient diterapkan");
+  }
+
   function applyStrokeColor(color: string) {
     setActiveStroke(color);
-    if (color !== "none") setBrushColor(color);
+    if (color !== "none") {
+      setBrushColor(color);
+      recordRecentColor(color);
+    }
     const editableIds = getEditableSelectedIds();
     if (editableIds.length === 0) return;
 
@@ -4092,6 +4424,15 @@ export default function Workspace({ document, onBack }: Props) {
     ? (selectedObject.blendMode ?? "normal")
     : activeBlendMode;
 
+  const displayedFillGradient: GradientFill | null = selectedObject
+    ? (selectedObject.fillGradient ?? null)
+    : activeFillGradient;
+
+  const canvasUniqueGradients = useMemo(
+    () => collectUniqueGradients(objects, activeFillGradient),
+    [objects, activeFillGradient],
+  );
+
   // --- Navigasi canvas: ukuran & zoom turunan (100% = 96 DPI). ---
   const paperWidthPx = width * PIXELS_PER_MM;
   const paperHeightPx = height * PIXELS_PER_MM;
@@ -4193,15 +4534,34 @@ export default function Workspace({ document, onBack }: Props) {
   }
   const paperFrameWidth = Math.max(1, Math.round(paperWidthPx * effectiveZoom));
 
-  const activeBlurValues = Array.from(
-    new Set([
-      ...objects
-        .filter((o): o is Extract<DocumentObject, { type: "brush" }> => o.type === "brush" && typeof o.blur === "number" && o.blur > 0)
-        .map((o) => Number((o.blur ?? 0).toFixed(1))),
-      ...(brushPoints.length > 0 && brushMode === "shadow" && brushBlur > 0
-        ? [Number(brushBlur.toFixed(1))]
-        : []),
-    ]),
+  const liveBrushBlur =
+    brushLightingPreset !== "none" ||
+    brushMode === "shadow" ||
+    brushTexture === "glow" ||
+    brushTexture === "spray"
+      ? brushBlur
+      : 0;
+  const liveBrushFilterSpec =
+    brushPoints.length > 0
+      ? getBrushFilterSpec(brushTexture, liveBrushBlur, brushTextureIntensity)
+      : null;
+  const liveBloomSpec =
+    brushPoints.length > 0 && brushTexture === "glow"
+      ? { blur: liveBrushBlur || 3.2, intensity: brushTextureIntensity }
+      : null;
+  const activeBrushFilters = useMemo(
+    () => collectUniqueBrushFilters(objects, liveBrushFilterSpec, liveBloomSpec),
+    [objects, liveBrushFilterSpec, liveBloomSpec],
+  );
+  const activeAirbrushGradients = useMemo(
+    () =>
+      collectUniqueAirbrushGradients(
+        objects,
+        brushPoints.length > 0
+          ? { texture: brushTexture, color: brushColor, intensity: brushTextureIntensity }
+          : null,
+      ),
+    [objects, brushPoints.length, brushTexture, brushColor, brushTextureIntensity],
   );
 
   return (
@@ -4231,23 +4591,73 @@ export default function Workspace({ document, onBack }: Props) {
               "Gagal menyimpan"
             }
           </span>
-          <button
-            className="ws-save"
-            title="Export gambar PNG siap cetak"
-            disabled={exportingPng}
-            onClick={() => void handleExportPng()}
-          >
-            <ImageDown size={16} />
-            {exportingPng ? "PNG..." : "PNG"}
-          </button>
-          <button
-            className="ws-save"
-            title="Export vektor SVG"
-            onClick={handleExportSvg}
-          >
-            <Download size={16} />
-            SVG
-          </button>
+          <div className="ws-download-menu-wrap" ref={downloadMenuRef}>
+            <button
+              type="button"
+              className={`ws-save ${downloadMenuOpen ? "active" : ""}`}
+              title="Menu Unduhan (PNG, SVG, Simpan Poster / Bingkai Pameran, Timelapse)"
+              aria-haspopup="menu"
+              aria-expanded={downloadMenuOpen}
+              onClick={() => setDownloadMenuOpen((v) => !v)}
+            >
+              <Download size={16} />
+              {exportingPng ? "Memproses..." : "Unduh ▾"}
+            </button>
+            {downloadMenuOpen && (
+              <div className="ws-download-menu" role="menu" aria-label="Menu Unduhan">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportPng();
+                  }}
+                >
+                  <ImageDown size={15} />
+                  <span>Unduh PNG (Siap Cetak)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    handleExportSvg();
+                  }}
+                >
+                  <Download size={15} />
+                  <span>Unduh SVG (Vektor Asli)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportFramedPng();
+                  }}
+                >
+                  <ImageDown size={15} />
+                  <span>Simpan Poster / Bingkai Pameran</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={timelapseProgress !== null || objects.length === 0}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportTimelapse();
+                  }}
+                >
+                  <span>
+                    {timelapseProgress !== null
+                      ? `Merekam Timelapse ${timelapseProgress}%...`
+                      : "▶ Video Timelapse (TikTok / Reels)"}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             className="ws-save"
             title="Simpan"
@@ -4287,7 +4697,11 @@ export default function Workspace({ document, onBack }: Props) {
               type="button"
               className="ws-color-dot"
               style={{
-                background: displayedFill === "none" ? "transparent" : displayedFill,
+                background: displayedFillGradient
+                  ? gradientToCss(displayedFillGradient)
+                  : displayedFill === "none"
+                    ? "transparent"
+                    : displayedFill,
               }}
               title={`Isi: ${displayedFill}`}
               aria-label="Warna Isi"
@@ -4492,12 +4906,37 @@ export default function Workspace({ document, onBack }: Props) {
             <div className="ws-floating-palette" role="toolbar" aria-label="Palet Warna Melayang">
               <button
                 type="button"
-                className={`ws-fp-swatch ${activeFill === "none" ? "active" : ""}`}
+                className={`ws-fp-swatch ${activeTool === "eyedropper" ? "active" : ""}`}
+                title="Pipet Warna (Eyedropper)"
+                onClick={() => setActiveTool((t) => (t === "eyedropper" ? "select" : "eyedropper"))}
+              >
+                💧
+              </button>
+              <button
+                type="button"
+                className={`ws-fp-swatch ${!activeFillGradient && activeFill === "none" ? "active" : ""}`}
                 title="Tanpa Isi"
                 onClick={() => applyFillColor("none")}
               >
                 ∅
               </button>
+              {recentColors.slice(0, 6).map((hex) => (
+                <button
+                  key={`recent-${hex}`}
+                  type="button"
+                  className={`ws-fp-swatch ws-fp-recent ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
+                  style={{ background: hex }}
+                  title={`Riwayat: ${hex.toUpperCase()}`}
+                  onClick={() => {
+                    if (activeTool === "brush") {
+                      setBrushColor(hex);
+                      recordRecentColor(hex);
+                    } else {
+                      applyFillColor(hex);
+                    }
+                  }}
+                />
+              ))}
               {[
                 "#111827", "#ffffff", "#ef4444", "#f97316", "#f59e0b", "#eab308",
                 "#84cc16", "#22c55e", "#14b8a6", "#06b6d4", "#3b82f6", "#6366f1",
@@ -4619,18 +5058,63 @@ export default function Workspace({ document, onBack }: Props) {
                 onPointerCancel={cancelInteraction}
               >
                 <defs>
-                  {activeBlurValues.map((b) => (
-                    <filter
-                      key={b}
-                      id={getBlurFilterId(b)}
-                      x="-30%"
-                      y="-30%"
-                      width="160%"
-                      height="160%"
-                    >
-                      <feGaussianBlur stdDeviation={b} />
-                    </filter>
-                  ))}
+                  {activeBrushFilters.map((spec) => {
+                    if (spec.texture === "smooth") {
+                      return (
+                        <filter key={spec.id} id={spec.id} x="-60%" y="-60%" width="220%" height="220%">
+                          <feGaussianBlur stdDeviation={spec.blur} />
+                        </filter>
+                      );
+                    }
+                    if (spec.texture === "charcoal") {
+                      const scale = Number((1.2 + spec.intensity * 3.2).toFixed(2));
+                      return (
+                        <filter key={spec.id} id={spec.id} x="-35%" y="-35%" width="170%" height="170%">
+                          <feTurbulence type="fractalNoise" baseFrequency="0.68" numOctaves={3} seed={11} result="noise" />
+                          <feDisplacementMap in="SourceGraphic" in2="noise" scale={scale} xChannelSelector="R" yChannelSelector="G" result="displaced" />
+                          {spec.blur > 0 && (
+                            <feGaussianBlur in="displaced" stdDeviation={Number((spec.blur * 0.55).toFixed(2))} />
+                          )}
+                        </filter>
+                      );
+                    }
+                    if (spec.texture === "spray") {
+                      const scale = Number((1.8 + spec.intensity * 4.5).toFixed(2));
+                      const softBlur = Number(Math.max(0.35, spec.blur * 0.5 + spec.intensity * 0.45).toFixed(2));
+                      return (
+                        <filter key={spec.id} id={spec.id} x="-40%" y="-40%" width="180%" height="180%">
+                          <feTurbulence type="turbulence" baseFrequency="1.15" numOctaves={2} seed={19} result="grain" />
+                          <feDisplacementMap in="SourceGraphic" in2="grain" scale={scale} xChannelSelector="R" yChannelSelector="B" result="sprayed" />
+                          <feGaussianBlur in="sprayed" stdDeviation={softBlur} />
+                        </filter>
+                      );
+                    }
+                    if (spec.texture === "ink") {
+                      const scale = Number((0.9 + spec.intensity * 2.1).toFixed(2));
+                      return (
+                        <filter key={spec.id} id={spec.id} x="-30%" y="-30%" width="160%" height="160%">
+                          <feTurbulence type="fractalNoise" baseFrequency="0.28" numOctaves={4} seed={5} result="fiber" />
+                          <feDisplacementMap in="SourceGraphic" in2="fiber" scale={scale} xChannelSelector="G" yChannelSelector="R" result="inked" />
+                          {spec.blur > 0 && (
+                            <feGaussianBlur in="inked" stdDeviation={Number((spec.blur * 0.35).toFixed(2))} />
+                          )}
+                        </filter>
+                      );
+                    }
+                    const haloStd = Number((Math.max(1.2, spec.blur || 2.2) * (0.65 + spec.intensity * 0.85)).toFixed(2));
+                    const softCore = Number(Math.max(0.35, haloStd * 0.32).toFixed(2));
+                    return (
+                      <filter key={spec.id} id={spec.id} x="-50%" y="-50%" width="200%" height="200%">
+                        <feGaussianBlur in="SourceGraphic" stdDeviation={haloStd} result="halo" />
+                        <feGaussianBlur in="SourceGraphic" stdDeviation={softCore} result="core" />
+                        <feMerge>
+                          <feMergeNode in="halo" />
+                          <feMergeNode in="core" />
+                          <feMergeNode in="SourceGraphic" />
+                        </feMerge>
+                      </filter>
+                    );
+                  })}
                   <pattern
                     id="nirmana-grid"
                     width={gridSpacingMm}
@@ -4673,6 +5157,42 @@ export default function Workspace({ document, onBack }: Props) {
                       <path d="M 0.75 0 V 3 M 2.25 0 V 3" stroke="#cbc3b4" strokeWidth="0.35" opacity="0.65" />
                     </pattern>
                   )}
+                  {activeAirbrushGradients.map((ab) => {
+                    const midStop = Math.round(30 + (1 - ab.softness) * 28);
+                    const midOpacity = Number((0.35 + (1 - ab.softness) * 0.25).toFixed(2));
+                    return (
+                      <radialGradient key={ab.id} id={ab.id} cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stopColor={ab.color} stopOpacity={1} />
+                        <stop offset={`${midStop}%`} stopColor={ab.color} stopOpacity={midOpacity} />
+                        <stop offset="100%" stopColor={ab.color} stopOpacity={0} />
+                      </radialGradient>
+                    );
+                  })}
+                  {canvasUniqueGradients.map(({ id, gradient }) =>
+                    gradient.direction === "radial" ? (
+                      <radialGradient key={id} id={id} cx="50%" cy="50%" r="72%" fx="50%" fy="50%" spreadMethod="pad">
+                        {gradient.stops.map((st, idx) => (
+                          <stop key={idx} offset={`${st.offset}%`} stopColor={st.color} stopOpacity={st.opacity ?? 1} />
+                        ))}
+                      </radialGradient>
+                    ) : (() => {
+                      const coords = getLinearGradientCoords(gradient.direction);
+                      return (
+                        <linearGradient
+                          key={id}
+                          id={id}
+                          x1={coords.x1}
+                          y1={coords.y1}
+                          x2={coords.x2}
+                          y2={coords.y2}
+                        >
+                          {gradient.stops.map((st, idx) => (
+                            <stop key={idx} offset={`${st.offset}%`} stopColor={st.color} stopOpacity={st.opacity ?? 1} />
+                          ))}
+                        </linearGradient>
+                      );
+                    })(),
+                  )}
                 </defs>
 
                 <rect width={width} height={height} fill={canvasBackground} />
@@ -4700,23 +5220,12 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 )}
                 {showGrid && gridStyle === "diagonal" && (() => {
-                  const sp = Math.max(4, gridSpacingMm);
-                  const cx = width / 2;
-                  const cy = height / 2;
-                  const span = Math.max(width, height) * 1.5;
-                  const maxK = Math.ceil((width + height) / sp) + 1;
+                  const segs = generateDiagonalLineSegments(width, height, gridSpacingMm, diagonalPatternMode);
                   return (
                     <g clipPath="url(#nirmana-ref-clip)" pointerEvents="none" stroke="#dce2df" strokeWidth="0.25">
-                      {Array.from({ length: maxK * 2 + 1 }, (_, idx) => {
-                        const k = idx - maxK;
-                        const off = k * sp;
-                        return (
-                          <g key={`diag-${k}`}>
-                            <line x1={cx - span} y1={cy - span + off} x2={cx + span} y2={cy + span + off} />
-                            <line x1={cx - span} y1={cy + span + off} x2={cx + span} y2={cy - span + off} />
-                          </g>
-                        );
-                      })}
+                      {segs.map((seg) => (
+                        <line key={seg.key} x1={seg.x1} y1={seg.y1} x2={seg.x2} y2={seg.y2} />
+                      ))}
                     </g>
                   );
                 })()}
@@ -4979,16 +5488,18 @@ export default function Workspace({ document, onBack }: Props) {
                   </g>
                 )}
 
-                {objects
-                .filter((object) => layers.some((layer) =>
-                  layer.id === object.layerId && layer.visible,
-                ))
-                .sort((a, b) => {
-                  const layerA = layers.find((layer) => layer.id === a.layerId)?.order ?? 0;
-                  const layerB = layers.find((layer) => layer.id === b.layerId)?.order ?? 0;
-                  return layerA - layerB;
-                })
-                .map((object) => {
+                {[...layers]
+                .filter((layer) => layer.visible)
+                .sort((a, b) => a.order - b.order)
+                .map((layer) => {
+                  const layerBlend = resolveLayerBlendMode(layer.blendMode);
+                  const layerBlendStyle: CSSProperties | undefined =
+                    layerBlend !== "normal" ? { mixBlendMode: layerBlend } : undefined;
+                  const layerObjects = objects.filter((object) => object.layerId === layer.id);
+                  if (layerObjects.length === 0) return null;
+                  return (
+                    <g key={`layer-group-${layer.id}`} data-layer-id={layer.id} style={layerBlendStyle}>
+                      {layerObjects.map((object) => {
                   const selected = selectedIds.includes(object.id);
                   const preview = rotationPreview
                     ? rotationPreview.find((item) => item.id === object.id)
@@ -5007,9 +5518,11 @@ export default function Workspace({ document, onBack }: Props) {
                     const pSize = object.size ?? 1.5;
                     const pFill = selected
                       ? "#8bbd45"
-                      : object.fill && object.fill !== "none"
-                        ? object.fill
-                        : "#202820";
+                      : object.fillGradient
+                        ? `url(#${getGradientDefId(object.fillGradient)})`
+                        : object.fill && object.fill !== "none"
+                          ? object.fill
+                          : "#202820";
                     const pPath = getPointShapePath(
                       object.x,
                       object.y,
@@ -5050,12 +5563,78 @@ export default function Workspace({ document, onBack }: Props) {
                   if (object.type === "brush") {
                     const d = getSmoothBrushPath(object.points);
                     if (!d) return null;
-                    const bBlur =
-                      typeof object.blur === "number" && object.blur > 0
-                        ? Number(object.blur.toFixed(1))
-                        : 0;
-                    const filterUrl =
-                      bBlur > 0 ? `url(#${getBlurFilterId(bBlur)})` : undefined;
+                    const strokeCol = object.stroke && object.stroke !== "none" ? object.stroke : "#202820";
+                    const baseOpacity = object.opacity ?? 1;
+
+                    if (object.texture === "spray") {
+                      const abId = getAirbrushGradientId(strokeCol, object.textureIntensity ?? 0.65);
+                      const dabs = sampleAirbrushDabs(object.points, object.strokeWidth);
+                      return (
+                        <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle} opacity={baseOpacity}>
+                          {selected && (
+                            <path d={d} fill="none" stroke="#8bbd45" strokeWidth={object.strokeWidth + 1.5} strokeLinecap="round" opacity={0.45} />
+                          )}
+                          {dabs.map((dab, idx) => (
+                            <circle key={idx} cx={dab.x} cy={dab.y} r={dab.r} fill={`url(#${abId})`} opacity={dab.alpha} />
+                          ))}
+                        </g>
+                      );
+                    }
+
+                    if (object.texture === "glow") {
+                      const isRim = object.lightingPreset === "rim";
+                      const { wideId, midId } = getBloomLayerBlurIds(
+                        object.blur ?? (isRim ? 1.4 : 3.2),
+                        object.textureIntensity ?? 0.75,
+                      );
+                      const coreCol = lightenForCore(strokeCol, isRim ? 0.92 : 0.82);
+                      const wideRibbon = buildTaperedStrokePath(object.points, object.strokeWidth * (isRim ? 1.65 : 2.8), 0.28);
+                      const midRibbon = buildTaperedStrokePath(object.points, object.strokeWidth * (isRim ? 0.95 : 1.35), 0.26);
+                      const coreRibbon = buildTaperedStrokePath(object.points, object.strokeWidth * (isRim ? 0.34 : 0.44), 0.24);
+                      return (
+                        <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle} opacity={baseOpacity}>
+                          {selected && (
+                            <path d={d} fill="none" stroke="#8bbd45" strokeWidth={object.strokeWidth + 1.5} strokeLinecap="round" opacity={0.45} />
+                          )}
+                          {wideRibbon && midRibbon && coreRibbon ? (
+                            <>
+                              <path d={wideRibbon} fill={strokeCol} opacity={isRim ? 0.24 : 0.22} filter={`url(#${wideId})`} />
+                              <path d={midRibbon} fill={strokeCol} opacity={isRim ? 0.52 : 0.48} filter={`url(#${midId})`} />
+                              <path d={coreRibbon} fill={coreCol} opacity={0.92} />
+                            </>
+                          ) : (
+                            <>
+                              <path d={d} fill="none" stroke={strokeCol} strokeWidth={object.strokeWidth * 2.2} strokeLinecap="round" opacity={0.22} filter={`url(#${wideId})`} />
+                              <path d={d} fill="none" stroke={strokeCol} strokeWidth={object.strokeWidth} strokeLinecap="round" opacity={0.5} filter={`url(#${midId})`} />
+                              <path d={d} fill="none" stroke={coreCol} strokeWidth={Math.max(0.4, object.strokeWidth * 0.35)} strokeLinecap="round" opacity={0.9} />
+                            </>
+                          )}
+                        </g>
+                      );
+                    }
+
+                    if (object.texture === "charcoal" || object.texture === "ink") {
+                      const brushSpec = getBrushFilterSpec(object.texture, object.blur, object.textureIntensity);
+                      const filterUrl = brushSpec ? `url(#${brushSpec.id})` : undefined;
+                      const ribbon = buildTaperedStrokePath(object.points, object.strokeWidth, object.texture === "ink" ? 0.32 : 0.22);
+                      if (ribbon) {
+                        return (
+                          <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
+                            {selected && (
+                              <path d={d} fill="none" stroke="#8bbd45" strokeWidth={object.strokeWidth + 1.8} strokeLinecap="round" opacity={0.5} />
+                            )}
+                            <path d={ribbon} fill={strokeCol} filter={filterUrl} opacity={baseOpacity} />
+                          </g>
+                        );
+                      }
+                    }
+
+                    const brushSpec = getBrushFilterSpec(
+                      object.texture,
+                      object.blur,
+                      object.textureIntensity,
+                    );
+                    const filterUrl = brushSpec ? `url(#${brushSpec.id})` : undefined;
                     return (
                       <g key={object.id} pointerEvents="none" transform={transform} style={blendStyle}>
                         {selected && (
@@ -5072,12 +5651,12 @@ export default function Workspace({ document, onBack }: Props) {
                         <path
                           d={d}
                           fill="none"
-                          stroke={object.stroke && object.stroke !== "none" ? object.stroke : "#202820"}
+                          stroke={strokeCol}
                           strokeWidth={object.strokeWidth}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                           filter={filterUrl}
-                          opacity={object.opacity ?? 1}
+                          opacity={baseOpacity}
                         />
                       </g>
                     );
@@ -5102,8 +5681,13 @@ export default function Workspace({ document, onBack }: Props) {
                           y={object.y}
                           width={object.width}
                           height={object.height}
-                          fill={object.fill ?? "none"}
+                          fill={
+                            object.fillGradient
+                              ? `url(#${getGradientDefId(object.fillGradient)})`
+                              : (object.fill ?? "none")
+                          }
                           stroke={
+                            !object.fillGradient &&
                             object.stroke === "none" &&
                             object.fill &&
                             object.fill !== "none"
@@ -5111,6 +5695,7 @@ export default function Workspace({ document, onBack }: Props) {
                               : (object.stroke ?? "#202820")
                           }
                           strokeWidth={
+                            !object.fillGradient &&
                             object.stroke === "none" &&
                             object.fill &&
                             object.fill !== "none"
@@ -5141,8 +5726,13 @@ export default function Workspace({ document, onBack }: Props) {
                         )}
                         <polygon
                           points={polygonPointsText}
-                          fill={object.fill ?? "none"}
+                          fill={
+                            object.fillGradient
+                              ? `url(#${getGradientDefId(object.fillGradient)})`
+                              : (object.fill ?? "none")
+                          }
                           stroke={
+                            !object.fillGradient &&
                             object.stroke === "none" &&
                             object.fill &&
                             object.fill !== "none"
@@ -5150,6 +5740,7 @@ export default function Workspace({ document, onBack }: Props) {
                               : (object.stroke ?? "#202820")
                           }
                           strokeWidth={
+                            !object.fillGradient &&
                             object.stroke === "none" &&
                             object.fill &&
                             object.fill !== "none"
@@ -5189,7 +5780,11 @@ export default function Workspace({ document, onBack }: Props) {
                           cx={object.cx}
                           cy={object.cy}
                           r={object.radius}
-                          fill={object.fill ?? "none"}
+                          fill={
+                            object.fillGradient
+                              ? `url(#${getGradientDefId(object.fillGradient)})`
+                              : (object.fill ?? "none")
+                          }
                           stroke={object.stroke ?? "#202820"}
                           strokeWidth={object.strokeWidth ?? 0.7}
                           opacity={object.opacity ?? 1}
@@ -5220,7 +5815,11 @@ export default function Workspace({ document, onBack }: Props) {
                         )}
                         <path
                           d={arcPath}
-                          fill={object.fill ?? "none"}
+                          fill={
+                            object.fillGradient
+                              ? `url(#${getGradientDefId(object.fillGradient)})`
+                              : (object.fill ?? "none")
+                          }
                           stroke={object.stroke ?? "#202820"}
                           strokeWidth={object.strokeWidth ?? 0.7}
                           strokeLinecap="round"
@@ -5258,7 +5857,11 @@ export default function Workspace({ document, onBack }: Props) {
                           x={object.x}
                           y={object.y}
                           fontSize={object.fontSize}
-                          fill={object.color}
+                          fill={
+                            object.fillGradient
+                              ? `url(#${getGradientDefId(object.fillGradient)})`
+                              : object.color
+                          }
                           opacity={object.opacity ?? 1}
                           fontFamily="'DM Sans', sans-serif"
                         >
@@ -5300,6 +5903,9 @@ export default function Workspace({ document, onBack }: Props) {
                     </g>
                   );
                 })}
+                    </g>
+                  );
+                })}
 
                 {eraserPoints.length > 0 && (
                   <g pointerEvents="none">
@@ -5323,31 +5929,72 @@ export default function Workspace({ document, onBack }: Props) {
                   </g>
                 )}
 
-                {brushPoints.length > 0 && (
-                  <g
-                    pointerEvents="none"
-                    style={
-                      activeBlendMode !== "normal"
-                        ? { mixBlendMode: activeBlendMode }
-                        : undefined
-                    }
-                  >
-                    <path
-                      d={getSmoothBrushPath(brushPoints)}
-                      fill="none"
-                      stroke={brushColor}
-                      strokeWidth={brushSize}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      filter={
-                        brushMode === "shadow" && brushBlur > 0
-                          ? `url(#${getBlurFilterId(Number(brushBlur.toFixed(1)))})`
-                          : undefined
-                      }
-                      opacity={activeOpacity}
-                    />
-                  </g>
-                )}
+                {brushPoints.length > 0 && (() => {
+                  if (brushTexture === "invert") {
+                    const invStroke = computeInvertBlendColor(brushColor, canvasBackground);
+                    const invMode = brushInvertSoft ? "exclusion" : "difference";
+                    return (
+                      <g pointerEvents="none" style={{ mixBlendMode: invMode }}>
+                        <path
+                          d={getSmoothBrushPath(brushPoints)}
+                          fill="none"
+                          stroke={invStroke}
+                          strokeWidth={brushSize}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity={1}
+                        />
+                      </g>
+                    );
+                  }
+                  const previewBlend = brushBlendMode !== "normal" ? { mixBlendMode: brushBlendMode } : undefined;
+                  if (brushTexture === "spray") {
+                    const abId = getAirbrushGradientId(brushColor, brushTextureIntensity);
+                    const dabs = sampleAirbrushDabs(brushPoints, brushSize);
+                    return (
+                      <g pointerEvents="none" style={previewBlend} opacity={brushOpacity}>
+                        {dabs.map((dab, idx) => (
+                          <circle key={idx} cx={dab.x} cy={dab.y} r={dab.r} fill={`url(#${abId})`} opacity={dab.alpha} />
+                        ))}
+                      </g>
+                    );
+                  }
+                  if (brushTexture === "glow") {
+                    const isRim = brushLightingPreset === "rim";
+                    const { wideId, midId } = getBloomLayerBlurIds(liveBrushBlur || (isRim ? 1.4 : 3.2), brushTextureIntensity);
+                    const coreCol = lightenForCore(brushColor, isRim ? 0.92 : 0.82);
+                    const wideRibbon = buildTaperedStrokePath(brushPoints, brushSize * (isRim ? 1.65 : 2.8), 0.28);
+                    const midRibbon = buildTaperedStrokePath(brushPoints, brushSize * (isRim ? 0.95 : 1.35), 0.26);
+                    const coreRibbon = buildTaperedStrokePath(brushPoints, brushSize * (isRim ? 0.34 : 0.44), 0.24);
+                    return (
+                      <g pointerEvents="none" style={previewBlend} opacity={brushOpacity}>
+                        {wideRibbon && midRibbon && coreRibbon ? (
+                          <>
+                            <path d={wideRibbon} fill={brushColor} opacity={isRim ? 0.24 : 0.22} filter={`url(#${wideId})`} />
+                            <path d={midRibbon} fill={brushColor} opacity={isRim ? 0.52 : 0.48} filter={`url(#${midId})`} />
+                            <path d={coreRibbon} fill={coreCol} opacity={0.92} />
+                          </>
+                        ) : (
+                          <path d={getSmoothBrushPath(brushPoints)} fill="none" stroke={brushColor} strokeWidth={brushSize} strokeLinecap="round" opacity={0.7} />
+                        )}
+                      </g>
+                    );
+                  }
+                  return (
+                    <g pointerEvents="none" style={previewBlend}>
+                      <path
+                        d={getSmoothBrushPath(brushPoints)}
+                        fill="none"
+                        stroke={brushColor}
+                        strokeWidth={brushSize}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        filter={liveBrushFilterSpec ? `url(#${liveBrushFilterSpec.id})` : undefined}
+                        opacity={brushOpacity}
+                      />
+                    </g>
+                  );
+                })()}
 
                 {polygonPoints.length > 0 && polygonPreview && (
                   <g pointerEvents="none">
@@ -5626,7 +6273,7 @@ export default function Workspace({ document, onBack }: Props) {
                           ? `Hapus Manual ${eraserSize} mm · ketuk 2× Eraser untuk atur`
                           : "Hapus 1 Objek · ketuk objek utuh untuk menghapus"
                         : activeTool === "brush"
-                          ? `Kuas ${brushMode === "shadow" ? "Shadow 3D" : "Solid"} ${brushSize} mm · ketuk 2× untuk atur`
+                          ? `Kuas ${BRUSH_LIGHTING_MODES.find((m) => m.id === brushLightingPreset)?.label ?? "Solid"}${brushTexture !== "smooth" ? ` · ${BRUSH_TEXTURES.find((t) => t.id === brushTexture)?.label ?? brushTexture}` : ""} ${brushSize} mm · ketuk 2× untuk atur`
                           : activeTool === "point"
                             ? `Titik ${pointShape} ${pointSize} mm · ketuk 2× untuk ubah`
                             : activeTool === "fill"
@@ -5643,7 +6290,8 @@ export default function Workspace({ document, onBack }: Props) {
               { id: "layout", label: "Layout", icon: LayoutGrid },
               { id: "grid", label: "Grid", icon: Grid3X3 },
               { id: "palette", label: "Palet", icon: Palette },
-              { id: "brush", label: activeTool === "eraser" ? "Hapus" : activeTool === "point" ? "Titik" : "Kuas", icon: Sparkles },
+              { id: "brush", label: activeTool === "eraser" ? "Hapus" : activeTool === "point" ? "Titik" : "Kuas", icon: Paintbrush },
+              { id: "effects", label: "Efek", icon: Sparkles },
               { id: "layers", label: "Layers", icon: LayersIcon },
               { id: "inspector", label: "Objek", icon: SlidersHorizontal },
               { id: "document", label: "Info", icon: FileText },
@@ -5685,9 +6333,11 @@ export default function Workspace({ document, onBack }: Props) {
                         ? "PENGHAPUS (ERASER)"
                         : activeTool === "point"
                           ? "MODEL TITIK (ILUSI OPTIK)"
-                          : "KUAS & SHADOW 3D"
-                      : activeRightDrawer === "layers"
-                        ? "LAYERS"
+                          : "KUAS, TEKSTUR & PENCAHAYAAN"
+                      : activeRightDrawer === "effects"
+                        ? "SPECIAL EFFECTS (3D & OPTIK)"
+                        : activeRightDrawer === "layers"
+                          ? "LAYERS"
                         : activeRightDrawer === "inspector"
                           ? "INSPECTOR & HISTORY"
                           : "DOKUMEN"}
@@ -5702,6 +6352,219 @@ export default function Workspace({ document, onBack }: Props) {
               <X size={15} />
             </button>
           </div>
+
+          {activeRightDrawer === "effects" && (
+            <section className="ws-property-section ws-effects-panel">
+              <div className="ws-layout-body">
+                {/* 1. Auto-Shading 3D Otomatis */}
+                <div className="ws-fx-card">
+                  <div className="ws-autogrid-header">
+                    <span>✦ Auto-Shading 3D Otomatis</span>
+                    <strong>{LIGHT_DIRECTION_PRESETS.find((d) => d.id === fxLightDir)?.icon ?? "↖"}</strong>
+                  </div>
+                  <span className="ws-fx-hint">
+                    Arah panah = arah jatuhnya bayangan (mis. → terang di kiri, bayangan di kanan) untuk ({selectedIds.length > 0 ? `${selectedIds.length} objek terpilih` : "semua bidang terlihat"}).
+                  </span>
+
+                  <div className="ws-fx-compass-3x3" role="group" aria-label="Arah Cahaya 3D">
+                    {([
+                      "nw", "n", "ne",
+                      "w", "center", "e",
+                      "sw", "s", "se",
+                    ] as const).map((slot) => {
+                      if (slot === "center") {
+                        return (
+                          <div key="center" className="ws-fx-compass-sun" title="Sumber Cahaya 3D">
+                            <Sun size={14} />
+                          </div>
+                        );
+                      }
+                      const preset = LIGHT_DIRECTION_PRESETS.find((d) => d.id === slot)!;
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          className={`ws-brush-pill ws-fx-dir-btn ${fxLightDir === slot ? "active" : ""}`}
+                          title={preset.label}
+                          aria-label={preset.label}
+                          onClick={() => setFxLightDir(slot)}
+                        >
+                          {preset.icon}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="ws-brush-tex-grid">
+                    {AUTO_SHADING_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`ws-brush-pill ${fxShadingMode === m.id ? "active" : ""}`}
+                        title={m.desc}
+                        onClick={() => setFxShadingMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="ws-layout-group">
+                    <div className="ws-autogrid-header">
+                      <span>Intensitas 3D</span>
+                      <strong>{Math.round(fxShadingIntensity * 100)}%</strong>
+                    </div>
+                    <input
+                      type="range"
+                      className="ws-autogrid-slider"
+                      min={20}
+                      max={100}
+                      step={5}
+                      value={Math.round(fxShadingIntensity * 100)}
+                      onChange={(e) => setFxShadingIntensity(Number(e.currentTarget.value) / 100)}
+                    />
+                  </div>
+
+                  {fxShadingMode !== "bevel-gradient" && (
+                    <div className="ws-layout-group">
+                      <div className="ws-autogrid-header">
+                        <span>Jarak Bayangan</span>
+                        <strong>{fxShadowDist} mm</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={1}
+                        max={8}
+                        step={0.5}
+                        value={fxShadowDist}
+                        onChange={(e) => setFxShadowDist(Number(e.currentTarget.value))}
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="ws-autogrid-btn"
+                    disabled={objects.length === 0}
+                    onClick={handleApplyAuto3DShading}
+                  >
+                    ✦ Terapkan Auto-Shading 3D
+                  </button>
+                </div>
+
+                {/* 2. Deformasi Pola Dinamis (Distorsi Optik) */}
+                <div className="ws-fx-card">
+                  <div className="ws-autogrid-header">
+                    <span>◎ Deformasi Pola Dinamis</span>
+                    <strong>{DYNAMIC_DEFORM_MODES.find((m) => m.id === fxDeformMode)?.label}</strong>
+                  </div>
+                  <span className="ws-fx-hint">
+                    Lengkungkan grid &amp; bidang vektor secara halus untuk efek distorsi optik Op-Art (dapat di-Undo).
+                  </span>
+
+                  <div className="ws-brush-mode-grid">
+                    {DYNAMIC_DEFORM_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`ws-brush-pill ${fxDeformMode === m.id ? "active" : ""}`}
+                        title={m.desc}
+                        onClick={() => setFxDeformMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="ws-layout-group">
+                    <div className="ws-autogrid-header">
+                      <span>Kekuatan Distorsi</span>
+                      <strong>{Math.round(fxDeformStrength * 100)}%</strong>
+                    </div>
+                    <input
+                      type="range"
+                      className="ws-autogrid-slider"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round(fxDeformStrength * 100)}
+                      onChange={(e) => setFxDeformStrength(Number(e.currentTarget.value) / 100)}
+                    />
+                  </div>
+
+                  {(fxDeformMode === "wave-h" || fxDeformMode === "wave-v" || fxDeformMode === "ripple" || fxDeformMode === "swirl") && (
+                    <div className="ws-layout-group">
+                      <div className="ws-autogrid-header">
+                        <span>Frekuensi Gelombang</span>
+                        <strong>{fxDeformFreq}×</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={1}
+                        max={6}
+                        step={1}
+                        value={fxDeformFreq}
+                        onChange={(e) => setFxDeformFreq(Number(e.currentTarget.value))}
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="ws-autogrid-btn"
+                    disabled={objects.length === 0}
+                    onClick={handleApplyDynamicDeform}
+                  >
+                    ◎ Terapkan Deformasi Optik
+                  </button>
+                </div>
+
+                {/* 3. Tekstur Kertas Kanvas */}
+                <div className="ws-fx-card">
+                  <div className="ws-autogrid-header">
+                    <span>Tekstur Kertas Kanvas</span>
+                    <strong>{paperTexture === "none" ? "Polos" : `${Math.round(paperTextureOpacity * 100)}%`}</strong>
+                  </div>
+                  <div className="ws-brush-mode-grid">
+                    {([
+                      { id: "none", label: "Polos" },
+                      { id: "sketch", label: "Sketsa" },
+                      { id: "watercolor", label: "Aquarel" },
+                      { id: "linen", label: "Kanvas Linen" },
+                    ] as const).map((tex) => (
+                      <button
+                        key={tex.id}
+                        type="button"
+                        className={`ws-brush-pill ${paperTexture === tex.id ? "active" : ""}`}
+                        onClick={() => setPaperTexture(tex.id)}
+                      >
+                        {tex.label}
+                      </button>
+                    ))}
+                  </div>
+                  {paperTexture !== "none" && (
+                    <div className="ws-layout-group">
+                      <div className="ws-autogrid-header">
+                        <span>Intensitas Tekstur Kertas</span>
+                        <strong>{Math.round(paperTextureOpacity * 100)}%</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={5}
+                        max={80}
+                        step={5}
+                        value={Math.round(paperTextureOpacity * 100)}
+                        onChange={(e) => setPaperTextureOpacity(Number(e.currentTarget.value) / 100)}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
 
           {activeRightDrawer === "brush" && (
             <section className="ws-property-section ws-brush-panel">
@@ -5777,52 +6640,167 @@ export default function Workspace({ document, onBack }: Props) {
                 ) : activeTool !== "point" ? (
                 <>
                 <div className="ws-layout-group">
-                  <span className="ws-layout-label">Mode Kuas (Tool Brush)</span>
-                  <div className="ws-layout-segmented">
+                  <span className="ws-layout-label">Mode Kuas &amp; Pencahayaan</span>
+                  <div className="ws-brush-mode-grid">
+                    {BRUSH_LIGHTING_MODES.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`ws-brush-pill ${brushLightingPreset === m.id ? "active" : ""}`}
+                        onClick={() => selectBrushLightingPreset(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">Tekstur Kuas</span>
+                  <div className="ws-brush-tex-grid">
+                    {BRUSH_TEXTURES.map((tex) => (
+                      <button
+                        key={tex.id}
+                        type="button"
+                        className={`ws-brush-pill ${brushTexture === tex.id ? "active" : ""}`}
+                        title={tex.desc}
+                        onClick={() => {
+                          setBrushTexture(tex.id);
+                          setActiveTool("brush");
+                        }}
+                      >
+                        {tex.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {brushTexture === "invert" && (
+                  <div className="ws-layout-group ws-invert-preview-box">
+                    <div className="ws-autogrid-header">
+                      <span>Pratinjau Pertemuan Inversi</span>
+                      <strong>{brushInvertSoft ? "Halus" : "Tajam"}</strong>
+                    </div>
+                    <div className="ws-invert-swatches">
+                      <div className="ws-invert-swatch-item">
+                        <span className="ws-invert-dot" style={{ background: brushColor }} />
+                        <span>Goresan</span>
+                      </div>
+                      <span className="ws-invert-arrow">+</span>
+                      <div className="ws-invert-swatch-item">
+                        <span className="ws-invert-dot" style={{ background: brushColor }} />
+                        <span>Goresan</span>
+                      </div>
+                      <span className="ws-invert-arrow">→</span>
+                      <div className="ws-invert-swatch-item">
+                        <span
+                          className="ws-invert-dot"
+                          style={{
+                            background: computeInvertIntersectionColor(
+                              brushColor,
+                              canvasBackground,
+                              brushInvertSoft,
+                            ),
+                          }}
+                        />
+                        <span>Bertemu</span>
+                      </div>
+                    </div>
+                    <div className="ws-lighting-layer-actions">
+                      <button
+                        type="button"
+                        className={`ws-brush-pill ${!brushInvertSoft ? "active" : ""}`}
+                        onClick={() => setBrushInvertSoft(false)}
+                      >
+                        Tajam (Difference)
+                      </button>
+                      <button
+                        type="button"
+                        className={`ws-brush-pill ${brushInvertSoft ? "active" : ""}`}
+                        onClick={() => setBrushInvertSoft(true)}
+                      >
+                        Halus (Exclusion)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {brushTexture !== "smooth" && brushTexture !== "invert" && (
+                  <div className="ws-layout-group">
+                    <div className="ws-autogrid-header">
+                      <span>Intensitas Tekstur / Cahaya</span>
+                      <strong>{Math.round(brushTextureIntensity * 100)}%</strong>
+                    </div>
+                    <input
+                      type="range"
+                      className="ws-autogrid-slider"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round(brushTextureIntensity * 100)}
+                      onChange={(e) =>
+                        setBrushTextureIntensity(Number(e.currentTarget.value) / 100)
+                      }
+                    />
+                  </div>
+                )}
+
+                <div className="ws-layout-group ws-lighting-layer-box">
+                  <label className="ws-property ws-property-toggle">
+                    <span>Auto Layer Pencahayaan</span>
+                    <input
+                      type="checkbox"
+                      checked={autoLightingLayer}
+                      onChange={(e) => setAutoLightingLayer(e.currentTarget.checked)}
+                    />
+                  </label>
+                  <div className="ws-lighting-layer-actions">
                     <button
                       type="button"
-                      className={brushMode === "solid" ? "active" : ""}
-                      onClick={() => {
-                        setBrushMode("solid");
-                        setActiveTool("brush");
-                      }}
+                      className="ws-brush-pill"
+                      onClick={() => ensureLightingLayerNow("highlight")}
+                      title="Buat atau aktifkan Layer Pencahayaan (Screen)"
                     >
-                      Pena Solid
+                      ✦ Layer Cahaya
                     </button>
                     <button
                       type="button"
-                      className={brushMode === "shadow" ? "active" : ""}
-                      onClick={() => {
-                        setBrushMode("shadow");
-                        setActiveTool("brush");
-                      }}
+                      className="ws-brush-pill"
+                      onClick={() => ensureLightingLayerNow("shadow")}
+                      title="Buat atau aktifkan Layer Bayangan 3D (Multiply)"
                     >
-                      Shadow 3D
+                      ◐ Layer Bayangan
                     </button>
                   </div>
                 </div>
 
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
-                    <span>Warna Kuas / Shadow</span>
+                    <span>Warna Kuas / Cahaya</span>
                     <label className="ws-palette-custom-picker">
                       <input
                         type="color"
                         value={brushColor}
-                        onChange={(e) => setBrushColor(e.currentTarget.value)}
+                        onChange={(e) => {
+                          setBrushColor(e.currentTarget.value);
+                          recordRecentColor(e.currentTarget.value);
+                        }}
                       />
                       <span>{brushColor.toUpperCase()}</span>
                     </label>
                   </div>
                   <div className="ws-shadow-presets">
-                    {["#000000", "#1a1a1a", "#4d4d4d", "#1e3a8a", "#7f1d1d", "#14532d", "#ffffff"].map((hex) => (
+                    {["#000000", "#1a1a1a", "#0f172a", "#fff7cc", "#fef08a", "#38bdf8", "#ffffff"].map((hex) => (
                       <button
                         key={hex}
                         type="button"
                         className={`ws-shadow-dot ${brushColor.toLowerCase() === hex ? "active" : ""}`}
                         style={{ background: hex }}
                         title={hex}
-                        onClick={() => setBrushColor(hex)}
+                        onClick={() => {
+                          setBrushColor(hex);
+                          recordRecentColor(hex);
+                        }}
                       />
                     ))}
                   </div>
@@ -5844,10 +6822,10 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 </div>
 
-                {brushMode === "shadow" && (
+                {(brushLightingPreset !== "none" || brushMode === "shadow" || brushTexture === "glow" || brushTexture === "spray") && (
                   <div className="ws-layout-group">
                     <div className="ws-autogrid-header">
-                      <span>Kelembutan Shadow (Blur)</span>
+                      <span>Kelembutan / Radius Cahaya</span>
                       <strong>{brushBlur} mm</strong>
                     </div>
                     <input
@@ -5864,8 +6842,8 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
-                    <span>Opasitas Kuas / Shadow</span>
-                    <strong>{Math.round(activeOpacity * 100)}%</strong>
+                    <span>Opasitas Kuas / Cahaya</span>
+                    <strong>{Math.round(brushOpacity * 100)}%</strong>
                   </div>
                   <input
                     type="range"
@@ -5873,8 +6851,8 @@ export default function Workspace({ document, onBack }: Props) {
                     min={10}
                     max={100}
                     step={5}
-                    value={Math.round(activeOpacity * 100)}
-                    onChange={(e) => setActiveOpacity(Number(e.currentTarget.value) / 100)}
+                    value={Math.round(brushOpacity * 100)}
+                    onChange={(e) => setBrushOpacity(Number(e.currentTarget.value) / 100)}
                   />
                 </div>
 
@@ -6020,41 +6998,6 @@ export default function Workspace({ document, onBack }: Props) {
                   />
                 </div>
 
-                <div className="ws-autogrid-box" style={{ marginBottom: 8 }}>
-                  <div className="ws-autogrid-header">
-                    <span>Layer Tekstur Kertas</span>
-                    <strong>{paperTexture === "none" ? "Polos" : `${Math.round(paperTextureOpacity * 100)}%`}</strong>
-                  </div>
-                  <div className="ws-layout-segmented" style={{ marginBottom: paperTexture !== "none" ? 6 : 0 }}>
-                    {([
-                      { id: "none", label: "Polos" },
-                      { id: "sketch", label: "Sketsa" },
-                      { id: "watercolor", label: "Aquarel" },
-                      { id: "linen", label: "Linen" },
-                    ] as const).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={paperTexture === t.id ? "active" : ""}
-                        onClick={() => setPaperTexture(t.id)}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  {paperTexture !== "none" && (
-                    <input
-                      type="range"
-                      className="ws-autogrid-slider"
-                      min={5}
-                      max={60}
-                      step={5}
-                      value={Math.round(paperTextureOpacity * 100)}
-                      onChange={(e) => setPaperTextureOpacity(Number(e.currentTarget.value) / 100)}
-                    />
-                  )}
-                </div>
-
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
                     <span>Live Mirror (Simetri Langsung)</span>
@@ -6187,34 +7130,10 @@ export default function Workspace({ document, onBack }: Props) {
                     <button
                       type="button"
                       className="ws-autogrid-preset-btn"
-                      title="Efek cembung 3D (Bulge)"
-                      onClick={() => handleApplyDistortion("bulge")}
+                      title="Buka Menu Khusus Special Effects (Auto-Shading 3D & Deformasi Optik)"
+                      onClick={() => setActiveRightDrawer("effects")}
                     >
-                      Cembung (Bulge)
-                    </button>
-                    <button
-                      type="button"
-                      className="ws-autogrid-preset-btn"
-                      title="Efek cekung (Pinch)"
-                      onClick={() => handleApplyDistortion("pinch")}
-                    >
-                      Cekung (Pinch)
-                    </button>
-                    <button
-                      type="button"
-                      className="ws-autogrid-preset-btn"
-                      title="Efek pusaran Op-Art (Swirl)"
-                      onClick={() => handleApplyDistortion("swirl")}
-                    >
-                      Pusaran (Swirl)
-                    </button>
-                    <button
-                      type="button"
-                      className="ws-autogrid-preset-btn"
-                      title="Tambahkan bayangan jatuh 3D otomatis di belakang objek"
-                      onClick={handleAuto3DShadows}
-                    >
-                      Simulasi 3D
+                      ✨ Special Effects (3D &amp; Optik)
                     </button>
                   </div>
                   <div className="ws-autogrid-header" style={{ marginTop: 6 }}>
@@ -6230,6 +7149,188 @@ export default function Workspace({ document, onBack }: Props) {
                     value={radialSpokes}
                     onChange={(e) => setRadialSpokes(Number(e.currentTarget.value))}
                   />
+                </div>
+
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">AI &amp; Generator Karya Otomatis</span>
+                  <div className="ws-autogrid-box">
+                    <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                      <input
+                        type="text"
+                        value={genPrompt}
+                        onChange={(e) => setGenPrompt(e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleGenerateFromPrompt();
+                        }}
+                        placeholder="Contoh: wajik gradasi merah, ilusi bintang biru..."
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          padding: "7px 9px",
+                          borderRadius: 8,
+                          border: "1px solid rgba(255,255,255,0.14)",
+                          background: "rgba(15,17,21,0.8)",
+                          color: "#f8fafc",
+                          fontSize: 12,
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ws-btn-small"
+                        disabled={genBusy}
+                        onClick={() => void handleGenerateFromPrompt()}
+                        style={{ whiteSpace: "nowrap" }}
+                      >
+                        {genBusy ? "..." : "AI Buat"}
+                      </button>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: 5,
+                        marginBottom: 7,
+                      }}
+                    >
+                      {GENERATOR_STYLES.map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          className={`ws-btn-small ${genStyle === st.id ? "active" : ""}`}
+                          title={st.desc}
+                          onClick={() => setGenStyle(st.id)}
+                          style={{
+                            textAlign: "left",
+                            padding: "6px 8px",
+                            background:
+                              genStyle === st.id ? "rgba(216, 243, 106, 0.18)" : undefined,
+                            borderColor:
+                              genStyle === st.id ? "rgba(216, 243, 106, 0.55)" : undefined,
+                            color: genStyle === st.id ? "#e9f9a2" : undefined,
+                          }}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", marginBottom: 7 }}>
+                      {GENERATOR_COLOR_PRESETS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => {
+                            setGenColor(hex);
+                            setGenMonochrome(hex === "#18181b");
+                          }}
+                          title={hex}
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: 999,
+                            background: hex,
+                            border:
+                              !genMonochrome && genColor.toLowerCase() === hex
+                                ? "2px solid #d8f36a"
+                                : "1px solid rgba(255,255,255,0.25)",
+                            cursor: "pointer",
+                            padding: 0,
+                          }}
+                        />
+                      ))}
+                      <button
+                        type="button"
+                        className="ws-btn-small"
+                        onClick={() => setGenMonochrome((v) => !v)}
+                        style={{
+                          padding: "3px 8px",
+                          fontSize: 11,
+                          background: genMonochrome ? "rgba(216,243,106,0.18)" : undefined,
+                          color: genMonochrome ? "#e9f9a2" : undefined,
+                        }}
+                      >
+                        Mono
+                      </button>
+                    </div>
+
+                    <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
+                      {([
+                        { id: "low", label: "Ringkas" },
+                        { id: "medium", label: "Sedang" },
+                        { id: "high", label: "Padat" },
+                      ] as const).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          className={genDensity === d.id ? "active" : ""}
+                          onClick={() => setGenDensity(d.id)}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="ws-property ws-property-toggle" style={{ marginBottom: 4 }}>
+                      <span>Efek Shadow 3D</span>
+                      <input
+                        type="checkbox"
+                        checked={genWithShadows}
+                        onChange={(e) => setGenWithShadows(e.currentTarget.checked)}
+                      />
+                    </label>
+                    <label className="ws-property ws-property-toggle" style={{ marginBottom: 7 }}>
+                      <span>Ganti isi kanvas</span>
+                      <input
+                        type="checkbox"
+                        checked={genReplaceCanvas}
+                        onChange={(e) => setGenReplaceCanvas(e.currentTarget.checked)}
+                      />
+                    </label>
+
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="ws-btn-small"
+                        style={{
+                          flex: 1,
+                          background: "#d8f36a",
+                          color: "#141712",
+                          fontWeight: 700,
+                          padding: "8px 10px",
+                        }}
+                        onClick={() =>
+                          runArtworkGenerator(
+                            {
+                              style: genStyle,
+                              baseColor: genColor,
+                              monochrome: genMonochrome,
+                              density: genDensity,
+                              withShadows: genWithShadows,
+                              seed: Date.now(),
+                            },
+                            "Karya Generator",
+                          )
+                        }
+                      >
+                        ✨ Buat Karya
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn-small"
+                        style={{ padding: "8px 10px" }}
+                        onClick={() => runArtworkGenerator(createRandomRecipe(), "Karya Acak")}
+                      >
+                        🎲 Acak
+                      </button>
+                    </div>
+
+                    {genStatusMsg && (
+                      <div style={{ marginTop: 6, fontSize: 11, color: "#a7f3d0" }}>
+                        {genStatusMsg}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="ws-layout-group">
@@ -6456,25 +7557,9 @@ export default function Workspace({ document, onBack }: Props) {
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="ws-autogrid-btn"
-                  disabled={exportingPng}
-                  onClick={() => void handleExportFramedPng()}
-                >
-                  {exportingPng ? "Membuat Bingkai..." : "Export PNG + Bingkai Pameran"}
-                </button>
-
-                <button
-                  type="button"
-                  className="ws-autogrid-btn"
-                  disabled={timelapseProgress !== null || objects.length === 0}
-                  onClick={() => void handleExportTimelapse()}
-                >
-                  {timelapseProgress !== null
-                    ? `Merekam Timelapse ${timelapseProgress}%...`
-                    : "▶ Export Video Timelapse (TikTok / Reels)"}
-                </button>
+                <div className="ws-autogrid-meta" style={{ marginTop: 4 }}>
+                  Simpan Poster / Bingkai Pameran &amp; Video Timelapse kini tersedia di tombol <strong>Unduh ▾</strong> di bilah atas.
+                </div>
 
                 <button
                   type="button"
@@ -6629,6 +7714,30 @@ export default function Workspace({ document, onBack }: Props) {
                     ))}
                   </div>
 
+                  {(gridStyle === "diagonal" || autoGridMode === "diagonal") && (
+                    <div className="ws-diag-pattern-box" style={{ marginBottom: 6 }}>
+                      <div className="ws-autogrid-header">
+                        <span>Pola Garis Diagonal</span>
+                      </div>
+                      <div className="ws-layout-segmented">
+                        {DIAGONAL_PATTERN_MODES.map((dm) => (
+                          <button
+                            key={dm.id}
+                            type="button"
+                            className={diagonalPatternMode === dm.id ? "active" : ""}
+                            onClick={() => {
+                              setDiagonalPatternMode(dm.id);
+                              setGridStyle("diagonal");
+                              setShowGrid(true);
+                            }}
+                          >
+                            {dm.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {autoGridMode === "radial" && (
                     <label className="ws-property ws-property-edit" style={{ marginBottom: 4 }}>
                       <span>Sektor Radial ({radialSpokes})</span>
@@ -6731,6 +7840,7 @@ export default function Workspace({ document, onBack }: Props) {
           <div className={activeRightDrawer === "palette" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
           <ColorPalettePanel
             activeFill={displayedFill}
+            activeFillGradient={displayedFillGradient}
             activeStroke={displayedStroke}
             activeStrokeWidth={displayedStrokeWidth}
             activeOpacity={displayedOpacity}
@@ -6738,12 +7848,19 @@ export default function Workspace({ document, onBack }: Props) {
             canvasBackground={canvasBackground}
             selectedCount={selectedIds.length}
             disabled={selectedIds.length > 0 && getEditableSelectedIds().length === 0}
+            recentColors={recentColors}
+            lastSampledColor={lastSampledColor}
+            onClearRecentColors={clearRecentColors}
             onApplyFill={applyFillColor}
+            onApplyFillGradient={applyFillGradient}
             onApplyStroke={applyStrokeColor}
             onApplyStrokeWidth={applyStrokeWidthValue}
             onApplyOpacity={applyOpacityValue}
             onApplyBlendMode={applyBlendModeValue}
-            onApplyBackground={setCanvasBackground}
+            onApplyBackground={(color) => {
+              setCanvasBackground(color);
+              recordRecentColor(color);
+            }}
             eyedropperActive={activeTool === "eyedropper"}
             onToggleEyedropper={() =>
               setActiveTool((t) => (t === "eyedropper" ? "select" : "eyedropper"))
@@ -6810,6 +7927,21 @@ export default function Workspace({ document, onBack }: Props) {
                         </button>
                         <button title="Rename Layer" onClick={() => renameLayer(layer)}>✎</button>
                         <button title="Hapus Layer" onClick={() => deleteLayer(layer)}>×</button>
+                        <select
+                          className="ws-layer-blend-select"
+                          title={`Blending mode untuk ${layer.name}`}
+                          aria-label={`Blending mode ${layer.name}`}
+                          value={resolveLayerBlendMode(layer.blendMode)}
+                          onChange={(e) =>
+                            updateLayerBlendMode(layer, e.currentTarget.value as BlendMode)
+                          }
+                        >
+                          {ALL_BLEND_MODES.map((bm) => (
+                            <option key={bm.id} value={bm.id}>
+                              {bm.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     );
                   })}

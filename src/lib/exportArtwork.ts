@@ -1,13 +1,31 @@
 import type {
+  BrushObject,
   DocumentObject,
   NirmanaDocument,
   PolygonPoint,
 } from "../types/document";
 import {
-  getBlurFilterId,
   getPointShapePath,
   getSmoothBrushPath,
-} from "./pointShapes";
+} from "./pointShapes.js";
+import {
+  buildGradientSvgMarkup,
+  collectUniqueGradients,
+  getGradientDefId,
+  resolveLayerBlendMode,
+} from "./stage1ColorLayer.js";
+import {
+  buildAirbrushGradientSvgMarkup,
+  buildBrushFilterSvgMarkup,
+  buildTaperedStrokePath,
+  collectUniqueAirbrushGradients,
+  collectUniqueBrushFilters,
+  getAirbrushGradientId,
+  getBloomLayerBlurIds,
+  getBrushFilterSpec,
+  lightenForCore,
+  sampleAirbrushDabs,
+} from "./stage2BrushLighting.js";
 
 function escapeXml(text: string): string {
   return text
@@ -70,38 +88,217 @@ function getTransformAttr(obj: DocumentObject): string {
   return ` transform="rotate(${rot} ${px} ${py})"`;
 }
 
+function resolveObjectFill(obj: DocumentObject, fallback = "none"): string {
+  if (obj.fillGradient) {
+    return `url(#${getGradientDefId(obj.fillGradient)})`;
+  }
+  return obj.fill ?? fallback;
+}
+
+function renderBrushSvg(
+  obj: BrushObject,
+  indent: string,
+  opacity: number,
+  blendAttr: string,
+  transform: string,
+): string | null {
+  const d = getSmoothBrushPath(obj.points);
+  if (!d) return null;
+  const stroke = obj.stroke && obj.stroke !== "none" ? obj.stroke : "#202820";
+  const opacityAttr = opacity < 1 ? ` opacity="${opacity}"` : "";
+
+  // 1. Soft Airbrush (radial gradient dabs along path)
+  if (obj.texture === "spray") {
+    const gradId = getAirbrushGradientId(stroke, obj.textureIntensity ?? 0.65);
+    const dabs = sampleAirbrushDabs(obj.points, obj.strokeWidth);
+    const circles = dabs
+      .map(
+        (dab) =>
+          `${indent}  <circle cx="${dab.x}" cy="${dab.y}" r="${dab.r}" fill="url(#${gradId})" opacity="${dab.alpha}" />`,
+      )
+      .join("\n");
+    return `${indent}<g${opacityAttr}${blendAttr}${transform}>\n${circles}\n${indent}</g>`;
+  }
+
+  // 2. Optical Bloom 3-Lapis (Sorot Cahaya / Rim Light / Glow)
+  if (obj.texture === "glow") {
+    const isRim = obj.lightingPreset === "rim";
+    const { wideId, midId } = getBloomLayerBlurIds(
+      obj.blur ?? (isRim ? 1.4 : 3.2),
+      obj.textureIntensity ?? 0.75,
+    );
+    const coreColor = lightenForCore(stroke, isRim ? 0.92 : 0.82);
+    const wideRibbon = buildTaperedStrokePath(
+      obj.points,
+      obj.strokeWidth * (isRim ? 1.65 : 2.8),
+      0.28,
+    );
+    const midRibbon = buildTaperedStrokePath(
+      obj.points,
+      obj.strokeWidth * (isRim ? 0.95 : 1.35),
+      0.26,
+    );
+    const coreRibbon = buildTaperedStrokePath(
+      obj.points,
+      obj.strokeWidth * (isRim ? 0.34 : 0.44),
+      0.24,
+    );
+
+    const lines: string[] = [`${indent}<g${opacityAttr}${blendAttr}${transform}>`];
+    if (wideRibbon && midRibbon && coreRibbon) {
+      lines.push(
+        `${indent}  <path d="${wideRibbon}" fill="${escapeXml(stroke)}" opacity="${isRim ? 0.24 : 0.22}" filter="url(#${wideId})" />`,
+      );
+      lines.push(
+        `${indent}  <path d="${midRibbon}" fill="${escapeXml(stroke)}" opacity="${isRim ? 0.52 : 0.48}" filter="url(#${midId})" />`,
+      );
+      lines.push(
+        `${indent}  <path d="${coreRibbon}" fill="${escapeXml(coreColor)}" opacity="0.92" />`,
+      );
+    } else {
+      lines.push(
+        `${indent}  <path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth * 2.2}" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" filter="url(#${wideId})" />`,
+      );
+      lines.push(
+        `${indent}  <path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="0.5" filter="url(#${midId})" />`,
+      );
+      lines.push(
+        `${indent}  <path d="${d}" fill="none" stroke="${escapeXml(coreColor)}" stroke-width="${Math.max(0.4, obj.strokeWidth * 0.35)}" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" />`,
+      );
+    }
+    lines.push(`${indent}</g>`);
+    return lines.join("\n");
+  }
+
+  // 3. Charcoal & Ink: Tapered Ribbon dengan filter serat organik
+  if (obj.texture === "charcoal" || obj.texture === "ink") {
+    const filterSpec = getBrushFilterSpec(obj.texture, obj.blur, obj.textureIntensity);
+    const filterAttr = filterSpec ? ` filter="url(#${filterSpec.id})"` : "";
+    const ribbon = buildTaperedStrokePath(obj.points, obj.strokeWidth, obj.texture === "ink" ? 0.32 : 0.22);
+    if (ribbon) {
+      return `${indent}<path d="${ribbon}" fill="${escapeXml(stroke)}"${filterAttr}${opacityAttr}${blendAttr}${transform} />`;
+    }
+  }
+
+  // 4. Smooth standard / curved line
+  const filterSpec = getBrushFilterSpec(obj.texture, obj.blur, obj.textureIntensity);
+  const filterAttr = filterSpec ? ` filter="url(#${filterSpec.id})"` : "";
+  return `${indent}<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${filterAttr}${opacityAttr}${blendAttr}${transform} />`;
+}
+
+function renderObjectSvg(obj: DocumentObject, indent = "  "): string | null {
+  const transform = getTransformAttr(obj);
+  const opacity =
+    typeof obj.opacity === "number" && Number.isFinite(obj.opacity)
+      ? obj.opacity
+      : 1;
+  const opacityAttr = opacity < 1 ? ` opacity="${opacity}"` : "";
+  const blendAttr =
+    obj.blendMode && obj.blendMode !== "normal"
+      ? ` style="mix-blend-mode:${obj.blendMode}"`
+      : "";
+
+  if (obj.type === "point") {
+    const fill = obj.fillGradient
+      ? `url(#${getGradientDefId(obj.fillGradient)})`
+      : obj.fill && obj.fill !== "none"
+        ? obj.fill
+        : "#202820";
+    const size = obj.size ?? 1.5;
+    const shapePath = getPointShapePath(obj.x, obj.y, size, obj.shape);
+    if (shapePath) {
+      return `${indent}<path d="${shapePath}" fill="${escapeXml(fill)}"${opacityAttr}${blendAttr}${transform} />`;
+    }
+    return `${indent}<circle cx="${obj.x}" cy="${obj.y}" r="${size}" fill="${escapeXml(fill)}"${opacityAttr}${blendAttr}${transform} />`;
+  }
+
+  if (obj.type === "rectangle") {
+    const fill = resolveObjectFill(obj, "none");
+    const rawStroke = obj.stroke ?? "#202820";
+    const seamless = rawStroke === "none" && fill !== "none" && !obj.fillGradient;
+    const stroke = seamless ? fill : rawStroke;
+    const strokeWidth = seamless ? 0.18 : (obj.strokeWidth ?? 0.7);
+    return `${indent}<rect x="${obj.x}" y="${obj.y}" width="${obj.width}" height="${obj.height}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}${blendAttr}${transform} />`;
+  }
+
+  if (obj.type === "polygon") {
+    const pts = obj.points.map((p) => `${p.x},${p.y}`).join(" ");
+    const fill = resolveObjectFill(obj, "none");
+    const rawStroke = obj.stroke ?? "#202820";
+    const seamless = rawStroke === "none" && fill !== "none" && !obj.fillGradient;
+    const stroke = seamless ? fill : rawStroke;
+    const strokeWidth = seamless ? 0.22 : (obj.strokeWidth ?? 0.7);
+    return `${indent}<polygon points="${pts}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linejoin="round"${opacityAttr}${blendAttr}${transform} />`;
+  }
+
+  if (obj.type === "brush") {
+    return renderBrushSvg(obj, indent, opacity, blendAttr, transform);
+  }
+
+  if (obj.type === "circle") {
+    const fill = resolveObjectFill(obj, "none");
+    const stroke = obj.stroke ?? "#202820";
+    const strokeWidth = obj.strokeWidth ?? 0.7;
+    return `${indent}<circle cx="${obj.cx}" cy="${obj.cy}" r="${obj.radius}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}${blendAttr}${transform} />`;
+  }
+
+  if (obj.type === "arc") {
+    const d = getArcPath(
+      { x: obj.x1, y: obj.y1 },
+      { x: obj.xm, y: obj.ym },
+      { x: obj.x2, y: obj.y2 },
+    );
+    if (!d) return null;
+    const fill = resolveObjectFill(obj, "none");
+    const stroke = obj.stroke ?? "#202820";
+    const strokeWidth = obj.strokeWidth ?? 0.7;
+    return `${indent}<path d="${d}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linecap="round"${opacityAttr}${blendAttr}${transform} />`;
+  }
+
+  if (obj.type === "text") {
+    const fill = obj.fillGradient
+      ? `url(#${getGradientDefId(obj.fillGradient)})`
+      : obj.color;
+    return `${indent}<text x="${obj.x}" y="${obj.y}" font-size="${obj.fontSize}" fill="${escapeXml(fill)}" font-family="'DM Sans', sans-serif"${opacityAttr}${blendAttr}${transform}>${escapeXml(obj.content)}</text>`;
+  }
+
+  const stroke = obj.stroke ?? "#202820";
+  const strokeWidth = obj.strokeWidth ?? 0.7;
+  return `${indent}<line x1="${obj.x1}" y1="${obj.y1}" x2="${obj.x2}" y2="${obj.y2}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linecap="round"${opacityAttr}${blendAttr}${transform} />`;
+}
+
 export function buildCleanSvgString(doc: NirmanaDocument): string {
   const { width, height, background } = doc.settings;
   const bg = background || "#ffffff";
 
-  const visibleLayerIds = new Set(
-    doc.layers.filter((l) => l.visible).map((l) => l.id),
+  const visibleLayers = [...doc.layers]
+    .filter((l) => l.visible)
+    .sort((a, b) => a.order - b.order);
+  const visibleLayerIds = new Set(visibleLayers.map((l) => l.id));
+
+  const visibleItems = doc.objects.filter(
+    (obj) => !obj.layerId || visibleLayerIds.has(obj.layerId),
   );
-  const layerOrder = new Map(doc.layers.map((l) => [l.id, l.order]));
 
-  const items = doc.objects
-    .filter((obj) => !obj.layerId || visibleLayerIds.has(obj.layerId))
-    .sort((a, b) => {
-      const oa = a.layerId ? (layerOrder.get(a.layerId) ?? 0) : 0;
-      const ob = b.layerId ? (layerOrder.get(b.layerId) ?? 0) : 0;
-      return oa - ob;
-    });
-
-  // Collect unique blur filters used by shadow brush strokes
-  const blurValues = new Set<number>();
-  for (const obj of items) {
-    if (obj.type === "brush" && typeof obj.blur === "number" && obj.blur > 0) {
-      blurValues.add(Number(obj.blur.toFixed(1)));
-    }
-  }
+  const uniqueBrushFilters = collectUniqueBrushFilters(visibleItems);
+  const uniqueAirbrushGradients = collectUniqueAirbrushGradients(visibleItems);
+  const uniqueGradients = collectUniqueGradients(visibleItems);
 
   const defsLines: string[] = [];
-  if (blurValues.size > 0) {
+  if (
+    uniqueBrushFilters.length > 0 ||
+    uniqueAirbrushGradients.length > 0 ||
+    uniqueGradients.length > 0
+  ) {
     defsLines.push("  <defs>");
-    for (const b of blurValues) {
-      defsLines.push(
-        `    <filter id="${getBlurFilterId(b)}" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="${b}" /></filter>`,
-      );
+    for (const spec of uniqueBrushFilters) {
+      defsLines.push(`    ${buildBrushFilterSvgMarkup(spec)}`);
+    }
+    for (const ab of uniqueAirbrushGradients) {
+      defsLines.push(`    ${buildAirbrushGradientSvgMarkup(ab)}`);
+    }
+    for (const { gradient } of uniqueGradients) {
+      defsLines.push(`    ${buildGradientSvgMarkup(gradient)}`);
     }
     defsLines.push("  </defs>");
   }
@@ -112,90 +309,24 @@ export function buildCleanSvgString(doc: NirmanaDocument): string {
     `  <rect width="${width}" height="${height}" fill="${escapeXml(bg)}" />`,
   ];
 
-  for (const obj of items) {
-    const transform = getTransformAttr(obj);
-    const opacity =
-      typeof obj.opacity === "number" && Number.isFinite(obj.opacity)
-        ? obj.opacity
-        : 1;
-    const opacityAttr = opacity < 1 ? ` opacity="${opacity}"` : "";
-    const blendAttr =
-      obj.blendMode && obj.blendMode !== "normal"
-        ? ` style="mix-blend-mode:${obj.blendMode}"`
-        : "";
+  const unassigned = visibleItems.filter((obj) => !obj.layerId);
+  for (const obj of unassigned) {
+    const rendered = renderObjectSvg(obj, "  ");
+    if (rendered) parts.push(rendered);
+  }
 
-    if (obj.type === "point") {
-      const fill = obj.fill && obj.fill !== "none" ? obj.fill : "#202820";
-      const size = obj.size ?? 1.5;
-      const shapePath = getPointShapePath(obj.x, obj.y, size, obj.shape);
-      if (shapePath) {
-        parts.push(
-          `  <path d="${shapePath}" fill="${escapeXml(fill)}"${opacityAttr}${blendAttr}${transform} />`,
-        );
-      } else {
-        parts.push(
-          `  <circle cx="${obj.x}" cy="${obj.y}" r="${size}" fill="${escapeXml(fill)}"${opacityAttr}${blendAttr}${transform} />`,
-        );
-      }
-    } else if (obj.type === "rectangle") {
-      const fill = obj.fill ?? "none";
-      const rawStroke = obj.stroke ?? "#202820";
-      const seamless = rawStroke === "none" && fill !== "none";
-      const stroke = seamless ? fill : rawStroke;
-      const strokeWidth = seamless ? 0.18 : (obj.strokeWidth ?? 0.7);
-      parts.push(
-        `  <rect x="${obj.x}" y="${obj.y}" width="${obj.width}" height="${obj.height}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}${blendAttr}${transform} />`,
-      );
-    } else if (obj.type === "polygon") {
-      const pts = obj.points.map((p) => `${p.x},${p.y}`).join(" ");
-      const fill = obj.fill ?? "none";
-      const rawStroke = obj.stroke ?? "#202820";
-      const seamless = rawStroke === "none" && fill !== "none";
-      const stroke = seamless ? fill : rawStroke;
-      const strokeWidth = seamless ? 0.22 : (obj.strokeWidth ?? 0.7);
-      parts.push(
-        `  <polygon points="${pts}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linejoin="round"${opacityAttr}${blendAttr}${transform} />`,
-      );
-    } else if (obj.type === "brush") {
-      const d = getSmoothBrushPath(obj.points);
-      if (!d) continue;
-      const stroke = obj.stroke && obj.stroke !== "none" ? obj.stroke : "#202820";
-      const blur = typeof obj.blur === "number" && obj.blur > 0 ? Number(obj.blur.toFixed(1)) : 0;
-      const filterAttr = blur > 0 ? ` filter="url(#${getBlurFilterId(blur)})"` : "";
-      parts.push(
-        `  <path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${filterAttr}${opacityAttr}${blendAttr}${transform} />`,
-      );
-    } else if (obj.type === "circle") {
-      const fill = obj.fill ?? "none";
-      const stroke = obj.stroke ?? "#202820";
-      const strokeWidth = obj.strokeWidth ?? 0.7;
-      parts.push(
-        `  <circle cx="${obj.cx}" cy="${obj.cy}" r="${obj.radius}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}"${opacityAttr}${blendAttr}${transform} />`,
-      );
-    } else if (obj.type === "arc") {
-      const d = getArcPath(
-        { x: obj.x1, y: obj.y1 },
-        { x: obj.xm, y: obj.ym },
-        { x: obj.x2, y: obj.y2 },
-      );
-      if (!d) continue;
-      const fill = obj.fill ?? "none";
-      const stroke = obj.stroke ?? "#202820";
-      const strokeWidth = obj.strokeWidth ?? 0.7;
-      parts.push(
-        `  <path d="${d}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linecap="round"${opacityAttr}${blendAttr}${transform} />`,
-      );
-    } else if (obj.type === "text") {
-      parts.push(
-        `  <text x="${obj.x}" y="${obj.y}" font-size="${obj.fontSize}" fill="${escapeXml(obj.color)}" font-family="'DM Sans', sans-serif"${opacityAttr}${blendAttr}${transform}>${escapeXml(obj.content)}</text>`,
-      );
-    } else {
-      const stroke = obj.stroke ?? "#202820";
-      const strokeWidth = obj.strokeWidth ?? 0.7;
-      parts.push(
-        `  <line x1="${obj.x1}" y1="${obj.y1}" x2="${obj.x2}" y2="${obj.y2}" stroke="${escapeXml(stroke)}" stroke-width="${strokeWidth}" stroke-linecap="round"${opacityAttr}${blendAttr}${transform} />`,
-      );
+  for (const layer of visibleLayers) {
+    const layerObjects = visibleItems.filter((obj) => obj.layerId === layer.id);
+    if (layerObjects.length === 0) continue;
+    const layerBlend = resolveLayerBlendMode(layer.blendMode);
+    const layerStyleAttr =
+      layerBlend !== "normal" ? ` style="mix-blend-mode:${layerBlend}"` : "";
+    parts.push(`  <g data-layer-id="${escapeXml(layer.id)}"${layerStyleAttr}>`);
+    for (const obj of layerObjects) {
+      const rendered = renderObjectSvg(obj, "    ");
+      if (rendered) parts.push(rendered);
     }
+    parts.push("  </g>");
   }
 
   parts.push("</svg>");
@@ -335,11 +466,9 @@ export async function exportDocumentAsFramedPng(
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
 
-    // Latar bingkai galeri terang elegan
     ctx.fillStyle = "#f2f2ef";
     ctx.fillRect(0, 0, totalW, totalH);
 
-    // Garis bingkai tipis luar
     ctx.strokeStyle = "#d4d4ce";
     ctx.lineWidth = Math.max(2, Math.round(totalW * 0.002));
     ctx.strokeRect(
@@ -349,7 +478,6 @@ export async function exportDocumentAsFramedPng(
       totalH - Math.round(padSide * 0.64),
     );
 
-    // Bayangan lembut di belakang karya
     ctx.save();
     ctx.shadowColor = "rgba(17, 24, 39, 0.16)";
     ctx.shadowBlur = Math.round(padSide * 0.35);
@@ -358,10 +486,8 @@ export async function exportDocumentAsFramedPng(
     ctx.fillRect(padSide, padTop, artW, artH);
     ctx.restore();
 
-    // Gambar karya utama
     ctx.drawImage(img, padSide, padTop, artW, artH);
 
-    // Label karya & credit di bawah
     const titleSize = Math.max(18, Math.round(totalW * 0.018));
     const metaSize = Math.max(13, Math.round(totalW * 0.011));
     const footerY = padTop + artH + Math.round(padBottom * 0.56);

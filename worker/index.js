@@ -562,6 +562,68 @@ export default {
       return handleGalleryRoutes(request, env, url);
     }
 
+    if (url.pathname === "/api/ai-generate") {
+      if (request.method !== "POST") {
+        return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+      }
+      const apiKey = env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return jsonResponse({ ok: false, fallbackLocal: true, error: "GEMINI_API_KEY tidak tersedia." }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: "Body JSON tidak valid." }, 400);
+      }
+      const userPrompt = typeof body?.prompt === "string" ? body.prompt.trim().slice(0, 300) : "";
+      if (!userPrompt) {
+        return jsonResponse({ ok: false, error: "Prompt tidak boleh kosong." }, 400);
+      }
+      const sysPrompt = `Translate the user's Nirmana / Op-Art artwork request into ONLY a JSON recipe object with keys:
+- "style": one of "opart-relief" | "diamond-gradient" | "illusion-wave" | "concentric-tunnel" | "radial-prism" | "folded-paper"
+- "baseColor": 6-digit hex string (e.g. "#ef4444", "#3b82f6", "#f59e0b", "#10b981", "#18181b")
+- "monochrome": boolean
+- "density": one of "low" | "medium" | "high"
+- "withShadows": boolean
+- "title": short 2-5 word artwork title
+User request: ${userPrompt}`;
+
+      const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: sysPrompt }] }],
+            generationConfig: { responseMimeType: "application/json" },
+          }),
+        });
+        if (!res.ok) {
+          return jsonResponse({ ok: false, fallbackLocal: true, error: `Gemini HTTP ${res.status}` }, 502);
+        }
+        const data = await res.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() || "";
+        const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/```$/i, "").trim();
+        const parsed = JSON.parse(cleaned);
+        const allowedStyles = new Set(["opart-relief", "diamond-gradient", "illusion-wave", "concentric-tunnel", "radial-prism", "folded-paper"]);
+        const allowedDensities = new Set(["low", "medium", "high"]);
+        const recipe = {
+          style: allowedStyles.has(parsed.style) ? parsed.style : "opart-relief",
+          baseColor: typeof parsed.baseColor === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.baseColor) ? parsed.baseColor.toLowerCase() : "#3b82f6",
+          monochrome: Boolean(parsed.monochrome),
+          density: allowedDensities.has(parsed.density) ? parsed.density : "medium",
+          withShadows: parsed.withShadows !== false,
+          seed: Date.now(),
+          title: typeof parsed.title === "string" ? parsed.title.slice(0, 60) : undefined,
+        };
+        return jsonResponse({ ok: true, recipe, source: "ai" });
+      } catch {
+        return jsonResponse({ ok: false, fallbackLocal: true, error: "AI fallback ke generator lokal." }, 502);
+      }
+    }
+
     if (url.pathname === "/api/ai-trace") {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "Method not allowed" }, 405);

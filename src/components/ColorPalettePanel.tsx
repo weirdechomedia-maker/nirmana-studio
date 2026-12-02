@@ -1,12 +1,25 @@
 import { useMemo, useState } from "react";
-import type { BlendMode } from "../types/document";
+import type {
+  BlendMode,
+  GradientDirection,
+  GradientFill,
+  GradientStop,
+} from "../types/document";
+import {
+  GRADIENT_DIRECTIONS,
+  GRADIENT_PRESETS,
+  gradientToCss,
+  normalizeGradientFill,
+  reverseGradientStops,
+} from "../lib/stage1ColorLayer";
 import "./ColorPalettePanel.css";
 
-export type PaletteMode = "monochrome" | "color" | "hotcold";
+export type PaletteMode = "monochrome" | "color" | "hotcold" | "gradient";
 export type PaletteTarget = "fill" | "stroke" | "background";
 
 export interface ColorPalettePanelProps {
   activeFill: string;
+  activeFillGradient?: GradientFill | null;
   activeStroke: string;
   activeStrokeWidth: number;
   activeOpacity: number;
@@ -14,7 +27,11 @@ export interface ColorPalettePanelProps {
   canvasBackground: string;
   selectedCount: number;
   disabled?: boolean;
+  recentColors?: string[];
+  lastSampledColor?: string | null;
+  onClearRecentColors?: () => void;
   onApplyFill: (color: string) => void;
+  onApplyFillGradient?: (gradient: GradientFill | null) => void;
   onApplyStroke: (color: string) => void;
   onApplyStrokeWidth: (width: number) => void;
   onApplyOpacity: (opacity: number) => void;
@@ -83,6 +100,15 @@ export const COLD_COLORS: readonly { label: string; hex: string }[] = [
   { label: "Teal", hex: "#14b8a6" },
   { label: "Ungu Dingin", hex: "#6366f1" },
 ];
+
+const DEFAULT_GRADIENT: GradientFill = {
+  direction: "diag-45",
+  stops: [
+    { offset: 0, color: "#1e3a8a" },
+    { offset: 50, color: "#0ea5e9" },
+    { offset: 100, color: "#d8f36a" },
+  ],
+};
 
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
@@ -191,18 +217,23 @@ function normalizeHex(value: string): string {
 
 export default function ColorPalettePanel({
   activeFill,
+  activeFillGradient = null,
   activeStroke,
   activeStrokeWidth,
   activeOpacity,
-  activeBlendMode,
+  activeBlendMode: _activeBlendMode,
   canvasBackground,
   selectedCount,
   disabled = false,
+  recentColors = [],
+  lastSampledColor = null,
+  onClearRecentColors,
   onApplyFill,
+  onApplyFillGradient,
   onApplyStroke,
   onApplyStrokeWidth,
   onApplyOpacity,
-  onApplyBlendMode,
+  onApplyBlendMode: _onApplyBlendMode,
   onApplyBackground,
   eyedropperActive = false,
   onToggleEyedropper,
@@ -210,6 +241,12 @@ export default function ColorPalettePanel({
   const [mode, setMode] = useState<PaletteMode>("monochrome");
   const [target, setTarget] = useState<PaletteTarget>("fill");
   const [baseHue, setBaseHue] = useState<string>("#1e88e5");
+  const [draftGradient, setDraftGradient] = useState<GradientFill>(
+    () => (activeFillGradient ? normalizeGradientFill(activeFillGradient) : DEFAULT_GRADIENT),
+  );
+
+  // Pertahankan urutan draft saat menggeser slider agar indeks tidak loncat di tengah tarikan
+  const effectiveGradient = draftGradient;
 
   const steps = useMemo(
     () =>
@@ -241,8 +278,50 @@ export default function ColorPalettePanel({
     }
   }
 
+  function updateGradient(next: GradientFill, autoApply = true) {
+    // Simpan urutan asli di UI slider, kirim salinan ternormalisasi ke kanvas/SVG
+    setDraftGradient(next);
+    const norm = normalizeGradientFill(next);
+    if (autoApply && onApplyFillGradient && !disabled) {
+      setTarget("fill");
+      onApplyFillGradient(norm);
+    }
+  }
+
+  function handleGradientDirectionChange(direction: GradientDirection) {
+    updateGradient({ ...effectiveGradient, direction });
+  }
+
+  function handleGradientStopChange(index: number, patch: Partial<GradientStop>) {
+    const nextStops = effectiveGradient.stops.map((s, idx) =>
+      idx === index ? { ...s, ...patch } : s,
+    );
+    updateGradient({ ...effectiveGradient, stops: nextStops });
+  }
+
+  function handleAddGradientStop() {
+    if (effectiveGradient.stops.length >= 4) return;
+    const stops = [...effectiveGradient.stops];
+    const last = stops[stops.length - 1];
+    const prev = stops[stops.length - 2] ?? stops[0];
+    const midOffset = Math.round((prev.offset + last.offset) / 2);
+    stops.push({ offset: midOffset, color: "#f59e0b" });
+    updateGradient({ ...effectiveGradient, stops });
+  }
+
+  function handleRemoveGradientStop(index: number) {
+    if (effectiveGradient.stops.length <= 2) return;
+    const nextStops = effectiveGradient.stops.filter((_, idx) => idx !== index);
+    updateGradient({ ...effectiveGradient, stops: nextStops });
+  }
+
   const normalizedCurrent = normalizeHex(currentColor);
   const opacityPercent = Math.round(activeOpacity * 100);
+  const fillChipStyle = activeFillGradient
+    ? { background: gradientToCss(activeFillGradient) }
+    : activeFill !== "none"
+      ? { background: activeFill }
+      : undefined;
 
   return (
     <section className="ws-property-section ws-collapsible ws-palette-panel">
@@ -263,7 +342,7 @@ export default function ColorPalettePanel({
               <button
                 type="button"
                 className={`ws-eyedropper-btn ${eyedropperActive ? "active" : ""}`}
-                title="Pipet Warna: tap objek di kanvas untuk menyalin warnanya"
+                title="Pipet Warna: tap objek di kanvas untuk menyalin warna solid atau gradasinya"
                 onClick={onToggleEyedropper}
               >
                 {eyedropperActive ? "Tap Objek..." : "Pipet"}
@@ -271,8 +350,62 @@ export default function ColorPalettePanel({
             )}
           </div>
 
-          {/* 2 Pilihan Mode: Monochrome & Warna */}
-          <div className="ws-palette-segmented" role="tablist" aria-label="Mode Palet">
+          {lastSampledColor && (
+            <div className="ws-eyedropper-feedback" role="status">
+              <span
+                className="ws-eyedropper-feedback-dot"
+                style={{
+                  background: lastSampledColor.startsWith("grad:")
+                    ? gradientToCss(effectiveGradient)
+                    : lastSampledColor,
+                }}
+              />
+              <span>
+                {lastSampledColor.startsWith("grad:")
+                  ? "Pipet menyalin Gradasi"
+                  : `Pipet menyalin ${lastSampledColor.toUpperCase()}`}
+              </span>
+            </div>
+          )}
+
+          {/* Palet Warna Riwayat (Recent Colors) */}
+          {recentColors.length > 0 && (
+            <div className="ws-recent-colors-box" aria-label="Palet Warna Riwayat">
+              <div className="ws-palette-subhead">
+                <span>Warna Riwayat ({recentColors.length})</span>
+                {onClearRecentColors && (
+                  <button
+                    type="button"
+                    className="ws-recent-clear-btn"
+                    title="Bersihkan riwayat warna"
+                    onClick={onClearRecentColors}
+                  >
+                    Bersihkan
+                  </button>
+                )}
+              </div>
+              <div className="ws-recent-colors-grid">
+                {recentColors.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`ws-recent-color-chip ${
+                      !activeFillGradient && normalizedCurrent === normalizeHex(hex)
+                        ? "active"
+                        : ""
+                    }`}
+                    style={{ background: hex }}
+                    title={`Riwayat: ${hex.toUpperCase()}`}
+                    aria-label={`Warna riwayat ${hex}`}
+                    onClick={() => handleSelectSwatch(hex)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4 Pilihan Mode: Monochrome, Warna, Hot & Cold, Gradasi */}
+          <div className="ws-palette-segmented ws-palette-segmented-4" role="tablist" aria-label="Mode Palet">
             <button
               type="button"
               role="tab"
@@ -280,7 +413,7 @@ export default function ColorPalettePanel({
               className={mode === "monochrome" ? "active" : ""}
               onClick={() => setMode("monochrome")}
             >
-              Monochrome
+              Mono
             </button>
             <button
               type="button"
@@ -298,7 +431,16 @@ export default function ColorPalettePanel({
               className={mode === "hotcold" ? "active" : ""}
               onClick={() => setMode("hotcold")}
             >
-              Hot &amp; Cold
+              Hot/Cold
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "gradient"}
+              className={mode === "gradient" ? "active" : ""}
+              onClick={() => setMode("gradient")}
+            >
+              Gradasi
             </button>
           </div>
 
@@ -307,7 +449,11 @@ export default function ColorPalettePanel({
               <button
                 key={c.hex}
                 type="button"
-                className={`ws-basic-color-chip ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                className={`ws-basic-color-chip ${
+                  !activeFillGradient && normalizedCurrent === normalizeHex(c.hex)
+                    ? "active"
+                    : ""
+                }`}
                 style={{ background: c.hex }}
                 title={`${c.name} (${c.hex.toUpperCase()})`}
                 aria-label={c.name}
@@ -330,10 +476,12 @@ export default function ColorPalettePanel({
               title="Warna Isi (Fill)"
             >
               <span
-                className={`ws-palette-chip ${activeFill === "none" ? "is-none" : ""}`}
-                style={activeFill !== "none" ? { background: activeFill } : undefined}
+                className={`ws-palette-chip ${
+                  !activeFillGradient && activeFill === "none" ? "is-none" : ""
+                }`}
+                style={fillChipStyle}
               />
-              <span>Isi</span>
+              <span>{activeFillGradient ? "Isi (Grad)" : "Isi"}</span>
             </button>
             <button
               type="button"
@@ -374,7 +522,11 @@ export default function ColorPalettePanel({
                   <input
                     type="color"
                     value={baseHue}
-                    onChange={(e) => setBaseHue(e.currentTarget.value)}
+                    onChange={(e) => {
+                      const nextHex = e.currentTarget.value;
+                      setBaseHue(nextHex);
+                      handleSelectSwatch(nextHex);
+                    }}
                     aria-label="Warna dasar kustom"
                   />
                   <span>{baseHue.toUpperCase()}</span>
@@ -420,7 +572,144 @@ export default function ColorPalettePanel({
             </div>
           )}
 
-          {mode === "hotcold" ? (
+          {mode === "gradient" ? (
+            <div className="ws-gradient-box">
+              <div
+                className="ws-gradient-preview"
+                style={{ background: gradientToCss(effectiveGradient) }}
+                title="Pratinjau Multi-Stop Gradient"
+              />
+
+              <div className="ws-palette-subhead">
+                <span>Arah Cahaya / Gradasi</span>
+                <span className="ws-palette-hex-readout">
+                  {effectiveGradient.stops.length} stop
+                </span>
+              </div>
+              <div className="ws-gradient-dir-grid ws-gradient-compass-3x3">
+                {GRADIENT_DIRECTIONS.map((dir) => (
+                  <button
+                    key={dir.id}
+                    type="button"
+                    className={`ws-palette-width-btn ws-gradient-dir-btn ${
+                      effectiveGradient.direction === dir.id ? "active" : ""
+                    }`}
+                    title={dir.label}
+                    aria-label={dir.label}
+                    disabled={disabled}
+                    onClick={() => handleGradientDirectionChange(dir.id)}
+                  >
+                    {dir.icon}
+                  </button>
+                ))}
+              </div>
+
+              <div className="ws-palette-subhead" style={{ marginTop: 4 }}>
+                <span>Titik Warna (2–4 Stop)</span>
+                <div className="ws-gradient-stop-tools">
+                  <button
+                    type="button"
+                    className="ws-recent-clear-btn"
+                    title="Balik urutan warna (cembung ↔ cekung 3D)"
+                    disabled={disabled}
+                    onClick={() => updateGradient(reverseGradientStops(effectiveGradient))}
+                  >
+                    ⇄ Balik
+                  </button>
+                  <button
+                    type="button"
+                    className="ws-recent-clear-btn"
+                    disabled={disabled || effectiveGradient.stops.length >= 4}
+                    onClick={handleAddGradientStop}
+                  >
+                    + Stop
+                  </button>
+                </div>
+              </div>
+              <div className="ws-gradient-stops-list">
+                {effectiveGradient.stops.map((stop, idx) => (
+                  <div key={idx} className="ws-gradient-stop-row">
+                    <input
+                      type="color"
+                      value={stop.color}
+                      disabled={disabled}
+                      aria-label={`Warna stop ${idx + 1}`}
+                      onChange={(e) =>
+                        handleGradientStopChange(idx, { color: e.currentTarget.value })
+                      }
+                    />
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={stop.offset}
+                      disabled={disabled}
+                      aria-label={`Posisi stop ${idx + 1}`}
+                      onChange={(e) =>
+                        handleGradientStopChange(idx, {
+                          offset: Number(e.currentTarget.value),
+                        })
+                      }
+                    />
+                    <span className="ws-palette-hex-readout">{stop.offset}%</span>
+                    {effectiveGradient.stops.length > 2 && (
+                      <button
+                        type="button"
+                        className="ws-gradient-remove-btn"
+                        title="Hapus titik warna"
+                        disabled={disabled}
+                        onClick={() => handleRemoveGradientStop(idx)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="ws-palette-subhead" style={{ marginTop: 4 }}>
+                <span>Preset Cepat</span>
+              </div>
+              <div className="ws-gradient-presets-grid">
+                {GRADIENT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    className="ws-gradient-preset-btn"
+                    disabled={disabled}
+                    title={`Terapkan gradasi ${preset.name}`}
+                    onClick={() => updateGradient(preset.gradient)}
+                  >
+                    <span
+                      className="ws-gradient-preset-bar"
+                      style={{ background: gradientToCss(preset.gradient) }}
+                    />
+                    <span>{preset.name}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="ws-gradient-actions">
+                <button
+                  type="button"
+                  className="ws-palette-width-btn active"
+                  disabled={disabled || !onApplyFillGradient}
+                  onClick={() => updateGradient(effectiveGradient, true)}
+                >
+                  Terapkan ke Isi
+                </button>
+                <button
+                  type="button"
+                  className="ws-palette-width-btn"
+                  disabled={disabled || !onApplyFillGradient || !activeFillGradient}
+                  onClick={() => onApplyFillGradient?.(null)}
+                >
+                  Warna Solid
+                </button>
+              </div>
+            </div>
+          ) : mode === "hotcold" ? (
             <div className="ws-hotcold-box">
               <div className="ws-hotcold-group">
                 <div className="ws-palette-subhead">
@@ -431,7 +720,11 @@ export default function ColorPalettePanel({
                     <button
                       key={c.hex}
                       type="button"
-                      className={`ws-hotcold-swatch ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                      className={`ws-hotcold-swatch ${
+                        !activeFillGradient && normalizedCurrent === normalizeHex(c.hex)
+                          ? "active"
+                          : ""
+                      }`}
                       style={{ background: c.hex }}
                       title={`${c.label} (${c.hex.toUpperCase()})`}
                       onClick={() => handleSelectSwatch(c.hex)}
@@ -448,7 +741,11 @@ export default function ColorPalettePanel({
                     <button
                       key={c.hex}
                       type="button"
-                      className={`ws-hotcold-swatch ${normalizedCurrent === normalizeHex(c.hex) ? "active" : ""}`}
+                      className={`ws-hotcold-swatch ${
+                        !activeFillGradient && normalizedCurrent === normalizeHex(c.hex)
+                          ? "active"
+                          : ""
+                      }`}
                       style={{ background: c.hex }}
                       title={`${c.label} (${c.hex.toUpperCase()})`}
                       onClick={() => handleSelectSwatch(c.hex)}
@@ -458,50 +755,54 @@ export default function ColorPalettePanel({
               </div>
             </div>
           ) : (
-          <div className="ws-palette-steps-box">
-            <div className="ws-palette-subhead">
-              <span>
-                {mode === "monochrome"
-                  ? "11 Skala Monokrom"
-                  : "11 Turunan Warna"}
-              </span>
-              <span className="ws-palette-hex-readout">
-                {currentColor === "none" ? "NONE" : currentColor.toUpperCase()}
-              </span>
-            </div>
+            <div className="ws-palette-steps-box">
+              <div className="ws-palette-subhead">
+                <span>
+                  {mode === "monochrome"
+                    ? "11 Skala Monokrom"
+                    : "11 Turunan Warna"}
+                </span>
+                <span className="ws-palette-hex-readout">
+                  {activeFillGradient && target === "fill"
+                    ? "GRADASI"
+                    : currentColor === "none"
+                      ? "NONE"
+                      : currentColor.toUpperCase()}
+                </span>
+              </div>
 
-            <div className="ws-palette-steps-grid" role="list">
-              {steps.map((step, index) => {
-                const isSelected = normalizedCurrent === normalizeHex(step.hex);
-                const isMiddle = index === 5;
-                return (
-                  <button
-                    key={`${mode}-${index}-${step.hex}`}
-                    type="button"
-                    role="listitem"
-                    className={`ws-palette-swatch ${isSelected ? "active" : ""} ${
-                      isMiddle ? "is-center" : ""
-                    }`}
-                    style={{ background: step.hex }}
-                    disabled={disabled && target !== "background"}
-                    title={`${step.label} (${step.hex.toUpperCase()})`}
-                    aria-label={`Turunan ${index + 1}: ${step.label} ${step.hex}`}
-                    onClick={() => handleSelectSwatch(step.hex)}
-                  >
-                    <span className="ws-palette-swatch-idx">{index + 1}</span>
-                  </button>
-                );
-              })}
+              <div className="ws-palette-steps-grid" role="list">
+                {steps.map((step, index) => {
+                  const isSelected =
+                    !activeFillGradient && normalizedCurrent === normalizeHex(step.hex);
+                  const isMiddle = index === 5;
+                  return (
+                    <button
+                      key={`${mode}-${index}-${step.hex}`}
+                      type="button"
+                      role="listitem"
+                      className={`ws-palette-swatch ${isSelected ? "active" : ""} ${
+                        isMiddle ? "is-center" : ""
+                      }`}
+                      style={{ background: step.hex }}
+                      disabled={disabled && target !== "background"}
+                      title={`${step.label} (${step.hex.toUpperCase()})`}
+                      aria-label={`Turunan ${index + 1}: ${step.label} ${step.hex}`}
+                      onClick={() => handleSelectSwatch(step.hex)}
+                    >
+                      <span className="ws-palette-swatch-idx">{index + 1}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-
-          </div>
           )}
 
           {target !== "background" && (
             <button
               type="button"
               className={`ws-palette-none-btn ${
-                currentColor === "none" ? "active" : ""
+                !activeFillGradient && currentColor === "none" ? "active" : ""
               }`}
               disabled={disabled}
               onClick={() => handleSelectSwatch("none")}
@@ -552,35 +853,6 @@ export default function ColorPalettePanel({
               />
             </label>
 
-            <div className="ws-palette-blend-box">
-              <div className="ws-palette-subhead">
-                <span>Mode Pertemuan Warna</span>
-                <span className="ws-palette-hex-readout">{activeBlendMode.toUpperCase()}</span>
-              </div>
-              <div className="ws-palette-blend-grid">
-                {([
-                  { id: "normal", label: "Normal" },
-                  { id: "difference", label: "Inversi Irisan" },
-                  { id: "multiply", label: "Campur Pigmen" },
-                  { id: "screen", label: "Campur Terang" },
-                ] as const).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={`ws-palette-width-btn ${activeBlendMode === m.id ? "active" : ""}`}
-                    disabled={disabled}
-                    onClick={() => onApplyBlendMode(m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              {activeBlendMode === "difference" && (
-                <div className="ws-palette-blend-hint">
-                  Tip: di kertas putih, pakai warna Putih agar 1 garis tampil hitam dan perpotongannya otomatis berbalik putih.
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </details>
