@@ -123,6 +123,7 @@ import {
 } from "../lib/imageToVector";
 import { exportDocumentAsTimelapse } from "../lib/exportTimelapse";
 import ColorPalettePanel from "../components/ColorPalettePanel";
+import { useLang } from "../lib/i18n";
 import NumericInput from "../components/NumericInput";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
 import {
@@ -705,6 +706,7 @@ function createHistoryEntry(
 }
 
 export default function Workspace({ document, onBack }: Props) {
+  const { lang, toggleLang, pick } = useLang();
   const [showGrid, setShowGrid] = useState(true);
   const [showGridNumbers, setShowGridNumbers] = useState(false);
   const [gridNumberMode, setGridNumberMode] = useState<GridNumberMode>("symmetry");
@@ -1818,7 +1820,14 @@ export default function Workspace({ document, onBack }: Props) {
     };
   }
 
-  function getUnclampedCoordinate(event: { clientX: number; clientY: number; currentTarget: Element }): Coordinate {
+  // Koordinat bebas (tanpa jepit tepi kertas) khusus Kuas agar goresan menembus tepi kertas lurus dan tidak berbelok
+  function getUnclampedCoordinate(
+    event: {
+      clientX: number;
+      clientY: number;
+      currentTarget: Element;
+    },
+  ): Coordinate {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
       x: ((event.clientX - rect.left) / rect.width) * width,
@@ -4589,12 +4598,20 @@ export default function Workspace({ document, onBack }: Props) {
         <div className="ws-status">
           <span className="ws-status-dot" />
           <span>
-            {objects.length} objek · {
-              saveStatus === "saving" ? "Menyimpan..." :
-              saveStatus === "saved" ? "Tersimpan lokal" :
-              "Gagal menyimpan"
+            {objects.length} {pick("objek", "objects")} · {
+              saveStatus === "saving" ? pick("Menyimpan...", "Saving...") :
+              saveStatus === "saved" ? pick("Tersimpan lokal", "Saved locally") :
+              pick("Gagal menyimpan", "Save failed")
             }
           </span>
+          <button
+            type="button"
+            className="ws-save"
+            title={pick("Ganti bahasa ke English", "Switch language to Bahasa Indonesia")}
+            onClick={toggleLang}
+          >
+            {lang.toUpperCase()}
+          </button>
           <div className="ws-download-menu-wrap" ref={downloadMenuRef}>
             <button
               type="button"
@@ -4605,7 +4622,7 @@ export default function Workspace({ document, onBack }: Props) {
               onClick={() => setDownloadMenuOpen((v) => !v)}
             >
               <Download size={16} />
-              {exportingPng ? "Memproses..." : "Unduh ▾"}
+              {exportingPng ? pick("Memproses...", "Exporting...") : pick("Unduh ▾", "Download ▾")}
             </button>
             {downloadMenuOpen && (
               <div className="ws-download-menu" role="menu" aria-label="Menu Unduhan">
@@ -4619,7 +4636,7 @@ export default function Workspace({ document, onBack }: Props) {
                   }}
                 >
                   <ImageDown size={15} />
-                  <span>Unduh PNG (Siap Cetak)</span>
+                  <span>{pick("Unduh PNG (Siap Cetak)", "Download PNG (Print-Ready)")}</span>
                 </button>
                 <button
                   type="button"
@@ -4630,7 +4647,7 @@ export default function Workspace({ document, onBack }: Props) {
                   }}
                 >
                   <Download size={15} />
-                  <span>Unduh SVG (Vektor Asli)</span>
+                  <span>{pick("Unduh SVG (Vektor Asli)", "Download SVG (Pure Vector)")}</span>
                 </button>
                 <button
                   type="button"
@@ -4642,7 +4659,7 @@ export default function Workspace({ document, onBack }: Props) {
                   }}
                 >
                   <ImageDown size={15} />
-                  <span>Simpan Poster / Bingkai Pameran</span>
+                  <span>{pick("Simpan Poster / Bingkai Pameran", "Save Poster / Exhibition Frame")}</span>
                 </button>
                 <button
                   type="button"
@@ -4655,8 +4672,8 @@ export default function Workspace({ document, onBack }: Props) {
                 >
                   <span>
                     {timelapseProgress !== null
-                      ? `Merekam Timelapse ${timelapseProgress}%...`
-                      : "▶ Video Timelapse (TikTok / Reels)"}
+                      ? pick(`Merekam Timelapse ${timelapseProgress}%...`, `Recording Timelapse ${timelapseProgress}%...`)
+                      : pick("▶ Video Timelapse (TikTok / Reels)", "▶ Timelapse Video (TikTok / Reels)")}
                   </span>
                 </button>
               </div>
@@ -4668,7 +4685,7 @@ export default function Workspace({ document, onBack }: Props) {
             onClick={() => void handleSave()}
           >
             <Save size={16} />
-            Simpan
+            {pick("Simpan", "Save")}
           </button>
         </div>
       </header>
@@ -6293,11 +6310,11 @@ export default function Workspace({ document, onBack }: Props) {
             {([
               { id: "layout", label: "Layout", icon: LayoutGrid },
               { id: "grid", label: "Grid", icon: Grid3X3 },
-              { id: "palette", label: "Palet", icon: Palette },
-              { id: "brush", label: activeTool === "eraser" ? "Hapus" : activeTool === "point" ? "Titik" : "Kuas", icon: Paintbrush },
-              { id: "effects", label: "Efek", icon: Sparkles },
+              { id: "palette", label: pick("Palet", "Palette"), icon: Palette },
+              { id: "brush", label: activeTool === "eraser" ? pick("Hapus", "Eraser") : activeTool === "point" ? pick("Titik", "Point") : pick("Kuas", "Brush"), icon: Paintbrush },
+              { id: "effects", label: pick("Efek", "Effects"), icon: Sparkles },
               { id: "layers", label: "Layers", icon: LayersIcon },
-              { id: "inspector", label: "Objek", icon: SlidersHorizontal },
+              { id: "inspector", label: pick("Objek", "Object"), icon: SlidersHorizontal },
               { id: "document", label: "Info", icon: FileText },
             ] as const).map((item) => {
               const Icon = item.icon;
@@ -6327,24 +6344,24 @@ export default function Workspace({ document, onBack }: Props) {
           <div className="ws-drawer-topbar">
             <span className="ws-panel-heading">
               {activeRightDrawer === "layout"
-                ? "LAYOUT & KOMPOSISI"
+                ? pick("LAYOUT & KOMPOSISI", "LAYOUT & COMPOSITION")
                 : activeRightDrawer === "grid"
                   ? "GRID & AUTO GRID"
                   : activeRightDrawer === "palette"
-                    ? "PALET WARNA"
+                    ? pick("PALET WARNA", "COLOR PALETTE")
                     : activeRightDrawer === "brush"
                       ? activeTool === "eraser"
-                        ? "PENGHAPUS (ERASER)"
+                        ? pick("PENGHAPUS (ERASER)", "ERASER")
                         : activeTool === "point"
-                          ? "MODEL TITIK (ILUSI OPTIK)"
-                          : "KUAS, TEKSTUR & PENCAHAYAAN"
+                          ? pick("MODEL TITIK (ILUSI OPTIK)", "POINT SHAPES (OP-ART)")
+                          : pick("KUAS, TEKSTUR & PENCAHAYAAN", "BRUSH, TEXTURE & LIGHTING")
                       : activeRightDrawer === "effects"
-                        ? "SPECIAL EFFECTS (3D & OPTIK)"
+                        ? pick("SPECIAL EFFECTS (3D & OPTIK)", "SPECIAL EFFECTS (3D & OPTICS)")
                         : activeRightDrawer === "layers"
                           ? "LAYERS"
                         : activeRightDrawer === "inspector"
                           ? "INSPECTOR & HISTORY"
-                          : "DOKUMEN"}
+                          : pick("DOKUMEN", "DOCUMENT")}
             </span>
             <button
               type="button"
@@ -6363,11 +6380,11 @@ export default function Workspace({ document, onBack }: Props) {
                 {/* 1. Auto-Shading 3D Otomatis */}
                 <div className="ws-fx-card">
                   <div className="ws-autogrid-header">
-                    <span>✦ Auto-Shading 3D Otomatis</span>
+                    <span>{pick("✦ Auto-Shading 3D Otomatis", "✦ Auto 3D Shading")}</span>
                     <strong>{LIGHT_DIRECTION_PRESETS.find((d) => d.id === fxLightDir)?.icon ?? "↖"}</strong>
                   </div>
                   <span className="ws-fx-hint">
-                    Arah panah = arah jatuhnya bayangan (mis. → terang di kiri, bayangan di kanan) untuk ({selectedIds.length > 0 ? `${selectedIds.length} objek terpilih` : "semua bidang terlihat"}).
+                    {pick("Arah panah = arah jatuhnya bayangan (mis. → terang di kiri, bayangan di kanan) untuk", "Arrow = shadow fall direction (e.g. → lights left, shadows right) for")} ({selectedIds.length > 0 ? pick(`${selectedIds.length} objek terpilih`, `${selectedIds.length} selected`) : pick("semua bidang terlihat", "all visible shapes")}).
                   </span>
 
                   <div className="ws-fx-compass-3x3" role="group" aria-label="Arah Cahaya 3D">
@@ -6408,14 +6425,14 @@ export default function Workspace({ document, onBack }: Props) {
                         title={m.desc}
                         onClick={() => setFxShadingMode(m.id)}
                       >
-                        {m.label}
+                        {pick(m.label, m.id === "bevel-gradient" ? "3D Bevel" : m.id === "directional-layers" ? "Shadow + Rim" : "Full 3D Combo")}
                       </button>
                     ))}
                   </div>
 
                   <div className="ws-layout-group">
                     <div className="ws-autogrid-header">
-                      <span>Intensitas 3D</span>
+                      <span>{pick("Intensitas 3D", "3D Intensity")}</span>
                       <strong>{Math.round(fxShadingIntensity * 100)}%</strong>
                     </div>
                     <input
@@ -6432,7 +6449,7 @@ export default function Workspace({ document, onBack }: Props) {
                   {fxShadingMode !== "bevel-gradient" && (
                     <div className="ws-layout-group">
                       <div className="ws-autogrid-header">
-                        <span>Jarak Bayangan</span>
+                        <span>{pick("Jarak Bayangan", "Shadow Distance")}</span>
                         <strong>{fxShadowDist} mm</strong>
                       </div>
                       <input
@@ -6453,18 +6470,18 @@ export default function Workspace({ document, onBack }: Props) {
                     disabled={objects.length === 0}
                     onClick={handleApplyAuto3DShading}
                   >
-                    ✦ Terapkan Auto-Shading 3D
+                    {pick("✦ Terapkan Auto-Shading 3D", "✦ Apply Auto 3D Shading")}
                   </button>
                 </div>
 
                 {/* 2. Deformasi Pola Dinamis (Distorsi Optik) */}
                 <div className="ws-fx-card">
                   <div className="ws-autogrid-header">
-                    <span>◎ Deformasi Pola Dinamis</span>
+                    <span>{pick("◎ Deformasi Pola Dinamis", "◎ Dynamic Pattern Deformation")}</span>
                     <strong>{DYNAMIC_DEFORM_MODES.find((m) => m.id === fxDeformMode)?.label}</strong>
                   </div>
                   <span className="ws-fx-hint">
-                    Lengkungkan grid &amp; bidang vektor secara halus untuk efek distorsi optik Op-Art (dapat di-Undo).
+                    {pick("Lengkungkan grid & bidang vektor secara halus untuk efek distorsi optik Op-Art (dapat di-Undo).", "Smoothly bend vector grids & shapes for Op-Art optical distortion (Undo supported).")}
                   </span>
 
                   <div className="ws-brush-mode-grid">
@@ -6476,14 +6493,14 @@ export default function Workspace({ document, onBack }: Props) {
                         title={m.desc}
                         onClick={() => setFxDeformMode(m.id)}
                       >
-                        {m.label}
+                        {pick(m.label, m.id === "wave-h" ? "Wave ↔" : m.id === "wave-v" ? "Wave ↕" : m.id === "ripple" ? "Ripple ◎" : m.id === "bulge" ? "Bulge" : m.id === "pinch" ? "Pinch" : "Swirl")}
                       </button>
                     ))}
                   </div>
 
                   <div className="ws-layout-group">
                     <div className="ws-autogrid-header">
-                      <span>Kekuatan Distorsi</span>
+                      <span>{pick("Kekuatan Distorsi", "Distortion Strength")}</span>
                       <strong>{Math.round(fxDeformStrength * 100)}%</strong>
                     </div>
                     <input
@@ -6500,7 +6517,7 @@ export default function Workspace({ document, onBack }: Props) {
                   {(fxDeformMode === "wave-h" || fxDeformMode === "wave-v" || fxDeformMode === "ripple" || fxDeformMode === "swirl") && (
                     <div className="ws-layout-group">
                       <div className="ws-autogrid-header">
-                        <span>Frekuensi Gelombang</span>
+                        <span>{pick("Frekuensi Gelombang", "Wave Frequency")}</span>
                         <strong>{fxDeformFreq}×</strong>
                       </div>
                       <input
@@ -6521,22 +6538,22 @@ export default function Workspace({ document, onBack }: Props) {
                     disabled={objects.length === 0}
                     onClick={handleApplyDynamicDeform}
                   >
-                    ◎ Terapkan Deformasi Optik
+                    {pick("◎ Terapkan Deformasi Optik", "◎ Apply Optical Deformation")}
                   </button>
                 </div>
 
                 {/* 3. Tekstur Kertas Kanvas */}
                 <div className="ws-fx-card">
                   <div className="ws-autogrid-header">
-                    <span>Tekstur Kertas Kanvas</span>
+                    <span>{pick("Tekstur Kertas Kanvas", "Canvas Paper Texture")}</span>
                     <strong>{paperTexture === "none" ? "Polos" : `${Math.round(paperTextureOpacity * 100)}%`}</strong>
                   </div>
                   <div className="ws-brush-mode-grid">
                     {([
-                      { id: "none", label: "Polos" },
-                      { id: "sketch", label: "Sketsa" },
-                      { id: "watercolor", label: "Aquarel" },
-                      { id: "linen", label: "Kanvas Linen" },
+                      { id: "none", label: pick("Polos", "Plain") },
+                      { id: "sketch", label: pick("Sketsa", "Sketch") },
+                      { id: "watercolor", label: pick("Aquarel", "Watercolor") },
+                      { id: "linen", label: pick("Kanvas Linen", "Linen Canvas") },
                     ] as const).map((tex) => (
                       <button
                         key={tex.id}
@@ -6551,7 +6568,7 @@ export default function Workspace({ document, onBack }: Props) {
                   {paperTexture !== "none" && (
                     <div className="ws-layout-group">
                       <div className="ws-autogrid-header">
-                        <span>Intensitas Tekstur Kertas</span>
+                        <span>{pick("Intensitas Tekstur Kertas", "Paper Texture Intensity")}</span>
                         <strong>{Math.round(paperTextureOpacity * 100)}%</strong>
                       </div>
                       <input
@@ -6579,47 +6596,47 @@ export default function Workspace({ document, onBack }: Props) {
                     className={activeTool !== "point" && activeTool !== "eraser" ? "active" : ""}
                     onClick={() => setActiveTool("brush")}
                   >
-                    Kuas
+                    {pick("Kuas", "Brush")}
                   </button>
                   <button
                     type="button"
                     className={activeTool === "point" ? "active" : ""}
                     onClick={() => setActiveTool("point")}
                   >
-                    Titik
+                    {pick("Titik", "Point")}
                   </button>
                   <button
                     type="button"
                     className={activeTool === "eraser" ? "active" : ""}
                     onClick={() => setActiveTool("eraser")}
                   >
-                    Hapus
+                    {pick("Hapus", "Eraser")}
                   </button>
                 </div>
 
                 {activeTool === "eraser" ? (
                 <div className="ws-layout-group">
-                  <span className="ws-layout-label">Mode Penghapus</span>
+                  <span className="ws-layout-label">{pick("Mode Penghapus", "Eraser Mode")}</span>
                   <div className="ws-layout-segmented">
                     <button
                       type="button"
                       className={eraserMode === "manual" ? "active" : ""}
                       onClick={() => setEraserMode("manual")}
                     >
-                      Hapus Manual
+                      {pick("Hapus Manual", "Manual Erase")}
                     </button>
                     <button
                       type="button"
                       className={eraserMode === "object" ? "active" : ""}
                       onClick={() => setEraserMode("object")}
                     >
-                      Hapus 1 Objek
+                      {pick("Hapus 1 Objek", "Erase Object")}
                     </button>
                   </div>
                   {eraserMode === "manual" ? (
                     <div className="ws-layout-group" style={{ marginTop: 10 }}>
                       <div className="ws-autogrid-header">
-                        <span>Ukuran Penghapus</span>
+                        <span>{pick("Ukuran Penghapus", "Eraser Size")}</span>
                         <strong>{eraserSize} mm</strong>
                       </div>
                       <input
@@ -6644,7 +6661,7 @@ export default function Workspace({ document, onBack }: Props) {
                 ) : activeTool !== "point" ? (
                 <>
                 <div className="ws-layout-group">
-                  <span className="ws-layout-label">Mode Kuas &amp; Pencahayaan</span>
+                  <span className="ws-layout-label">{pick("Mode Kuas & Pencahayaan", "Brush & Lighting Mode")}</span>
                   <div className="ws-brush-mode-grid">
                     {BRUSH_LIGHTING_MODES.map((m) => (
                       <button
@@ -6653,14 +6670,14 @@ export default function Workspace({ document, onBack }: Props) {
                         className={`ws-brush-pill ${brushLightingPreset === m.id ? "active" : ""}`}
                         onClick={() => selectBrushLightingPreset(m.id)}
                       >
-                        {m.label}
+                        {pick(m.label, m.id === "none" ? "Solid Pen" : m.id === "shadow" ? "Shadow 3D" : m.id === "highlight" ? "Light Glow" : "Rim Light")}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div className="ws-layout-group">
-                  <span className="ws-layout-label">Tekstur Kuas</span>
+                  <span className="ws-layout-label">{pick("Tekstur Kuas", "Brush Texture")}</span>
                   <div className="ws-brush-tex-grid">
                     {BRUSH_TEXTURES.map((tex) => (
                       <button
@@ -6673,7 +6690,7 @@ export default function Workspace({ document, onBack }: Props) {
                           setActiveTool("brush");
                         }}
                       >
-                        {tex.label}
+                        {pick(tex.label, tex.id === "smooth" ? "Smooth" : tex.id === "charcoal" ? "Charcoal" : tex.id === "spray" ? "Airbrush" : tex.id === "ink" ? "Ink" : tex.id === "glow" ? "3D Glow" : "Invert")}
                       </button>
                     ))}
                   </div>
@@ -6682,18 +6699,18 @@ export default function Workspace({ document, onBack }: Props) {
                 {brushTexture === "invert" && (
                   <div className="ws-layout-group ws-invert-preview-box">
                     <div className="ws-autogrid-header">
-                      <span>Pratinjau Pertemuan Inversi</span>
-                      <strong>{brushInvertSoft ? "Halus" : "Tajam"}</strong>
+                      <span>{pick("Pratinjau Pertemuan Inversi", "Invert Overlap Preview")}</span>
+                      <strong>{brushInvertSoft ? pick("Halus", "Soft") : pick("Tajam", "Sharp")}</strong>
                     </div>
                     <div className="ws-invert-swatches">
                       <div className="ws-invert-swatch-item">
                         <span className="ws-invert-dot" style={{ background: brushColor }} />
-                        <span>Goresan</span>
+                        <span>{pick("Goresan", "Stroke")}</span>
                       </div>
                       <span className="ws-invert-arrow">+</span>
                       <div className="ws-invert-swatch-item">
                         <span className="ws-invert-dot" style={{ background: brushColor }} />
-                        <span>Goresan</span>
+                        <span>{pick("Goresan", "Stroke")}</span>
                       </div>
                       <span className="ws-invert-arrow">→</span>
                       <div className="ws-invert-swatch-item">
@@ -6707,7 +6724,7 @@ export default function Workspace({ document, onBack }: Props) {
                             ),
                           }}
                         />
-                        <span>Bertemu</span>
+                        <span>{pick("Bertemu", "Overlap")}</span>
                       </div>
                     </div>
                     <div className="ws-lighting-layer-actions">
@@ -6716,14 +6733,14 @@ export default function Workspace({ document, onBack }: Props) {
                         className={`ws-brush-pill ${!brushInvertSoft ? "active" : ""}`}
                         onClick={() => setBrushInvertSoft(false)}
                       >
-                        Tajam (Difference)
+                        {pick("Tajam (Difference)", "Sharp (Difference)")}
                       </button>
                       <button
                         type="button"
                         className={`ws-brush-pill ${brushInvertSoft ? "active" : ""}`}
                         onClick={() => setBrushInvertSoft(true)}
                       >
-                        Halus (Exclusion)
+                        {pick("Halus (Exclusion)", "Soft (Exclusion)")}
                       </button>
                     </div>
                   </div>
@@ -6732,7 +6749,7 @@ export default function Workspace({ document, onBack }: Props) {
                 {brushTexture !== "smooth" && brushTexture !== "invert" && (
                   <div className="ws-layout-group">
                     <div className="ws-autogrid-header">
-                      <span>Intensitas Tekstur / Cahaya</span>
+                      <span>{pick("Intensitas Tekstur / Cahaya", "Texture / Glow Intensity")}</span>
                       <strong>{Math.round(brushTextureIntensity * 100)}%</strong>
                     </div>
                     <input
@@ -6751,7 +6768,7 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-layout-group ws-lighting-layer-box">
                   <label className="ws-property ws-property-toggle">
-                    <span>Auto Layer Pencahayaan</span>
+                    <span>{pick("Auto Layer Pencahayaan", "Auto Lighting Layer")}</span>
                     <input
                       type="checkbox"
                       checked={autoLightingLayer}
@@ -6765,7 +6782,7 @@ export default function Workspace({ document, onBack }: Props) {
                       onClick={() => ensureLightingLayerNow("highlight")}
                       title="Buat atau aktifkan Layer Pencahayaan (Screen)"
                     >
-                      ✦ Layer Cahaya
+                      {pick("✦ Layer Cahaya", "✦ Light Layer")}
                     </button>
                     <button
                       type="button"
@@ -6773,14 +6790,14 @@ export default function Workspace({ document, onBack }: Props) {
                       onClick={() => ensureLightingLayerNow("shadow")}
                       title="Buat atau aktifkan Layer Bayangan 3D (Multiply)"
                     >
-                      ◐ Layer Bayangan
+                      {pick("◐ Layer Bayangan", "◐ Shadow Layer")}
                     </button>
                   </div>
                 </div>
 
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
-                    <span>Warna Kuas / Cahaya</span>
+                    <span>{pick("Warna Kuas / Cahaya", "Brush / Light Color")}</span>
                     <label className="ws-palette-custom-picker">
                       <input
                         type="color"
@@ -6812,7 +6829,7 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
-                    <span>Ukuran Kuas</span>
+                    <span>{pick("Ukuran Kuas", "Brush Size")}</span>
                     <strong>{brushSize} mm</strong>
                   </div>
                   <input
@@ -6829,7 +6846,7 @@ export default function Workspace({ document, onBack }: Props) {
                 {(brushLightingPreset !== "none" || brushMode === "shadow" || brushTexture === "glow" || brushTexture === "spray") && (
                   <div className="ws-layout-group">
                     <div className="ws-autogrid-header">
-                      <span>Kelembutan / Radius Cahaya</span>
+                      <span>{pick("Kelembutan / Radius Cahaya", "Softness / Glow Radius")}</span>
                       <strong>{brushBlur} mm</strong>
                     </div>
                     <input
@@ -6846,7 +6863,7 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-layout-group">
                   <div className="ws-autogrid-header">
-                    <span>Opasitas Kuas / Cahaya</span>
+                    <span>{pick("Opasitas Kuas / Cahaya", "Brush / Light Opacity")}</span>
                     <strong>{Math.round(brushOpacity * 100)}%</strong>
                   </div>
                   <input
@@ -7156,7 +7173,7 @@ export default function Workspace({ document, onBack }: Props) {
                 </div>
 
                 <div className="ws-layout-group">
-                  <span className="ws-layout-label">AI &amp; Generator Karya Otomatis</span>
+                  <span className="ws-layout-label">{pick("AI & Generator Karya Otomatis", "AI & Auto Artwork Generator")}</span>
                   <div className="ws-autogrid-box">
                     <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                       <input
@@ -7317,7 +7334,7 @@ export default function Workspace({ document, onBack }: Props) {
                           )
                         }
                       >
-                        ✨ Buat Karya
+                        {pick("✨ Buat Karya", "✨ Generate Artwork")}
                       </button>
                       <button
                         type="button"
@@ -7325,7 +7342,7 @@ export default function Workspace({ document, onBack }: Props) {
                         style={{ padding: "8px 10px" }}
                         onClick={() => runArtworkGenerator(createRandomRecipe(), "Karya Acak")}
                       >
-                        🎲 Acak
+                        {pick("🎲 Acak", "🎲 Surprise Me")}
                       </button>
                     </div>
 
@@ -7562,7 +7579,7 @@ export default function Workspace({ document, onBack }: Props) {
                 </div>
 
                 <div className="ws-autogrid-meta" style={{ marginTop: 4 }}>
-                  Simpan Poster / Bingkai Pameran &amp; Video Timelapse kini tersedia di tombol <strong>Unduh ▾</strong> di bilah atas.
+                  {pick("Simpan Poster / Bingkai Pameran & Video Timelapse kini tersedia di tombol", "Save Poster / Exhibition Frame & Timelapse Video are now in the")} <strong>{pick("Unduh ▾", "Download ▾")}</strong> {pick("di bilah atas.", "menu above.")}
                 </div>
 
                 <button
@@ -7570,7 +7587,7 @@ export default function Workspace({ document, onBack }: Props) {
                   className="ws-autogrid-toggle-stroke-btn"
                   onClick={() => setPanelCollapsed(true)}
                 >
-                  Masuk Focus Mode (Kanvas Penuh)
+                  {pick("Masuk Focus Mode (Kanvas Penuh)", "Enter Focus Mode (Full Canvas)")}
                 </button>
               </div>
             </details>
@@ -7696,7 +7713,7 @@ export default function Workspace({ document, onBack }: Props) {
 
                 <div className="ws-autogrid-box">
                   <div className="ws-autogrid-header">
-                    <span>Auto Grid (Garis Nyata)</span>
+                    <span>{pick("Auto Grid (Garis Nyata)", "Auto Grid (Vector Cells)")}</span>
                     <strong>{autoGridSize} mm</strong>
                   </div>
 
@@ -7721,7 +7738,7 @@ export default function Workspace({ document, onBack }: Props) {
                   {(gridStyle === "diagonal" || autoGridMode === "diagonal") && (
                     <div className="ws-diag-pattern-box" style={{ marginBottom: 6 }}>
                       <div className="ws-autogrid-header">
-                        <span>Pola Garis Diagonal</span>
+                        <span>{pick("Pola Garis Diagonal", "Diagonal Pattern")}</span>
                       </div>
                       <div className="ws-layout-segmented">
                         {DIAGONAL_PATTERN_MODES.map((dm) => (
@@ -7781,7 +7798,7 @@ export default function Workspace({ document, onBack }: Props) {
                   </div>
 
                   <label className="ws-property ws-property-edit">
-                    <span>Ukuran (5–300 mm)</span>
+                    <span>{pick("Ukuran (5–300 mm)", "Cell Size (5–300 mm)")}</span>
                     <NumericInput
                       min={5}
                       max={300}
@@ -7792,7 +7809,7 @@ export default function Workspace({ document, onBack }: Props) {
                   </label>
 
                   <label className="ws-property ws-property-edit">
-                    <span>Margin Tepi (mm)</span>
+                    <span>{pick("Margin Tepi (mm)", "Edge Margin (mm)")}</span>
                     <NumericInput
                       min={0}
                       max={Math.max(0, Math.floor(Math.min(width, height) / 2) - 1)}
@@ -7803,7 +7820,7 @@ export default function Workspace({ document, onBack }: Props) {
                   </label>
 
                   <label className="ws-property ws-property-toggle">
-                    <span>Buat di Layer Baru</span>
+                    <span>{pick("Buat di Layer Baru", "Create on New Layer")}</span>
                     <input
                       type="checkbox"
                       checked={autoGridNewLayer}
@@ -7831,8 +7848,8 @@ export default function Workspace({ document, onBack }: Props) {
                       onClick={toggleAllOutlines}
                     >
                       {hasVisibleOutlines
-                        ? "Sembunyikan Semua Garis"
-                        : "Tampilkan Semua Garis"}
+                        ? pick("Sembunyikan Semua Garis", "Hide All Outlines")
+                        : pick("Tampilkan Semua Garis", "Show All Outlines")}
                     </button>
                   )}
                 </div>
@@ -7877,7 +7894,7 @@ export default function Workspace({ document, onBack }: Props) {
             <details open>
               <summary><span>Layers ({layers.length})</span><span className="ws-collapse-icon">🔼</span></summary>
               <div className="ws-collapsible-content">
-                <button className="ws-layer-add" onClick={addLayer}>＋ Tambah Layer</button>
+                <button className="ws-layer-add" onClick={addLayer}>{pick("＋ Tambah Layer", "＋ Add Layer")}</button>
                 <div className="ws-layer-actions">
                   <button className="ws-layer-add" onClick={mergeLayerDown} title="Gabungkan Layer aktif ke Layer di bawahnya">Merge Down</button>
                   <button className="ws-layer-add" onClick={mergeAllVisibleLayers} title="Gabungkan semua Layer yang terlihat">Merge All Visible</button>
@@ -7889,7 +7906,7 @@ export default function Workspace({ document, onBack }: Props) {
                   onClick={handleSmartGroupByColor}
                   title="Kelompokkan semua objek vektor secara otomatis ke layer berdasarkan warnanya"
                 >
-                  ✦ Smart Grouping (Kelompokkan per Warna)
+                  {pick("✦ Smart Grouping (Kelompokkan per Warna)", "✦ Smart Grouping (Group by Color)")}
                 </button>
                 <div className="ws-layer-list">
                   {[...layers].sort((a, b) => b.order - a.order).map((layer) => {
@@ -7921,7 +7938,7 @@ export default function Workspace({ document, onBack }: Props) {
                           title="Pilih Layer aktif"
                         >
                           <strong>{layer.name}</strong>
-                          <small>{count} objek</small>
+                          <small>{count} {pick("objek", "objects")}</small>
                         </button>
                         <button title={layer.visible ? "Sembunyikan" : "Tampilkan"} onClick={() => toggleLayerVisibility(layer)}>
                           {layer.visible ? "◉" : "○"}
@@ -7951,7 +7968,7 @@ export default function Workspace({ document, onBack }: Props) {
                   })}
                 </div>
                 <div className="ws-property">
-                  <span>Layer aktif</span>
+                  <span>{pick("Layer aktif", "Active layer")}</span>
                   <strong>{currentLayer?.name ?? "Tidak ada"}</strong>
                 </div>
               </div>
@@ -7969,12 +7986,12 @@ export default function Workspace({ document, onBack }: Props) {
             {selectedObject ? (
               <>
                 <div className="ws-property">
-                  <span>Jenis</span>
+                  <span>{pick("Jenis", "Type")}</span>
                   <strong>{selectedObject.type}</strong>
                 </div>
                 {selectedIds.length > 1 && (
                   <div className="ws-property">
-                    <span>Terpilih</span>
+                    <span>{pick("Terpilih", "Selected")}</span>
                     <strong>{selectedIds.length} objek</strong>
                   </div>
                 )}
@@ -8015,11 +8032,11 @@ export default function Workspace({ document, onBack }: Props) {
                     <label className="ws-property ws-property-edit"><span>X (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x} key={`rx-${selectedObject.id}-${selectedObject.x}`} onBlur={(e) => updateSelectedGeometry("x", e.currentTarget.value)} /></label>
                     <label className="ws-property ws-property-edit"><span>Y (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y} key={`ry-${selectedObject.id}-${selectedObject.y}`} onBlur={(e) => updateSelectedGeometry("y", e.currentTarget.value)} /></label>
                     <label className="ws-property ws-property-edit">
-                      <span>Lebar (mm)</span>
+                      <span>{pick("Lebar (mm)", "Width (mm)")}</span>
                       <NumericInput min={1} max={2000} value={selectedObject.width} onCommit={(v) => updateSelectedGeometry("width", String(v))} />
                     </label>
                     <label className="ws-property ws-property-edit">
-                      <span>Tinggi (mm)</span>
+                      <span>{pick("Tinggi (mm)", "Height (mm)")}</span>
                       <NumericInput min={1} max={2000} value={selectedObject.height} onCommit={(v) => updateSelectedGeometry("height", String(v))} />
                     </label>
                     <label className="ws-property ws-property-edit">
@@ -8042,7 +8059,7 @@ export default function Workspace({ document, onBack }: Props) {
                     </label>
                     <div className="ws-autogrid-box" style={{ marginTop: 6 }}>
                       <div className="ws-autogrid-header">
-                        <span>Skala Kotak (%)</span>
+                        <span>{pick("Skala Kotak (%)", "Box Scale (%)")}</span>
                       </div>
                       <div className="ws-layout-segmented" style={{ marginBottom: 6 }}>
                         {[50, 75, 125, 150, 200].map((pct) => (
@@ -8069,7 +8086,7 @@ export default function Workspace({ document, onBack }: Props) {
                           style={{ whiteSpace: "nowrap" }}
                           onClick={() => applyRectangleScale(rectScalePct)}
                         >
-                          Terapkan %
+                          {pick("Terapkan %", "Apply %")}
                         </button>
                       </div>
                     </div>

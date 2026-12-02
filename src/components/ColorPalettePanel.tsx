@@ -12,6 +12,7 @@ import {
   normalizeGradientFill,
   reverseGradientStops,
 } from "../lib/stage1ColorLayer";
+import { useLang } from "../lib/i18n";
 import "./ColorPalettePanel.css";
 
 export type PaletteMode = "monochrome" | "color" | "hotcold" | "gradient";
@@ -238,6 +239,7 @@ export default function ColorPalettePanel({
   eyedropperActive = false,
   onToggleEyedropper,
 }: ColorPalettePanelProps) {
+  const { pick } = useLang();
   const [mode, setMode] = useState<PaletteMode>("monochrome");
   const [target, setTarget] = useState<PaletteTarget>("fill");
   const [baseHue, setBaseHue] = useState<string>("#1e88e5");
@@ -327,7 +329,7 @@ export default function ColorPalettePanel({
     <section className="ws-property-section ws-collapsible ws-palette-panel">
       <details open>
         <summary>
-          <span>Palet Warna</span>
+          <span>{pick("Palet Warna", "Color Palette")}</span>
           <span className="ws-collapse-icon">🔼</span>
         </summary>
         <div className="ws-collapsible-content ws-palette-body">
@@ -335,8 +337,8 @@ export default function ColorPalettePanel({
           <div className="ws-palette-scope-row">
             <div className="ws-palette-scope">
               {selectedCount > 0
-                ? `${selectedCount} objek terpilih`
-                : "Default objek baru"}
+                ? pick(`${selectedCount} objek terpilih`, `${selectedCount} selected`)
+                : pick("Default objek baru", "Default for new objects")}
             </div>
             {onToggleEyedropper && (
               <button
@@ -345,7 +347,7 @@ export default function ColorPalettePanel({
                 title="Pipet Warna: tap objek di kanvas untuk menyalin warna solid atau gradasinya"
                 onClick={onToggleEyedropper}
               >
-                {eyedropperActive ? "Tap Objek..." : "Pipet"}
+                {eyedropperActive ? pick("Tap Objek...", "Tap Object...") : pick("Pipet", "Picker")}
               </button>
             )}
           </div>
@@ -362,8 +364,8 @@ export default function ColorPalettePanel({
               />
               <span>
                 {lastSampledColor.startsWith("grad:")
-                  ? "Pipet menyalin Gradasi"
-                  : `Pipet menyalin ${lastSampledColor.toUpperCase()}`}
+                  ? pick("Pipet menyalin Gradasi", "Picked Gradient")
+                  : pick(`Pipet menyalin ${lastSampledColor.toUpperCase()}`, `Picked ${lastSampledColor.toUpperCase()}`)}
               </span>
             </div>
           )}
@@ -372,7 +374,7 @@ export default function ColorPalettePanel({
           {recentColors.length > 0 && (
             <div className="ws-recent-colors-box" aria-label="Palet Warna Riwayat">
               <div className="ws-palette-subhead">
-                <span>Warna Riwayat ({recentColors.length})</span>
+                <span>{pick(`Warna Riwayat (${recentColors.length})`, `Recent Colors (${recentColors.length})`)}</span>
                 {onClearRecentColors && (
                   <button
                     type="button"
@@ -380,7 +382,7 @@ export default function ColorPalettePanel({
                     title="Bersihkan riwayat warna"
                     onClick={onClearRecentColors}
                   >
-                    Bersihkan
+                    {pick("Bersihkan", "Clear")}
                   </button>
                 )}
               </div>
@@ -422,7 +424,7 @@ export default function ColorPalettePanel({
               className={mode === "color" ? "active" : ""}
               onClick={() => setMode("color")}
             >
-              Warna
+              {pick("Warna", "Color")}
             </button>
             <button
               type="button"
@@ -440,7 +442,7 @@ export default function ColorPalettePanel({
               className={mode === "gradient" ? "active" : ""}
               onClick={() => setMode("gradient")}
             >
-              Gradasi
+              {pick("Gradasi", "Gradient")}
             </button>
           </div>
 
@@ -481,7 +483,7 @@ export default function ColorPalettePanel({
                 }`}
                 style={fillChipStyle}
               />
-              <span>{activeFillGradient ? "Isi (Grad)" : "Isi"}</span>
+              <span>{activeFillGradient ? pick("Isi (Grad)", "Fill (Grad)") : pick("Isi", "Fill")}</span>
             </button>
             <button
               type="button"
@@ -497,7 +499,7 @@ export default function ColorPalettePanel({
                     : undefined
                 }
               />
-              <span>Garis</span>
+              <span>{pick("Garis", "Stroke")}</span>
             </button>
             <button
               type="button"
@@ -509,7 +511,7 @@ export default function ColorPalettePanel({
                 className="ws-palette-chip"
                 style={{ background: canvasBackground }}
               />
-              <span>Latar</span>
+              <span>{pick("Latar", "Canvas")}</span>
             </button>
           </div>
 
@@ -517,7 +519,7 @@ export default function ColorPalettePanel({
           {mode === "color" && (
             <div className="ws-palette-hue-box">
               <div className="ws-palette-subhead">
-                <span>Warna Dasar</span>
+                <span>{pick("Warna Dasar", "Base Hue")}</span>
                 <label className="ws-palette-custom-picker" title="Pilih warna dasar kustom">
                   <input
                     type="color"
@@ -552,7 +554,7 @@ export default function ColorPalettePanel({
 
               <div className="ws-harmony-box">
                 <div className="ws-palette-subhead">
-                  <span>Harmoni (Analog · Komplemen · Triadik)</span>
+                  <span>{pick("Harmoni (Analog · Komplemen · Triadik)", "Harmony (Analogous · Complement · Triadic)")}</span>
                 </div>
                 <div className="ws-harmony-row">
                   {harmonies.map((h) => (
@@ -581,7 +583,7 @@ export default function ColorPalettePanel({
               />
 
               <div className="ws-palette-subhead">
-                <span>Arah Cahaya / Gradasi</span>
+                <span>{pick("Arah Cahaya / Gradasi", "Light / Gradient Direction")}</span>
                 <span className="ws-palette-hex-readout">
                   {effectiveGradient.stops.length} stop
                 </span>
@@ -605,7 +607,7 @@ export default function ColorPalettePanel({
               </div>
 
               <div className="ws-palette-subhead" style={{ marginTop: 4 }}>
-                <span>Titik Warna (2–4 Stop)</span>
+                <span>{pick("Titik Warna (2–4 Stop)", "Color Stops (2–4)")}</span>
                 <div className="ws-gradient-stop-tools">
                   <button
                     type="button"
@@ -614,7 +616,7 @@ export default function ColorPalettePanel({
                     disabled={disabled}
                     onClick={() => updateGradient(reverseGradientStops(effectiveGradient))}
                   >
-                    ⇄ Balik
+                    {pick("⇄ Balik", "⇄ Reverse")}
                   </button>
                   <button
                     type="button"
@@ -669,7 +671,7 @@ export default function ColorPalettePanel({
               </div>
 
               <div className="ws-palette-subhead" style={{ marginTop: 4 }}>
-                <span>Preset Cepat</span>
+                <span>{pick("Preset Cepat", "Quick Presets")}</span>
               </div>
               <div className="ws-gradient-presets-grid">
                 {GRADIENT_PRESETS.map((preset) => (
@@ -697,7 +699,7 @@ export default function ColorPalettePanel({
                   disabled={disabled || !onApplyFillGradient}
                   onClick={() => updateGradient(effectiveGradient, true)}
                 >
-                  Terapkan ke Isi
+                  {pick("Terapkan ke Isi", "Apply to Fill")}
                 </button>
                 <button
                   type="button"
@@ -705,7 +707,7 @@ export default function ColorPalettePanel({
                   disabled={disabled || !onApplyFillGradient || !activeFillGradient}
                   onClick={() => onApplyFillGradient?.(null)}
                 >
-                  Warna Solid
+                  {pick("Warna Solid", "Solid Color")}
                 </button>
               </div>
             </div>
@@ -713,7 +715,7 @@ export default function ColorPalettePanel({
             <div className="ws-hotcold-box">
               <div className="ws-hotcold-group">
                 <div className="ws-palette-subhead">
-                  <span>Warna Panas (Hot)</span>
+                  <span>{pick("Warna Panas (Hot)", "Warm Colors (Hot)")}</span>
                 </div>
                 <div className="ws-hotcold-grid">
                   {HOT_COLORS.map((c) => (
@@ -734,7 +736,7 @@ export default function ColorPalettePanel({
               </div>
               <div className="ws-hotcold-group">
                 <div className="ws-palette-subhead">
-                  <span>Warna Dingin (Cold)</span>
+                  <span>{pick("Warna Dingin (Cold)", "Cool Colors (Cold)")}</span>
                 </div>
                 <div className="ws-hotcold-grid">
                   {COLD_COLORS.map((c) => (
@@ -759,12 +761,12 @@ export default function ColorPalettePanel({
               <div className="ws-palette-subhead">
                 <span>
                   {mode === "monochrome"
-                    ? "11 Skala Monokrom"
-                    : "11 Turunan Warna"}
+                    ? pick("11 Skala Monokrom", "11 Monochrome Steps")
+                    : pick("11 Turunan Warna", "11 Color Shades")}
                 </span>
                 <span className="ws-palette-hex-readout">
                   {activeFillGradient && target === "fill"
-                    ? "GRADASI"
+                    ? pick("GRADASI", "GRADIENT")
                     : currentColor === "none"
                       ? "NONE"
                       : currentColor.toUpperCase()}
@@ -807,14 +809,14 @@ export default function ColorPalettePanel({
               disabled={disabled}
               onClick={() => handleSelectSwatch("none")}
             >
-              Tanpa {target === "fill" ? "Isi (Transparan)" : "Garis"}
+              {target === "fill" ? pick("Tanpa Isi (Transparan)", "No Fill (Transparent)") : pick("Tanpa Garis", "No Stroke")}
             </button>
           )}
 
           {/* Ketebalan Garis & Opasitas */}
           <div className="ws-palette-controls">
             <div className="ws-palette-subhead">
-              <span>Tebal Garis (mm)</span>
+              <span>{pick("Tebal Garis (mm)", "Stroke Width (mm)")}</span>
               <span className="ws-palette-hex-readout">
                 {activeStrokeWidth} mm
               </span>
@@ -837,7 +839,7 @@ export default function ColorPalettePanel({
 
             <label className="ws-palette-opacity-row">
               <div className="ws-palette-subhead">
-                <span>Opasitas</span>
+                <span>{pick("Opasitas", "Opacity")}</span>
                 <span className="ws-palette-hex-readout">{opacityPercent}%</span>
               </div>
               <input
