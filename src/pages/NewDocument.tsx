@@ -12,11 +12,12 @@ import "./NewDocument.css";
 interface Props {
   onBack: () => void;
   onCreate: (document: ReturnType<typeof createNirmanaDocument>) => void;
+  defaultName?: string;
 }
 
-export default function NewDocument({ onBack, onCreate }: Props) {
+export default function NewDocument({ onBack, onCreate, defaultName = "Nirmana #1" }: Props) {
   const { pick } = useLang();
-  const [name, setName] = useState("Untitled Nirmana");
+  const [name, setName] = useState(defaultName);
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
   const [customWidth, setCustomWidth] = useState(210);
@@ -42,7 +43,7 @@ export default function NewDocument({ onBack, onCreate }: Props) {
       return;
     }
 
-    const settings = createDocumentSettings(paper, orientation, name.trim() || "Untitled Nirmana");
+    const settings = createDocumentSettings(paper, orientation, name.trim() || defaultName);
 
     if (paper === "CUSTOM") {
       settings.width = orientation === "portrait" ? customWidth : customHeight;

@@ -2058,3 +2058,232 @@ body {
   border-color: rgba(239, 68, 68, 0.35);
   color: #fca5a5;
 }
+
+/* --- v44.2: Landing Page Mobile UX, Contrast & Zero-Orphan Polish --- */
+.nav-item.nav-help-mobile {
+  display: none;
+}
+
+.avatar.account-trigger.is-cloud-pill {
+  width: auto;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 11px;
+  gap: 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e5e7eb;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.avatar.account-trigger.is-cloud-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+/* Improved contrast & minimum 12-13px legibility (WCAG AA 4.5:1+) */
+.status,
+.section-heading .muted,
+.pro-qs-info span,
+.pro-recent-meta span,
+.pro-feature-tile p,
+.pro-legal-footer,
+.pro-legal-footer span,
+.pro-guide-label,
+.pro-showcase-meta {
+  color: #b8beca !important;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.pro-legal-footer a {
+  color: #d6dbe6 !important;
+  font-size: 12.5px;
+}
+
+.pro-legal-footer a:hover {
+  color: #d8f36a !important;
+}
+
+.pro-hero-badge {
+  white-space: nowrap;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+/* Clearer secondary CTA button ("My Projects") */
+.pro-home-content .pro-cta-secondary {
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: #f3f4f6 !important;
+  font-weight: 600;
+}
+
+.pro-home-content .pro-cta-secondary:hover {
+  border-color: rgba(216, 243, 106, 0.65) !important;
+  background: rgba(255, 255, 255, 0.15) !important;
+}
+
+/* Non-overlapping artwork caption + taller 11-step harmony palette strip */
+.pro-showcase-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.pro-showcase-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.studio-art-tag-inline {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #d6dbe6;
+}
+
+.pro-swatch-strip.is-spectrum {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+}
+
+.pro-swatch-strip.is-spectrum span {
+  height: 12px !important;
+  width: 100% !important;
+  border-radius: 4px;
+}
+
+/* Zero-orphan balanced grids: 4-col on wide desktop, 2x2 on tablet/mobile */
+.pro-quickstart-grid,
+.pro-recent-grid,
+.pro-features-bento {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+}
+
+@media (max-width: 1080px) {
+  .pro-quickstart-grid,
+  .pro-recent-grid,
+  .pro-features-bento {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* Mobile <= 768px: Convert sidebar into clean Bottom Navigation Bar (0% side width wasted!) */
+@media (max-width: 768px) {
+  .app-shell {
+    flex-direction: column !important;
+  }
+
+  .sidebar {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    top: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 60px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-around !important;
+    border-right: none !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+    background: rgba(18, 19, 23, 0.96) !important;
+    backdrop-filter: blur(12px);
+    z-index: 60 !important;
+    gap: 2px;
+  }
+
+  .sidebar .brand,
+  .sidebar .nav-label,
+  .sidebar .help-card,
+  .sidebar .version,
+  .sidebar .nav-item.nav-donate {
+    display: none !important;
+  }
+
+  .sidebar nav,
+  .sidebar .sidebar-bottom {
+    display: contents !important;
+    margin: 0 !important;
+  }
+
+  .sidebar .nav-item,
+  .sidebar .nav-item.nav-help-mobile {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3px !important;
+    padding: 6px 4px !important;
+    margin: 0 !important;
+    min-width: 0;
+    flex: 1 1 0;
+    border-radius: 10px;
+    font-size: 10.5px !important;
+    color: #c2c8d4;
+  }
+
+  .sidebar .nav-item span {
+    display: block !important;
+    font-size: 10.5px !important;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .sidebar .nav-item.active {
+    color: #d8f36a !important;
+    background: rgba(216, 243, 106, 0.12) !important;
+  }
+
+  .main-area {
+    width: 100% !important;
+    min-width: 0;
+    padding-bottom: 78px !important;
+  }
+
+  .topbar {
+    padding: 12px 14px !important;
+  }
+
+  .content.pro-home-content {
+    padding: 16px 14px 32px !important;
+    gap: 20px !important;
+  }
+
+  .pro-hero-card {
+    grid-template-columns: 1fr !important;
+    padding: 18px !important;
+    gap: 18px !important;
+  }
+
+  .pro-hero-badge {
+    font-size: 10.5px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pro-features-bento {
+    grid-template-columns: 1fr !important;
+  }
+
+  .pro-quickstart-grid,
+  .pro-recent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+}

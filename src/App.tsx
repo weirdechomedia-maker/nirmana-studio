@@ -242,13 +242,7 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 function App() {
   const { lang, setLang, toggleLang, pick } = useLang();
   const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn) }));
-  const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("curator") === "1" ? "inspiration" : "home";
-    } catch {
-      return "home";
-    }
-  });
+  const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
   const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
   const [newDocumentBackPage, setNewDocumentBackPage] = useState<"home" | "projects">("home");
   const [document, setDocument] = useState<NirmanaDocument | null>(null);
@@ -312,12 +306,21 @@ function App() {
     setPage("new-document");
   }
 
+  function getNextProjectName(baseTitle: string): string {
+    const used = new Set(projects.map((p) => p.settings.name.trim().toLowerCase()));
+    if (!used.has(baseTitle.toLowerCase())) return baseTitle;
+    let n = 2;
+    while (used.has(`${baseTitle} #${n}`.toLowerCase())) n += 1;
+    return `${baseTitle} #${n}`;
+  }
+
   async function handleQuickStart(
     paperSize: PaperSize,
     orientation: Orientation,
     title: string,
   ) {
-    const settings = createDocumentSettings(paperSize, orientation, title);
+    const uniqueTitle = getNextProjectName(title);
+    const settings = createDocumentSettings(paperSize, orientation, uniqueTitle);
     const created = createNirmanaDocument(settings);
     try {
       await saveDocument(created);
@@ -544,13 +547,13 @@ function App() {
   const accountButton = (
     <button
       type="button"
-      className={`avatar account-trigger ${googleSession ? "is-signed-in" : ""}`}
+      className={`avatar account-trigger ${googleSession ? "is-signed-in" : "is-cloud-pill"}`}
       title={
         googleSession
           ? `${googleSession.user.name} (${googleSession.user.email}) — Cloud Sync`
-          : "Masuk dengan Google (Backup Google Drive)"
+          : pick("Sinkronisasi Cloud (Google Drive)", "Cloud Sync (Google Drive)")
       }
-      aria-label="Akun Google dan Cloud Sync"
+      aria-label={pick("Akun Google dan Cloud Sync", "Google Account and Cloud Sync")}
       onClick={() => setActiveModal("account")}
     >
       {googleSession?.user.picture ? (
@@ -563,7 +566,10 @@ function App() {
       ) : googleSession ? (
         googleSession.user.name.charAt(0).toUpperCase()
       ) : (
-        <Cloud size={15} />
+        <>
+          <Cloud size={15} />
+          <span className="account-trigger-label">{pick("Cloud", "Cloud")}</span>
+        </>
       )}
     </button>
   );
@@ -713,10 +719,8 @@ function App() {
                   <div className="donate-qris-caption">
                     <strong>QRIS {SUPPORT_CONFIG.qrisDisplayName}</strong>
                     <span>
-                      {pick(
-                        "Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet & m-banking lainnya.",
-                        "Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, or any QRIS-supported bank/e-wallet.",
-                      )}
+                      Scan via GoPay, BCA, Mandiri, BNI, BRI, DANA, OVO, atau e-wallet lainnya.
+                      {" "}Atas nama terdaftar sementara: <em>{SUPPORT_CONFIG.qrisRegisteredName}</em>.
                     </span>
                   </div>
                   <a
@@ -850,7 +854,7 @@ function App() {
   ) : null;
 
   if (page === "new-document") {
-    return <NewDocument onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
+    return <NewDocument defaultName={getNextProjectName("Nirmana #1")} onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
   }
 
   if (page === "workspace" && document) {
@@ -895,10 +899,19 @@ function App() {
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
+            <button
+              type="button"
+              className="nav-item nav-help-mobile"
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              onClick={() => setActiveModal("help")}
+            >
+              <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
+            </button>
             <div
               className="help-card is-clickable"
               role="button"
               tabIndex={0}
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -906,7 +919,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v38</div>
+            <div className="version">NIRMANA STUDIO · v44.2</div>
           </div>
         </aside>
 
@@ -914,7 +927,7 @@ function App() {
           <header className="topbar">
             <div className="breadcrumb">Workspace <span>/</span> {pick("Proyek Saya", "My Projects")}</div>
             <div className="top-actions">
-              <span className="status"><i /> Local workspace</span>
+              <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
               {langToggleButton}
               {accountButton}
             </div>
@@ -1074,10 +1087,19 @@ function App() {
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
+            <button
+              type="button"
+              className="nav-item nav-help-mobile"
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              onClick={() => setActiveModal("help")}
+            >
+              <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
+            </button>
             <div
               className="help-card is-clickable"
               role="button"
               tabIndex={0}
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -1085,7 +1107,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v38</div>
+            <div className="version">NIRMANA STUDIO · v44.2</div>
           </div>
         </aside>
 
@@ -1093,7 +1115,7 @@ function App() {
           <header className="topbar">
             <div className="breadcrumb">Workspace <span>/</span> {crumbLabel}</div>
             <div className="top-actions">
-              <span className="status"><i /> Local workspace</span>
+              <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
               {langToggleButton}
               {accountButton}
             </div>
@@ -1157,10 +1179,19 @@ function App() {
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
             </button>
+            <button
+              type="button"
+              className="nav-item nav-help-mobile"
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              onClick={() => setActiveModal("help")}
+            >
+              <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
+            </button>
             <div
               className="help-card is-clickable"
               role="button"
               tabIndex={0}
+              title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -1168,7 +1199,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v38</div>
+            <div className="version">NIRMANA STUDIO · v44.2</div>
           </div>
       </aside>
 
@@ -1176,7 +1207,7 @@ function App() {
         <header className="topbar">
           <div className="breadcrumb">Workspace <span>/</span> {pick("Beranda", "Home")}</div>
           <div className="top-actions">
-            <span className="status"><i /> Local workspace</span>
+            <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
             {langToggleButton}
             {accountButton}
           </div>
@@ -1189,7 +1220,7 @@ function App() {
               <div className="pro-hero-badge">
                 <span className="pro-live-dot" />
                 <Sparkles size={12} />
-                <span>NIRMANA STUDIO · VECTOR &amp; OP-ART ENGINE</span>
+                <span>NIRMANA STUDIO · OP-ART ENGINE</span>
               </div>
               <h1 className="pro-hero-title">
                 {pick(
@@ -1260,15 +1291,17 @@ function App() {
                   <path d="M 60 44 Q 63 51 70 54 Q 63 57 60 64 Q 57 57 50 54 Q 57 51 60 44 Z" fill="#fbbf24" />
                   <path d="M 304 170 Q 307 177 314 180 Q 307 183 304 190 Q 301 183 294 180 Q 301 177 304 170 Z" fill="#ffffff" />
                 </svg>
-                <span className="studio-art-tag">COMPOSITION STUDY · NIRMANA</span>
               </div>
               <div className="pro-showcase-bar">
+                <div className="pro-showcase-head">
+                  <span className="studio-art-tag-inline">COMPOSITION STUDY · NIRMANA</span>
+                  <span className="pro-showcase-meta">11-STEP HARMONY</span>
+                </div>
                 <div className="pro-swatch-strip is-spectrum" aria-hidden="true">
                   {["#ef4444","#f97316","#f59e0b","#eab308","#8bbd45","#10b981","#06b6d4","#3b82f6","#6366f1","#8b5cf6","#ec4899"].map((c) => (
                     <span key={c} style={{ background: c }} />
                   ))}
                 </div>
-                <span className="pro-showcase-meta">11-STEP HARMONY</span>
               </div>
             </div>
           </section>
@@ -1364,7 +1397,7 @@ function App() {
                     <div className="pro-recent-meta">
                       <strong>{project.settings.name}</strong>
                       <span>
-                        {project.settings.width}×{project.settings.height} mm · {project.objects.length} objek
+                        {project.settings.width}×{project.settings.height} mm · {project.objects.length} {pick("objek", "objects")}
                       </span>
                     </div>
                   </article>
@@ -1405,19 +1438,24 @@ function App() {
           </section>
 
           <footer className="pro-legal-footer">
-            <span>© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora</span>
-            <nav className="pro-guide-links" aria-label="Panduan Nirmana">
-              <span className="pro-guide-label">Panduan Nirmana:</span>
-              <a href="/nirmana-generator">Generator</a>
-              <a href="/nirmana-garis">Garis</a>
-              <a href="/nirmana-bidang">Bidang</a>
-              <a href="/nirmana-titik">Titik</a>
-              <a href="/nirmana-warna">Warna</a>
-              <a href="/contoh-gambar-nirmana">Contoh Gambar</a>
+            <span>
+              {pick(
+                "© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora",
+                "© 2026 Nirmana Studio · nirmana.aispora.my.id · Part of the Aispora ecosystem",
+              )}
+            </span>
+            <nav className="pro-guide-links" aria-label={pick("Panduan Nirmana", "Nirmana Guides")}>
+              <span className="pro-guide-label">{pick("Panduan Nirmana:", "Nirmana Guides:")}</span>
+              <a href="/nirmana-generator">{pick("Generator", "Generator")}</a>
+              <a href="/nirmana-garis">{pick("Garis", "Line")}</a>
+              <a href="/nirmana-bidang">{pick("Bidang", "Plane")}</a>
+              <a href="/nirmana-titik">{pick("Titik", "Point")}</a>
+              <a href="/nirmana-warna">{pick("Warna", "Color")}</a>
+              <a href="/contoh-gambar-nirmana">{pick("Contoh Gambar", "Examples")}</a>
             </nav>
             <nav className="pro-legal-links">
-              <a href="/privacy">Kebijakan Privasi</a>
-              <a href="/terms">Ketentuan Layanan</a>
+              <a href="/privacy">{pick("Kebijakan Privasi", "Privacy Policy")}</a>
+              <a href="/terms">{pick("Ketentuan Layanan", "Terms of Service")}</a>
             </nav>
           </footer>
         </div>
