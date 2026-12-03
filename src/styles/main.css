@@ -2060,7 +2060,9 @@ body {
 }
 
 /* --- v44.2: Landing Page Mobile UX, Contrast & Zero-Orphan Polish --- */
-.nav-item.nav-help-mobile {
+.nav-item.nav-help-mobile,
+.nav-label-short,
+.mobile-header-actions {
   display: none;
 }
 
@@ -2071,7 +2073,7 @@ body {
   padding: 0 11px;
   gap: 6px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #e5e7eb;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -2083,8 +2085,9 @@ body {
   border-color: rgba(255, 255, 255, 0.36);
 }
 
-/* Improved contrast & minimum 12-13px legibility (WCAG AA 4.5:1+) */
+/* 4. Keterbacaan teks kecil: minimal 13px + warna abu terang (#b4bac6, kontras >= 4.5:1) */
 .status,
+.eyebrow,
 .section-heading .muted,
 .pro-qs-info span,
 .pro-recent-meta span,
@@ -2093,27 +2096,40 @@ body {
 .pro-legal-footer span,
 .pro-guide-label,
 .pro-showcase-meta {
-  color: #b8beca !important;
-  font-size: 12.5px;
+  color: #b4bac6 !important;
+  font-size: 13px !important;
   line-height: 1.5;
 }
 
-.pro-legal-footer a {
+.pro-legal-footer a,
+.pro-guide-links a,
+.pro-legal-links a {
   color: #d6dbe6 !important;
-  font-size: 12.5px;
+  font-size: 13px !important;
 }
 
-.pro-legal-footer a:hover {
+.pro-legal-footer a:hover,
+.pro-guide-links a:hover,
+.pro-legal-links a:hover {
   color: #d8f36a !important;
 }
 
 .pro-hero-badge {
   white-space: nowrap;
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  font-size: 12px !important;
+  letter-spacing: 0.05em;
 }
 
-/* Clearer secondary CTA button ("My Projects") */
+/* 1. Tombol hero: sejajar rapi (flex + align-items: center + nowrap) */
+.pro-home-content .primary-button.pro-cta-primary,
+.pro-home-content .pro-cta-secondary {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  white-space: nowrap !important;
+}
+
 .pro-home-content .pro-cta-secondary {
   border: 1px solid rgba(255, 255, 255, 0.32) !important;
   background: rgba(255, 255, 255, 0.09) !important;
@@ -2126,27 +2142,39 @@ body {
   background: rgba(255, 255, 255, 0.15) !important;
 }
 
-/* Non-overlapping artwork caption + taller 11-step harmony palette strip */
+/* Kotak palet di hero: 2 baris terpisah, tidak patah (nowrap), jarak antar-baris lega */
 .pro-showcase-bar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: stretch;
+  gap: 10px;
   padding: 12px 14px;
 }
 
 .pro-showcase-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   width: 100%;
 }
 
 .studio-art-tag-inline {
-  font-size: 11px;
+  display: block;
+  white-space: nowrap;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: #d6dbe6;
+  color: #e5e7eb;
+  line-height: 1.3;
+}
+
+.pro-showcase-meta {
+  display: block;
+  white-space: nowrap;
+  font-size: 12px !important;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
 }
 
 .pro-swatch-strip.is-spectrum {
@@ -2162,13 +2190,29 @@ body {
   border-radius: 4px;
 }
 
-/* Zero-orphan balanced grids: 4-col on wide desktop, 2x2 on tablet/mobile */
+/* 3. Grid kartu responsif: repeat(auto-fit, minmax(200px, 1fr)) + clamp maksimal 3 baris */
 .pro-quickstart-grid,
 .pro-recent-grid,
 .pro-features-bento {
-  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)) !important;
 }
 
+.pro-qs-info span,
+.pro-feature-tile p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pro-recent-meta strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Mencegah kartu yatim di ukuran tablet/medium (4 kartu -> 2x2) */
 @media (max-width: 1080px) {
   .pro-quickstart-grid,
   .pro-recent-grid,
@@ -2177,10 +2221,36 @@ body {
   }
 }
 
-/* Mobile <= 768px: Convert sidebar into clean Bottom Navigation Bar (0% side width wasted!) */
+/* 2. Mobile <= 768px: Bottom Navigation maksimal 4 item (Home, Projects, Learn, Gallery) + Settings & Help di header */
 @media (max-width: 768px) {
   .app-shell {
     flex-direction: column !important;
+  }
+
+  .mobile-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mobile-header-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06);
+    color: #e5e7eb;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .mobile-header-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(216, 243, 106, 0.55);
+    color: #d8f36a;
   }
 
   .sidebar {
@@ -2191,8 +2261,8 @@ body {
     top: auto !important;
     width: 100% !important;
     height: auto !important;
-    min-height: 60px;
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+    min-height: 62px;
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom, 0px)) !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: space-around !important;
@@ -2201,47 +2271,46 @@ body {
     background: rgba(18, 19, 23, 0.96) !important;
     backdrop-filter: blur(12px);
     z-index: 60 !important;
-    gap: 2px;
+    gap: 4px;
   }
 
+  /* Sembunyikan elemen ekstra & sidebar-bottom agar bottom nav tepat 4 item utama saja */
   .sidebar .brand,
   .sidebar .nav-label,
+  .sidebar .sidebar-bottom,
   .sidebar .help-card,
   .sidebar .version,
-  .sidebar .nav-item.nav-donate {
+  .sidebar .nav-label-full {
     display: none !important;
   }
 
-  .sidebar nav,
-  .sidebar .sidebar-bottom {
-    display: contents !important;
+  .sidebar nav {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    width: 100%;
+    gap: 4px;
     margin: 0 !important;
   }
 
-  .sidebar .nav-item,
-  .sidebar .nav-item.nav-help-mobile {
+  .sidebar .nav-item {
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
-    gap: 3px !important;
+    gap: 4px !important;
     padding: 6px 4px !important;
     margin: 0 !important;
     min-width: 0;
-    flex: 1 1 0;
     border-radius: 10px;
-    font-size: 10.5px !important;
-    color: #c2c8d4;
+    color: #c8ceda;
   }
 
-  .sidebar .nav-item span {
+  .sidebar .nav-item .nav-label-short {
     display: block !important;
-    font-size: 10.5px !important;
-    line-height: 1.1;
+    font-size: 11.5px !important;
+    font-weight: 500;
+    line-height: 1.15;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 100%;
   }
 
   .sidebar .nav-item.active {
@@ -2252,29 +2321,22 @@ body {
   .main-area {
     width: 100% !important;
     min-width: 0;
-    padding-bottom: 78px !important;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
   }
 
   .topbar {
-    padding: 12px 14px !important;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 14px 14px !important;
+    min-height: 60px;
+    gap: 8px;
+  }
+
+  .topbar .status {
+    display: none;
   }
 
   .content.pro-home-content {
-    padding: 16px 14px 32px !important;
+    padding: 16px 14px calc(32px + env(safe-area-inset-bottom, 0px)) !important;
     gap: 20px !important;
-  }
-
-  .pro-hero-card {
-    grid-template-columns: 1fr !important;
-    padding: 18px !important;
-    gap: 18px !important;
-  }
-
-  .pro-hero-badge {
-    font-size: 10.5px;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .pro-features-bento {
@@ -2285,5 +2347,26 @@ body {
   .pro-recent-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 10px !important;
+  }
+}
+
+/* 1. Tombol hero di bawah 640px: vertikal, lebar penuh 100%, tanpa panah */
+@media (max-width: 640px) {
+  .pro-hero-actions {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    gap: 10px !important;
+  }
+
+  .pro-home-content .primary-button.pro-cta-primary,
+  .pro-home-content .pro-cta-secondary {
+    width: 100% !important;
+    flex: none !important;
+    min-height: 44px;
+  }
+
+  .pro-cta-arrow {
+    display: none !important;
   }
 }

@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, FilePlus2 } from "lucide-react";
 import {
   createDocumentSettings,
   createNirmanaDocument,
+  formatNirmanaTimestampName,
 } from "../engine/documentFactory";
 import { useLang } from "../lib/i18n";
 import type { Orientation, PaperSize } from "../types/document";
@@ -15,9 +16,10 @@ interface Props {
   defaultName?: string;
 }
 
-export default function NewDocument({ onBack, onCreate, defaultName = "Nirmana #1" }: Props) {
+export default function NewDocument({ onBack, onCreate, defaultName }: Props) {
+  const initialName = defaultName || formatNirmanaTimestampName();
   const { pick } = useLang();
-  const [name, setName] = useState(defaultName);
+  const [name, setName] = useState(initialName);
   const [paper, setPaper] = useState<PaperSize>("A4");
   const [orientation, setOrientation] = useState<Orientation>("portrait");
   const [customWidth, setCustomWidth] = useState(210);
@@ -43,7 +45,7 @@ export default function NewDocument({ onBack, onCreate, defaultName = "Nirmana #
       return;
     }
 
-    const settings = createDocumentSettings(paper, orientation, name.trim() || defaultName);
+    const settings = createDocumentSettings(paper, orientation, name.trim() || initialName);
 
     if (paper === "CUSTOM") {
       settings.width = orientation === "portrait" ? customWidth : customHeight;

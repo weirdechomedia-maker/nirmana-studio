@@ -8,10 +8,41 @@ import {
 } from "../types/document";
 import { generateUuid } from "../lib/uuid";
 
+const ID_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+  "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+] as const;
+
+export function formatNirmanaTimestampName(
+  dateInput: string | Date = new Date(),
+  prefix = "Nirmana",
+): string {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) {
+    return `${prefix} 03 Des 2026 - 09.50`;
+  }
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mon = ID_MONTHS[d.getMonth()] ?? "Jan";
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${prefix} ${dd} ${mon} ${yyyy} - ${hh}.${mm}`;
+}
+
+export function getDisplayProjectName(project: NirmanaDocument): string {
+  const raw = (project.settings.name || "").trim();
+  if (!raw || /^untitled(\s+nirmana)?$/i.test(raw)) {
+    return formatNirmanaTimestampName(
+      project.settings.createdAt || project.settings.updatedAt || new Date(),
+    );
+  }
+  return raw;
+}
+
 export function createDocumentSettings(
   paperSize: PaperSize = "A4",
   orientation: Orientation = "portrait",
-  name = "Untitled Nirmana",
+  name?: string,
 ): DocumentSettings {
   const dimensions =
     paperSize === "CUSTOM"
@@ -24,10 +55,15 @@ export function createDocumentSettings(
   const height =
     orientation === "portrait" ? dimensions.height : dimensions.width;
 
-  const now = new Date().toISOString();
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  const resolvedName =
+    name && name.trim() && !/^untitled(\s+nirmana)?$/i.test(name.trim())
+      ? name.trim()
+      : formatNirmanaTimestampName(nowDate);
 
   return {
-    name,
+    name: resolvedName,
     paperSize,
     orientation,
     width,

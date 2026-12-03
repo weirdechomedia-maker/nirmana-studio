@@ -34,7 +34,7 @@ import {
   saveDocument,
 } from "./storage/documentStorage";
 import { createNirmanaFile, readNirmanaFile } from "./engine/nirmanaFile";
-import { createDocumentSettings, createNirmanaDocument } from "./engine/documentFactory";
+import { createDocumentSettings, createNirmanaDocument, formatNirmanaTimestampName, getDisplayProjectName } from "./engine/documentFactory";
 import { generateUuid } from "./lib/uuid";
 import { getPointShapePath, getSmoothBrushPath } from "./lib/pointShapes";
 import { SUPPORT_CONFIG } from "./config/support";
@@ -53,10 +53,10 @@ import {
 import "./styles/main.css";
 
 const menuItems = [
-  { id: "home", labelId: "Beranda", labelEn: "Home", icon: Grid2X2 },
-  { id: "projects", labelId: "Proyek Saya", labelEn: "My Projects", icon: FolderOpen },
-  { id: "learn", labelId: "Belajar Nirmana", labelEn: "Learn Nirmana", icon: BookOpen },
-  { id: "inspiration", labelId: "Galeri & Inspirasi", labelEn: "Gallery & Ideas", icon: Lightbulb },
+  { id: "home", labelId: "Beranda", labelEn: "Home", shortId: "Beranda", shortEn: "Home", icon: Grid2X2 },
+  { id: "projects", labelId: "Proyek Saya", labelEn: "My Projects", shortId: "Proyek", shortEn: "Projects", icon: FolderOpen },
+  { id: "learn", labelId: "Belajar Nirmana", labelEn: "Learn Nirmana", shortId: "Belajar", shortEn: "Learn", icon: BookOpen },
+  { id: "inspiration", labelId: "Galeri & Inspirasi", labelEn: "Gallery & Ideas", shortId: "Galeri", shortEn: "Gallery", icon: Lightbulb },
 ] as const;
 
 function getThumbnailArcPath(
@@ -241,7 +241,7 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 
 function App() {
   const { lang, setLang, toggleLang, pick } = useLang();
-  const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn) }));
+  const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn), shortLabel: pick(m.shortId, m.shortEn) }));
   const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
   const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
   const [newDocumentBackPage, setNewDocumentBackPage] = useState<"home" | "projects">("home");
@@ -306,20 +306,12 @@ function App() {
     setPage("new-document");
   }
 
-  function getNextProjectName(baseTitle: string): string {
-    const used = new Set(projects.map((p) => p.settings.name.trim().toLowerCase()));
-    if (!used.has(baseTitle.toLowerCase())) return baseTitle;
-    let n = 2;
-    while (used.has(`${baseTitle} #${n}`.toLowerCase())) n += 1;
-    return `${baseTitle} #${n}`;
-  }
-
   async function handleQuickStart(
     paperSize: PaperSize,
     orientation: Orientation,
     title: string,
   ) {
-    const uniqueTitle = getNextProjectName(title);
+    const uniqueTitle = formatNirmanaTimestampName(new Date(), title);
     const settings = createDocumentSettings(paperSize, orientation, uniqueTitle);
     const created = createNirmanaDocument(settings);
     try {
@@ -572,6 +564,29 @@ function App() {
         </>
       )}
     </button>
+  );
+
+  const mobileHeaderQuickActions = (
+    <div className="mobile-header-actions">
+      <button
+        type="button"
+        className="mobile-header-icon-btn"
+        title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+        aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+        onClick={() => setActiveModal("help")}
+      >
+        <CircleHelp size={17} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="mobile-header-icon-btn"
+        title={pick("Pengaturan", "Settings")}
+        aria-label={pick("Pengaturan", "Settings")}
+        onClick={() => setActiveModal("settings")}
+      >
+        <Settings size={17} aria-hidden="true" />
+      </button>
+    </div>
   );
 
   const studioModal = activeModal ? (
@@ -854,7 +869,7 @@ function App() {
   ) : null;
 
   if (page === "new-document") {
-    return <NewDocument defaultName={getNextProjectName("Nirmana #1")} onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
+    return <NewDocument defaultName={formatNirmanaTimestampName()} onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
   }
 
   if (page === "workspace" && document) {
@@ -872,21 +887,26 @@ function App() {
           </div>
           <div className="nav-label">WORKSPACE</div>
           <nav>
-            {menu.map(({ label, icon: Icon }, index) => (
-              <button
-                className={`nav-item ${index === 1 ? "active" : ""}`}
-                key={label}
-                onClick={() => setPage(index === 0 ? "home" : index === 1 ? "projects" : index === 2 ? "learn" : "inspiration")}
-              >
-                <Icon size={18} /><span>{label}</span>
-              </button>
-            ))}
+            {menu.map(({ label, shortLabel, icon: Icon }, index) => (
+            <button
+              className={`nav-item ${index === 1 ? "active" : ""}`}
+              key={label}
+              title={label}
+              aria-label={label}
+              onClick={() => setPage(index === 0 ? "home" : index === 1 ? "projects" : index === 2 ? "learn" : "inspiration")}
+            >
+              <Icon size={18} aria-hidden="true" />
+              <span className="nav-label-full">{label}</span>
+              <span className="nav-label-short">{shortLabel}</span>
+            </button>
+          ))}
           </nav>
           <div className="sidebar-bottom">
             <button
               type="button"
               className="nav-item nav-donate"
-              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              title={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
+              aria-label={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
               onClick={() => setActiveModal("donate")}
             >
               <Coffee size={18} /><span>Donate for Dev</span>
@@ -894,7 +914,8 @@ function App() {
             <button
               type="button"
               className="nav-item"
-              title="Pengaturan"
+              title={pick("Pengaturan", "Settings")}
+              aria-label={pick("Pengaturan", "Settings")}
               onClick={() => setActiveModal("settings")}
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
@@ -903,6 +924,7 @@ function App() {
               type="button"
               className="nav-item nav-help-mobile"
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
             >
               <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
@@ -912,6 +934,7 @@ function App() {
               role="button"
               tabIndex={0}
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -919,7 +942,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.2</div>
+            <div className="version">NIRMANA STUDIO · v44.4</div>
           </div>
         </aside>
 
@@ -928,6 +951,7 @@ function App() {
             <div className="breadcrumb">Workspace <span>/</span> {pick("Proyek Saya", "My Projects")}</div>
             <div className="top-actions">
               <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
+              {mobileHeaderQuickActions}
               {langToggleButton}
               {accountButton}
             </div>
@@ -998,7 +1022,7 @@ function App() {
                         <span>{project.settings.paperSize}</span>
                       </div>
                       <div className="project-card-body">
-                        <h3>{project.settings.name}</h3>
+                        <h3>{getDisplayProjectName(project)}</h3>
                         <p>{project.settings.width} × {project.settings.height} mm · {project.objects.length} objek</p>
                         <span className="project-date">
                           Diperbarui {new Date(project.settings.updatedAt).toLocaleString("id-ID")}
@@ -1049,11 +1073,13 @@ function App() {
 
           <div className="nav-label">WORKSPACE</div>
           <nav>
-            {menu.map(({ label, icon: Icon }, index) => (
-              <button
-                className={`nav-item ${index === activeIndex ? "active" : ""}`}
-                key={label}
-                onClick={() =>
+            {menu.map(({ label, shortLabel, icon: Icon }, index) => (
+            <button
+              className={`nav-item ${index === activeIndex ? "active" : ""}`}
+              key={label}
+              title={label}
+              aria-label={label}
+              onClick={() =>
                   setPage(
                     index === 0
                       ? "home"
@@ -1064,17 +1090,20 @@ function App() {
                           : "inspiration",
                   )
                 }
-              >
-                <Icon size={18} /><span>{label}</span>
-              </button>
-            ))}
+            >
+              <Icon size={18} aria-hidden="true" />
+              <span className="nav-label-full">{label}</span>
+              <span className="nav-label-short">{shortLabel}</span>
+            </button>
+          ))}
           </nav>
 
           <div className="sidebar-bottom">
             <button
               type="button"
               className="nav-item nav-donate"
-              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              title={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
+              aria-label={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
               onClick={() => setActiveModal("donate")}
             >
               <Coffee size={18} /><span>Donate for Dev</span>
@@ -1082,7 +1111,8 @@ function App() {
             <button
               type="button"
               className="nav-item"
-              title="Pengaturan"
+              title={pick("Pengaturan", "Settings")}
+              aria-label={pick("Pengaturan", "Settings")}
               onClick={() => setActiveModal("settings")}
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
@@ -1091,6 +1121,7 @@ function App() {
               type="button"
               className="nav-item nav-help-mobile"
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
             >
               <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
@@ -1100,6 +1131,7 @@ function App() {
               role="button"
               tabIndex={0}
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -1107,7 +1139,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.2</div>
+            <div className="version">NIRMANA STUDIO · v44.4</div>
           </div>
         </aside>
 
@@ -1116,6 +1148,7 @@ function App() {
             <div className="breadcrumb">Workspace <span>/</span> {crumbLabel}</div>
             <div className="top-actions">
               <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
+              {mobileHeaderQuickActions}
               {langToggleButton}
               {accountButton}
             </div>
@@ -1151,13 +1184,17 @@ function App() {
 
         <div className="nav-label">WORKSPACE</div>
         <nav>
-          {menu.map(({ label, icon: Icon }, index) => (
+          {menu.map(({ label, shortLabel, icon: Icon }, index) => (
             <button
               className={`nav-item ${index === 0 ? "active" : ""}`}
               key={label}
+              title={label}
+              aria-label={label}
               onClick={() => setPage(index === 0 ? "home" : index === 1 ? "projects" : index === 2 ? "learn" : "inspiration")}
             >
-              <Icon size={18} /><span>{label}</span>
+              <Icon size={18} aria-hidden="true" />
+              <span className="nav-label-full">{label}</span>
+              <span className="nav-label-short">{shortLabel}</span>
             </button>
           ))}
         </nav>
@@ -1166,7 +1203,8 @@ function App() {
             <button
               type="button"
               className="nav-item nav-donate"
-              title="Donate for Dev — Dukung pengembangan Nirmana Studio"
+              title={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
+              aria-label={pick("Donate for Dev — Dukung pengembangan Nirmana Studio", "Donate for Dev — Support Nirmana Studio")}
               onClick={() => setActiveModal("donate")}
             >
               <Coffee size={18} /><span>Donate for Dev</span>
@@ -1174,7 +1212,8 @@ function App() {
             <button
               type="button"
               className="nav-item"
-              title="Pengaturan"
+              title={pick("Pengaturan", "Settings")}
+              aria-label={pick("Pengaturan", "Settings")}
               onClick={() => setActiveModal("settings")}
             >
               <Settings size={18} /><span>{pick("Pengaturan", "Settings")}</span>
@@ -1183,6 +1222,7 @@ function App() {
               type="button"
               className="nav-item nav-help-mobile"
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
             >
               <CircleHelp size={18} /><span>{pick("Bantuan", "Help")}</span>
@@ -1192,6 +1232,7 @@ function App() {
               role="button"
               tabIndex={0}
               title={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
+              aria-label={pick("Bantuan & Panduan Cepat", "Help & Quick Guide")}
               onClick={() => setActiveModal("help")}
               onKeyDown={(e) => e.key === "Enter" && setActiveModal("help")}
             >
@@ -1199,7 +1240,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.2</div>
+            <div className="version">NIRMANA STUDIO · v44.4</div>
           </div>
       </aside>
 
@@ -1208,6 +1249,7 @@ function App() {
           <div className="breadcrumb">Workspace <span>/</span> {pick("Beranda", "Home")}</div>
           <div className="top-actions">
             <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
+            {mobileHeaderQuickActions}
             {langToggleButton}
             {accountButton}
           </div>
@@ -1236,10 +1278,10 @@ function App() {
               </p>
               <div className="pro-hero-actions">
                 <button className="primary-button pro-cta-primary" onClick={() => startNewDocument("home")}>
-                  <Plus size={18} /> {pick("Kanvas Baru", "New Canvas")} <ArrowUpRight size={16} />
+                  <Plus size={18} aria-hidden="true" /> <span>{pick("Kanvas Baru", "New Canvas")}</span> <ArrowUpRight size={16} className="pro-cta-arrow" aria-hidden="true" />
                 </button>
                 <button className="pro-cta-secondary" onClick={() => setPage("projects")}>
-                  <FolderOpen size={16} /> {pick("Proyek Saya", "My Projects")}
+                  <FolderOpen size={16} aria-hidden="true" /> <span>{pick("Proyek Saya", "My Projects")}</span>
                   {projects.length > 0 && <span className="pro-count-pill">{projects.length}</span>}
                 </button>
               </div>
@@ -1395,7 +1437,7 @@ function App() {
                       <span className="pro-recent-badge">{project.settings.paperSize}</span>
                     </div>
                     <div className="pro-recent-meta">
-                      <strong>{project.settings.name}</strong>
+                      <strong>{getDisplayProjectName(project)}</strong>
                       <span>
                         {project.settings.width}×{project.settings.height} mm · {project.objects.length} {pick("objek", "objects")}
                       </span>
