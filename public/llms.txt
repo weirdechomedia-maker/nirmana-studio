@@ -1,0 +1,20 @@
+# Nirmana Studio
+
+> Aplikasi desain dan belajar Nirmana Dwimatra & seni ilusi optik (Op-Art) gratis berbasis vektor langsung di browser, bagian dari ekosistem Aispora.
+
+Nirmana Studio memungkinkan pengguna membuat komposisi titik, garis, bidang, Auto Grid (Kotak, Diagonal, Isometrik, Radial), palet 11 turunan warna, kuas pencahayaan & shadow 3D, efek deformasi dinamis, Live Mirror, serta ekspor PNG 200 DPI, SVG, dan file proyek `.nirmana` tanpa instalasi.
+
+## Aplikasi Utama
+- [Nirmana Studio Workspace](https://nirmana.aispora.my.id/): Studio desain Nirmana & Op-Art interaktif langsung di browser (dwibahasa ID / EN).
+
+## Panduan & Materi Nirmana
+- [Nirmana Generator Online](https://nirmana.aispora.my.id/nirmana-generator): Generator pola dan komposisi Nirmana Dwimatra otomatis berbasis grid dan warna.
+- [Nirmana Garis](https://nirmana.aispora.my.id/nirmana-garis): Panduan lengkap prinsip, ritme, dan teknik komposisi Nirmana Garis.
+- [Nirmana Bidang](https://nirmana.aispora.my.id/nirmana-bidang): Materi komposisi bidang geometris, repetisi, dan keseimbangan visual.
+- [Nirmana Titik](https://nirmana.aispora.my.id/nirmana-titik): Teknik penyusunan titik dan ilusi optik bintang 4 dalam Nirmana Dwimatra.
+- [Nirmana Warna](https://nirmana.aispora.my.id/nirmana-warna): Panduan palet 11 turunan warna (monochrome & spektrum) untuk harmoni visual.
+- [Contoh Gambar Nirmana](https://nirmana.aispora.my.id/contoh-gambar-nirmana): Referensi visual dan contoh penerapan Nirmana Dwimatra serta Op-Art.
+
+## Informasi Tambahan
+- [Kebijakan Privasi](https://nirmana.aispora.my.id/privacy): Kebijakan privasi penggunaan Nirmana Studio dan sinkronisasi Google Drive.
+- [Ketentuan Layanan](https://nirmana.aispora.my.id/terms): Ketentuan penggunaan layanan Nirmana Studio.

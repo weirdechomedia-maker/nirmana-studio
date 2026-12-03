@@ -2370,3 +2370,23 @@ body {
     display: none !important;
   }
 }
+/* --- v44.5: Desktop Sidebar Contrast 100/100 --- */
+.brand span,
+.nav-label,
+.sidebar .nav-item,
+.help-card p,
+.version,
+.breadcrumb,
+.breadcrumb span,
+.pro-feature-tag {
+  color: #b8beca !important;
+}
+
+.sidebar .nav-item.active {
+  color: #d8f36a !important;
+}
+
+.pro-recent-badge {
+  color: #f3f4f6 !important;
+  background: rgba(17, 18, 22, 0.86) !important;
+}
