@@ -107,6 +107,7 @@ import {
   type AutoShadingMode,
   type DynamicDeformMode,
 } from "../lib/stage3SpecialEffects";
+import { applyManualVectorEraser, applyObjectEraser } from "../lib/smartEraser";
 import {
   computeAlignmentGuides,
   findSmartSnapPoint,
@@ -875,6 +876,7 @@ export default function Workspace({ document, onBack }: Props) {
   const [eraserMode, setEraserMode] = useState<"manual" | "object">("manual");
   const [eraserSize, setEraserSize] = useState<number>(6);
   const [eraserPoints, setEraserPoints] = useState<Coordinate[]>([]);
+  const [eraserProtectBaseGrid, setEraserProtectBaseGrid] = useState<boolean>(true);
   const [gridStyle, setGridStyle] = useState<GridStyle>("square");
   const [radialSpokes, setRadialSpokes] = useState<number>(16);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
@@ -2074,11 +2076,33 @@ export default function Workspace({ document, onBack }: Props) {
 
       if (!target) return;
 
-      commitObjects(
-        objects.filter((object) => object.id !== target.id),
-        "Objek dihapus dengan Eraser",
-      );
-      clearSelection();
+      const eraseRes = applyObjectEraser({
+        objects,
+        layers,
+        targetId: target.id,
+        protectBaseGrid: eraserProtectBaseGrid,
+      });
+
+      if (eraseRes.action === "protected-grid") {
+        showFillNotice(
+          pick(
+            "Base Grid dilindungi — matikan 'Lindungi Garis & Base Grid' untuk menghapus sel grid.",
+            "Base Grid is protected — turn off 'Protect Lines & Base Grid' to delete grid cells.",
+          ),
+        );
+        return;
+      }
+
+      if (eraseRes.changed) {
+        commitObjects(
+          eraseRes.objects,
+          eraseRes.action === "cleared-fill"
+            ? pick("Warna sel grid dibersihkan", "Grid cell fill cleared")
+            : pick("Objek dihapus dengan Eraser", "Object erased"),
+        );
+        clearFillNotice();
+        clearSelection();
+      }
       return;
     }
 
@@ -2988,24 +3012,43 @@ export default function Workspace({ document, onBack }: Props) {
       if (pts.length === 1) {
         pts = [pts[0], { x: pts[0].x + 0.1, y: pts[0].y + 0.1 }];
       }
-      const eraseObj: DocumentObject = {
-        id: generateUuid(),
-        type: "brush",
-        layerId: activeLayerId,
-        points: pts,
-        stroke: canvasBackground,
-        strokeWidth: eraserSize,
-        blur: 0,
-        opacity: 1,
-        blendMode: "normal",
-      };
-      const mirroredErase = expandObjectWithMirror(eraseObj, mirrorMode, width, height, generateUuid);
-      commitObjects(
-        [...objects, ...mirroredErase],
-        mirroredErase.length > 1
-          ? `Hapus manual (${mirroredErase.length}× Mirror)`
-          : "Hapus manual",
-      );
+
+      // Bangun jalur eraser (termasuk Mirror jika aktif) tanpa menimpa kanvas dengan cat putih
+      const mirrorSampleCount = getMirrorPoints(pts[0], mirrorMode, width, height).length;
+      const eraserPaths: Coordinate[][] = Array.from({ length: mirrorSampleCount }, () => []);
+      for (const pt of pts) {
+        const mPts = getMirrorPoints(pt, mirrorMode, width, height);
+        for (let mIdx = 0; mIdx < eraserPaths.length; mIdx++) {
+          eraserPaths[mIdx].push(mPts[mIdx] ?? pt);
+        }
+      }
+
+      const eraseRes = applyManualVectorEraser({
+        objects,
+        layers,
+        eraserPaths,
+        eraserSize,
+        protectBaseGrid: eraserProtectBaseGrid,
+        generateId: generateUuid,
+      });
+
+      if (eraseRes.changed) {
+        commitObjects(
+          eraseRes.objects,
+          eraserPaths.length > 1
+            ? pick(`Hapus manual (${eraserPaths.length}× Mirror)`, `Manual erase (${eraserPaths.length}× Mirror)`)
+            : pick("Hapus manual", "Manual erase"),
+        );
+        clearFillNotice();
+        clearSelection();
+      } else if (eraseRes.protectedSkipped) {
+        showFillNotice(
+          pick(
+            "Garis & Base Grid dilindungi — matikan 'Lindungi Garis & Base Grid' untuk menghapus garis.",
+            "Lines & Base Grid protected — turn off 'Protect Lines & Base Grid' to erase lines.",
+          ),
+        );
+      }
       setEraserPoints([]);
       return;
     }
@@ -5933,7 +5976,7 @@ export default function Workspace({ document, onBack }: Props) {
                     <path
                       d={getSmoothBrushPath(eraserPoints)}
                       fill="none"
-                      stroke={canvasBackground}
+                      stroke="rgba(239, 68, 68, 0.24)"
                       strokeWidth={eraserSize}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -6290,9 +6333,16 @@ export default function Workspace({ document, onBack }: Props) {
                     : activeTool === "line"
                       ? "Tarik garis lurus / diagonal 45° (otomatis menempel titik)"
                       : activeTool === "eraser"
-                        ? eraserMode === "manual"
-                          ? `Hapus Manual ${eraserSize} mm · ketuk 2× Eraser untuk atur`
-                          : "Hapus 1 Objek · ketuk objek utuh untuk menghapus"
+                        ? fillNotice ??
+                          (eraserMode === "manual"
+                            ? pick(
+                                `Hapus Manual ${eraserSize} mm${eraserProtectBaseGrid ? " · Base Grid Aman" : ""} · ketuk 2× untuk atur`,
+                                `Manual Erase ${eraserSize} mm${eraserProtectBaseGrid ? " · Base Grid Safe" : ""} · double-tap to adjust`,
+                              )
+                            : pick(
+                                `Hapus 1 Objek${eraserProtectBaseGrid ? " · Base Grid Aman" : ""} · ketuk objek untuk hapus`,
+                                `Erase Object${eraserProtectBaseGrid ? " · Base Grid Safe" : ""} · tap object to erase`,
+                              ))
                         : activeTool === "brush"
                           ? `Kuas ${BRUSH_LIGHTING_MODES.find((m) => m.id === brushLightingPreset)?.label ?? "Solid"}${brushTexture !== "smooth" ? ` · ${BRUSH_TEXTURES.find((t) => t.id === brushTexture)?.label ?? brushTexture}` : ""} ${brushSize} mm · ketuk 2× untuk atur`
                           : activeTool === "point"
@@ -6633,6 +6683,45 @@ export default function Workspace({ document, onBack }: Props) {
                       {pick("Hapus 1 Objek", "Erase Object")}
                     </button>
                   </div>
+                  <div className="ws-layout-group" style={{ marginTop: 10 }}>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        padding: "6px 8px",
+                        borderRadius: 8,
+                        background: eraserProtectBaseGrid
+                          ? "rgba(16, 185, 129, 0.14)"
+                          : "rgba(239, 68, 68, 0.10)",
+                        border: eraserProtectBaseGrid
+                          ? "1px solid rgba(16, 185, 129, 0.4)"
+                          : "1px solid rgba(239, 68, 68, 0.3)",
+                      }}
+                    >
+                      <span>{pick("Lindungi Garis & Base Grid", "Protect Lines & Base Grid")}</span>
+                      <input
+                        type="checkbox"
+                        checked={eraserProtectBaseGrid}
+                        onChange={(e) => setEraserProtectBaseGrid(e.currentTarget.checked)}
+                      />
+                    </label>
+                    <span className="ws-layout-label" style={{ opacity: 0.78, fontWeight: 400, marginTop: 4 }}>
+                      {eraserProtectBaseGrid
+                        ? pick(
+                            "Hanya menghapus warna isi & goresan kuas — Base Grid & garis pembatas tetap utuh agar bisa di-Fill lagi.",
+                            "Erases only fills & brush strokes — Base Grid & boundary lines stay intact so you can Fill again.",
+                          )
+                        : pick(
+                            "Mode hapus penuh: dapat menghapus garis, bidang, dan sel Auto Grid.",
+                            "Full erase mode: can delete lines, shapes, and Auto Grid cells.",
+                          )}
+                    </span>
+                  </div>
                   {eraserMode === "manual" ? (
                     <div className="ws-layout-group" style={{ marginTop: 10 }}>
                       <div className="ws-autogrid-header">
@@ -6649,12 +6738,18 @@ export default function Workspace({ document, onBack }: Props) {
                         onChange={(e) => setEraserSize(Number(e.currentTarget.value))}
                       />
                       <span className="ws-layout-label" style={{ opacity: 0.78, fontWeight: 400 }}>
-                        Gosok area yang ingin dihapus (mendukung Mirror &amp; Undo).
+                        {pick(
+                          "Gosok area warna atau goresan kuas untuk menghapusnya bersih (mendukung Mirror & Undo).",
+                          "Rub over color fills or brush strokes to erase cleanly (supports Mirror & Undo).",
+                        )}
                       </span>
                     </div>
                   ) : (
                     <span className="ws-layout-label" style={{ marginTop: 8, opacity: 0.78, fontWeight: 400 }}>
-                      Ketuk 1 objek (garis, bidang, atau titik) untuk menghapusnya utuh.
+                      {pick(
+                        "Ketuk 1 objek untuk menghapusnya (sel Auto Grid hanya dibersihkan warnanya saat perlindungan aktif).",
+                        "Tap 1 object to erase it (Auto Grid cells only clear their fill while protection is active).",
+                      )}
                     </span>
                   )}
                 </div>
