@@ -169,7 +169,11 @@ function validateObject(value: unknown): value is DocumentObject {
         (value.textureIntensity === undefined ||
           (isFiniteNumber(value.textureIntensity) && value.textureIntensity >= 0 && value.textureIntensity <= 1)) &&
         (value.lightingPreset === undefined ||
-          (typeof value.lightingPreset === "string" && VALID_BRUSH_LIGHTING.has(value.lightingPreset)))
+          (typeof value.lightingPreset === "string" && VALID_BRUSH_LIGHTING.has(value.lightingPreset))) &&
+        (value.lineCap === undefined ||
+          value.lineCap === "round" ||
+          value.lineCap === "butt" ||
+          value.lineCap === "square")
       );
 
     case "text":

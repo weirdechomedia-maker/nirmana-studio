@@ -157,6 +157,7 @@ export interface BrushObject extends ObjectStyle {
   layerId?: string;
   points: PolygonPoint[];
   strokeWidth: number;
+  lineCap?: "round" | "butt" | "square";
   blur?: number;
   texture?: BrushTexture;
   textureIntensity?: number;

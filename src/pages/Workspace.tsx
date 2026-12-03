@@ -840,6 +840,215 @@ export default function Workspace({ document, onBack }: Props) {
   const [brushBlendMode, setBrushBlendMode] = useState<BlendMode>("multiply");
   const [brushColor, setBrushColor] = useState<string>("#0f172a");
   const [brushInvertSoft, setBrushInvertSoft] = useState<boolean>(false);
+  const [brushStraightLine, setBrushStraightLine] = useState<boolean>(false);
+  const [brushDualStripe, setBrushDualStripe] = useState<boolean>(false);
+  const [brushEdgeSnapEnabled, setBrushEdgeSnapEnabled] = useState<boolean>(false);
+  const [brushSecondColor, setBrushSecondColor] = useState<string>("#facc15");
+  const [brushDualSide, setBrushDualSide] = useState<1 | -1>(1);
+  const brushEdgeSnapRef = useRef<{
+    ax: number;
+    ay: number;
+    bx: number;
+    by: number;
+    ux: number;
+    uy: number;
+    ox: number;
+    oy: number;
+  } | null>(null);
+
+  function toggleBrushStraightLine(enabled: boolean) {
+    setBrushStraightLine(enabled);
+    setActiveTool("brush");
+    if (enabled && (brushLightingPreset !== "none" || brushTexture === "spray")) {
+      // Otomatis pindah ke Solid Pen yang tegas (opasitas 100%, tanpa blur) agar langsung siap buat aksen garis Op-Art
+      setBrushLightingPreset("none");
+      setBrushMode("solid");
+      setBrushTexture("smooth");
+      setBrushOpacity(1);
+      setBrushBlendMode("normal");
+    }
+  }
+
+  function computeDualStripeOffset(
+    start: Coordinate,
+    end: Coordinate,
+    strokeW: number,
+    side: 1 | -1,
+  ): Coordinate | null {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.01) return null;
+    return {
+      x: (-dy / len) * strokeW * side,
+      y: (dx / len) * strokeW * side,
+    };
+  }
+
+  function snapGridWithoutBrush(point: Coordinate): Coordinate {
+    // Snap ketat ke sudut kotak/garis/grid sambil MENGABAIKAN objek kuas agar ujung pita 2 warna
+    // yang sudah digeser tidak menarik garis baru menjadi miring, over, atau kurang!
+    const nonBrushObjects = objects.filter((o) => o.type !== "brush");
+    const magneticTol = snapEnabled ? Math.max(4.5, gridSpacingMm * 0.45) : 4.2;
+    const smartPt = findSmartSnapPoint(point, nonBrushObjects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
+    if (smartPt) return smartPt;
+    if (!snapEnabled) {
+      return { x: clamp(point.x, 0, width), y: clamp(point.y, 0, height) };
+    }
+    const sp = gridSpacingMm;
+    if (!(sp > 0) || !isFinite(sp)) return point;
+    const snappedX = Math.abs(point.x - width) <= sp * 0.45 ? width : clamp(Math.round(point.x / sp) * sp, 0, width);
+    const snappedY = Math.abs(point.y - height) <= sp * 0.45 ? height : clamp(Math.round(point.y / sp) * sp, 0, height);
+    return { x: snappedX, y: snappedY };
+  }
+
+  function snapStraightBrushStart(rawPoint: Coordinate, activeStrokeW: number): Coordinate {
+    brushEdgeSnapRef.current = null;
+    if (!brushEdgeSnapEnabled) {
+      return snapGridWithoutBrush(rawPoint);
+    }
+    // Saat Tempel Sisi Garis (Edge-to-Edge) aktif secara eksplisit:
+    // Hanya tangkap sisi badan garis kuas lurus yang sudah ada (tanpa nyangkut ke baris atas/bawah)
+    let bestScore = Infinity;
+    let bestStart: Coordinate | null = null;
+    let bestMeta: {
+      ax: number;
+      ay: number;
+      bx: number;
+      by: number;
+      ux: number;
+      uy: number;
+      ox: number;
+      oy: number;
+    } | null = null;
+
+    for (const obj of objects) {
+      if (obj.type !== "brush" || obj.points.length !== 2) continue;
+      const layer = layers.find((l) => l.id === obj.layerId);
+      if (layer && !layer.visible) continue;
+      const a = obj.points[0];
+      const b = obj.points[1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.5) continue;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+
+      const relX = rawPoint.x - a.x;
+      const relY = rawPoint.y - a.y;
+      const along = relX * ux + relY * uy;
+      const perp = relX * nx + relY * ny;
+
+      // Ketat di sepanjang badan segmen saja agar tidak nyangkut ke garis baris atas/bawah
+      if (along < -1.0 || along > len + 1.0) continue;
+
+      const idealOffset = (obj.strokeWidth + activeStrokeW) / 2;
+      const absPerp = Math.abs(perp);
+      if (absPerp < 0.35) continue;
+      const distFromIdeal = Math.abs(absPerp - idealOffset);
+      const maxTol = Math.max(2.4, Math.min(gridSpacingMm * 0.65, idealOffset + 2.0));
+      if (distFromIdeal > maxTol) continue;
+
+      const sideSign = perp >= 0 ? 1 : -1;
+      const ox = nx * idealOffset * sideSign;
+      const oy = ny * idealOffset * sideSign;
+
+      // Kunci ujung awal persis rata dengan ujung A atau B garis referensi (atau kelipatan grid)
+      let snappedAlong = clamp(along, 0, len);
+      const endSnapTol = Math.max(2.8, gridSpacingMm * 0.48);
+      if (Math.abs(along) <= endSnapTol) {
+        snappedAlong = 0;
+      } else if (Math.abs(along - len) <= endSnapTol) {
+        snappedAlong = len;
+      } else if (snapEnabled && gridSpacingMm > 0) {
+        const isDiag = Math.abs(ux) > 0.25 && Math.abs(uy) > 0.25;
+        const step = isDiag ? gridSpacingMm * Math.SQRT2 : gridSpacingMm;
+        snappedAlong = clamp(Math.round(along / step) * step, 0, len);
+      }
+
+      if (distFromIdeal < bestScore) {
+        bestScore = distFromIdeal;
+        bestStart = {
+          x: clamp(a.x + ux * snappedAlong + ox, 0, width),
+          y: clamp(a.y + uy * snappedAlong + oy, 0, height),
+        };
+        bestMeta = { ax: a.x, ay: a.y, bx: b.x, by: b.y, ux, uy, ox, oy };
+      }
+    }
+
+    if (bestStart && bestMeta) {
+      brushEdgeSnapRef.current = bestMeta;
+      return bestStart;
+    }
+    return snapGridWithoutBrush(rawPoint);
+  }
+
+  function getStraightBrushEnd(start: Coordinate, rawEnd: Coordinate): Coordinate {
+    const edgeSnap = brushEdgeSnapRef.current;
+    if (edgeSnap) {
+      // Paralel sempurna di sisi garis referensi, ujung otomatis rata 100% dengan ujung A/B garis sebelah
+      const { ax, ay, bx, by, ux, uy, ox, oy } = edgeSnap;
+      const refLen = Math.hypot(bx - ax, by - ay);
+      const rawAlong = (rawEnd.x - (ax + ox)) * ux + (rawEnd.y - (ay + oy)) * uy;
+
+      let snappedAlong = rawAlong;
+      const endSnapTol = Math.max(3.2, gridSpacingMm * 0.55);
+      if (Math.abs(rawAlong) <= endSnapTol) {
+        snappedAlong = 0;
+      } else if (Math.abs(rawAlong - refLen) <= endSnapTol) {
+        snappedAlong = refLen;
+      } else if (snapEnabled && gridSpacingMm > 0) {
+        const isDiag = Math.abs(ux) > 0.25 && Math.abs(uy) > 0.25;
+        const step = isDiag ? gridSpacingMm * Math.SQRT2 : gridSpacingMm;
+        snappedAlong = Math.round(rawAlong / step) * step;
+      }
+
+      return {
+        x: clamp(ax + ox + ux * snappedAlong, 0, width),
+        y: clamp(ay + oy + uy * snappedAlong, 0, height),
+      };
+    }
+
+    // Mode Grid Ketat (default): arah 0/45/90 derajat dan ujung persis di sudut kotak/grid
+    // tanpa pernah tertarik ke ujung pita kuas yang tergeser!
+    const nonBrushObjects = objects.filter((o) => o.type !== "brush");
+    const magneticTol = snapEnabled ? Math.max(4.5, gridSpacingMm * 0.45) : 4.2;
+    const smartEnd = findSmartSnapPoint(rawEnd, nonBrushObjects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
+    if (smartEnd) {
+      // Pastikan tetap lurus 0°/45°/90° jika smartEnd selaras dengan salah satu sumbu dari start
+      const sdx = smartEnd.x - start.x;
+      const sdy = smartEnd.y - start.y;
+      if (Math.abs(sdx) < 0.05 || Math.abs(sdy) < 0.05 || Math.abs(Math.abs(sdx) - Math.abs(sdy)) < 0.15) {
+        return smartEnd;
+      }
+    }
+    if (!snapEnabled) {
+      return { x: clamp(rawEnd.x, 0, width), y: clamp(rawEnd.y, 0, height) };
+    }
+    const dx = rawEnd.x - start.x;
+    const dy = rawEnd.y - start.y;
+    if (Math.hypot(dx, dy) < 0.1) return start;
+    const angle = Math.atan2(dy, dx);
+    const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+    const dirX = Math.round(Math.cos(snappedAngle));
+    const dirY = Math.round(Math.sin(snappedAngle));
+    const diagonal = dirX !== 0 && dirY !== 0;
+    const stepLength = diagonal ? gridSpacingMm * Math.SQRT2 : gridSpacingMm;
+    const projection = dx * Math.cos(snappedAngle) + dy * Math.sin(snappedAngle);
+    let maxSteps = Infinity;
+    if (dirX > 0) maxSteps = Math.min(maxSteps, Math.floor((width - start.x) / gridSpacingMm));
+    else if (dirX < 0) maxSteps = Math.min(maxSteps, Math.floor(start.x / gridSpacingMm));
+    if (dirY > 0) maxSteps = Math.min(maxSteps, Math.floor((height - start.y) / gridSpacingMm));
+    else if (dirY < 0) maxSteps = Math.min(maxSteps, Math.floor(start.y / gridSpacingMm));
+    const steps = clamp(Math.round(projection / stepLength), 0, maxSteps);
+    return {
+      x: start.x + dirX * gridSpacingMm * steps,
+      y: start.y + dirY * gridSpacingMm * steps,
+    };
+  }
   const [fxLightDir, setFxLightDir] = useState<string>("se");
   const [fxShadingMode, setFxShadingMode] = useState<AutoShadingMode>("bevel-gradient");
   const [fxShadingIntensity, setFxShadingIntensity] = useState<number>(0.65);
@@ -2602,8 +2811,14 @@ export default function Workspace({ document, onBack }: Props) {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
-      const start = getUnclampedCoordinate(event);
-      setBrushPoints([start]);
+      if (brushStraightLine) {
+        const start = snapStraightBrushStart(getRawCoordinate(event), brushSize);
+        setBrushPoints([start, start]);
+        setDrawCrosshair(start);
+      } else {
+        const start = getUnclampedCoordinate(event);
+        setBrushPoints([start]);
+      }
       return;
     }
 
@@ -2756,6 +2971,12 @@ export default function Workspace({ document, onBack }: Props) {
     const position = getRawCoordinate(event);
 
     if (activeTool === "brush" && brushPoints.length > 0) {
+      if (brushStraightLine) {
+        const endPt = getStraightBrushEnd(brushPoints[0], position);
+        setBrushPoints([brushPoints[0], endPt]);
+        setDrawCrosshair(endPt);
+        return;
+      }
       const freePos = getUnclampedCoordinate(event);
       const last = brushPoints[brushPoints.length - 1];
       if (Math.hypot(freePos.x - last.x, freePos.y - last.y) >= 0.6) {
@@ -2919,14 +3140,27 @@ export default function Workspace({ document, onBack }: Props) {
     }
 
     if (activeTool === "brush" && brushPoints.length > 0) {
-      const end = getUnclampedCoordinate(event);
-      const pts =
-        Math.hypot(
-          end.x - brushPoints[brushPoints.length - 1].x,
-          end.y - brushPoints[brushPoints.length - 1].y,
-        ) >= 0.3
-          ? [...brushPoints, end]
-          : brushPoints;
+      let pts: Coordinate[];
+      if (brushStraightLine) {
+        const start = brushPoints[0];
+        const end = getStraightBrushEnd(start, getRawCoordinate(event));
+        brushEdgeSnapRef.current = null;
+        setDrawCrosshair(null);
+        if (Math.hypot(end.x - start.x, end.y - start.y) < 0.5) {
+          setBrushPoints([]);
+          return;
+        }
+        pts = [start, end];
+      } else {
+        const end = getUnclampedCoordinate(event);
+        pts =
+          Math.hypot(
+            end.x - brushPoints[brushPoints.length - 1].x,
+            end.y - brushPoints[brushPoints.length - 1].y,
+          ) >= 0.3
+            ? [...brushPoints, end]
+            : brushPoints;
+      }
 
       let targetLayerId = activeLayerId;
       let nextLayersForStroke = layers;
@@ -2961,6 +3195,7 @@ export default function Workspace({ document, onBack }: Props) {
         points: pts,
         stroke: effectiveStrokeColor,
         strokeWidth: brushSize,
+        lineCap: brushStraightLine ? "butt" : "round",
         blur: isInvertBrush ? 0 : effectiveBlur,
         texture: brushTexture,
         textureIntensity: brushTextureIntensity,
@@ -2975,10 +3210,33 @@ export default function Workspace({ document, onBack }: Props) {
             ? "normal"
             : brushBlendMode,
       };
-      const mirroredStrokes = expandObjectWithMirror(strokeObj, mirrorMode, width, height, generateUuid);
+      const createdBaseStrokes: DocumentObject[] = [strokeObj];
+      if (brushStraightLine && brushDualStripe && pts.length === 2) {
+        const dualOff = computeDualStripeOffset(pts[0], pts[1], brushSize, brushDualSide);
+        if (dualOff) {
+          const secondStrokeColor = isInvertBrush
+            ? computeInvertBlendColor(brushSecondColor, canvasBackground)
+            : brushSecondColor;
+          createdBaseStrokes.push({
+            ...strokeObj,
+            id: generateUuid(),
+            points: [
+              { x: clamp(pts[0].x + dualOff.x, 0, width), y: clamp(pts[0].y + dualOff.y, 0, height) },
+              { x: clamp(pts[1].x + dualOff.x, 0, width), y: clamp(pts[1].y + dualOff.y, 0, height) },
+            ],
+            stroke: secondStrokeColor,
+          });
+        }
+      }
+      const mirroredStrokes = createdBaseStrokes.flatMap((baseObj) =>
+        expandObjectWithMirror(baseObj, mirrorMode, width, height, generateUuid),
+      );
       const nextObjectsForStroke = [...objects, ...mirroredStrokes];
-      const strokeLabel =
-        brushLightingPreset === "highlight"
+      const strokeLabel = brushStraightLine
+        ? brushDualStripe
+          ? "Pita Kuas 2 Warna"
+          : "Garis Kuas Lurus"
+        : brushLightingPreset === "highlight"
           ? "Sorot Cahaya 3D"
           : brushLightingPreset === "rim"
             ? "Rim Light Tepi"
@@ -2987,9 +3245,10 @@ export default function Workspace({ document, onBack }: Props) {
               : brushTexture !== "smooth"
                 ? `Kuas ${brushTexture}`
                 : "Goresan kuas";
+      const mirrorFactor = Math.round(mirroredStrokes.length / createdBaseStrokes.length);
       const fullLabel =
-        mirroredStrokes.length > 1
-          ? `${strokeLabel} (${mirroredStrokes.length}× Mirror)`
+        mirrorFactor > 1
+          ? `${strokeLabel} (${mirrorFactor}× Mirror)`
           : `${strokeLabel} dibuat`;
 
       // Jangan membajak activeLayerId pengguna agar tool Fill/Garis tetap di layer kerja utamanya
@@ -3483,7 +3742,7 @@ export default function Workspace({ document, onBack }: Props) {
   function handleToolChange(tool: Tool) {
     cancelInteraction();
     if (tool === activeTool) {
-      if (tool === "brush" || tool === "point" || tool === "eraser") {
+      if (tool === "brush" || tool === "point" || tool === "eraser" || tool === "line" || tool === "rectangle" || tool === "circle" || tool === "arc" || tool === "polygon") {
         setActiveRightDrawer((prev) => (prev === "brush" ? null : "brush"));
       }
       return;
@@ -5695,6 +5954,7 @@ export default function Workspace({ document, onBack }: Props) {
                       }
                     }
 
+                    const brushCap = object.lineCap ?? "round";
                     const brushSpec = getBrushFilterSpec(
                       object.texture,
                       object.blur,
@@ -5709,7 +5969,7 @@ export default function Workspace({ document, onBack }: Props) {
                             fill="none"
                             stroke="#8bbd45"
                             strokeWidth={object.strokeWidth + 1.8}
-                            strokeLinecap="round"
+                            strokeLinecap={brushCap}
                             strokeLinejoin="round"
                             opacity={0.55}
                           />
@@ -5719,7 +5979,7 @@ export default function Workspace({ document, onBack }: Props) {
                           fill="none"
                           stroke={strokeCol}
                           strokeWidth={object.strokeWidth}
-                          strokeLinecap="round"
+                          strokeLinecap={brushCap}
                           strokeLinejoin="round"
                           filter={filterUrl}
                           opacity={baseOpacity}
@@ -6006,7 +6266,7 @@ export default function Workspace({ document, onBack }: Props) {
                           fill="none"
                           stroke={invStroke}
                           strokeWidth={brushSize}
-                          strokeLinecap="round"
+                          strokeLinecap={brushStraightLine ? "butt" : "round"}
                           strokeLinejoin="round"
                           opacity={1}
                         />
@@ -6046,6 +6306,16 @@ export default function Workspace({ document, onBack }: Props) {
                       </g>
                     );
                   }
+                  const dualPreviewOff =
+                    brushStraightLine && brushDualStripe && brushPoints.length === 2
+                      ? computeDualStripeOffset(brushPoints[0], brushPoints[1], brushSize, brushDualSide)
+                      : null;
+                  const dualPreviewPts = dualPreviewOff
+                    ? [
+                        { x: brushPoints[0].x + dualPreviewOff.x, y: brushPoints[0].y + dualPreviewOff.y },
+                        { x: brushPoints[1].x + dualPreviewOff.x, y: brushPoints[1].y + dualPreviewOff.y },
+                      ]
+                    : null;
                   return (
                     <g pointerEvents="none" style={previewBlend}>
                       <path
@@ -6053,11 +6323,23 @@ export default function Workspace({ document, onBack }: Props) {
                         fill="none"
                         stroke={brushColor}
                         strokeWidth={brushSize}
-                        strokeLinecap="round"
+                        strokeLinecap={brushStraightLine ? "butt" : "round"}
                         strokeLinejoin="round"
                         filter={liveBrushFilterSpec ? `url(#${liveBrushFilterSpec.id})` : undefined}
                         opacity={brushOpacity}
                       />
+                      {dualPreviewPts && (
+                        <path
+                          d={getSmoothBrushPath(dualPreviewPts)}
+                          fill="none"
+                          stroke={brushSecondColor}
+                          strokeWidth={brushSize}
+                          strokeLinecap="butt"
+                          strokeLinejoin="round"
+                          filter={liveBrushFilterSpec ? `url(#${liveBrushFilterSpec.id})` : undefined}
+                          opacity={brushOpacity}
+                        />
+                      )}
                     </g>
                   );
                 })()}
@@ -6331,9 +6613,20 @@ export default function Workspace({ document, onBack }: Props) {
                 : activeTool === "hand"
                   ? "Geser kanvas bebas · cubit 2 jari untuk zoom stabil"
                   : activeTool === "arc"
-                    ? "Ketuk awal → lengkung → akhir (menempel ujung garis)"
+                    ? pick(
+                        `Lengkung · Tebal ${activeStrokeWidth.toFixed(1)} mm · ketuk 2× untuk ubah`,
+                        `Arc · Stroke ${activeStrokeWidth.toFixed(1)} mm · double-tap to adjust`,
+                      )
                     : activeTool === "line"
-                      ? "Tarik garis lurus / diagonal 45° (otomatis menempel titik)"
+                      ? pick(
+                          `Garis · Tebal ${activeStrokeWidth.toFixed(1)} mm · ketuk 2× untuk ubah`,
+                          `Line · Stroke ${activeStrokeWidth.toFixed(1)} mm · double-tap to adjust`,
+                        )
+                      : activeTool === "rectangle" || activeTool === "circle" || activeTool === "polygon"
+                        ? pick(
+                            `${activeTool === "rectangle" ? "Kotak" : activeTool === "circle" ? "Lingkaran" : "Poligon"} · Tebal ${activeStrokeWidth.toFixed(1)} mm · ketuk 2× untuk ubah`,
+                            `${activeTool === "rectangle" ? "Rectangle" : activeTool === "circle" ? "Circle" : "Polygon"} · Stroke ${activeStrokeWidth.toFixed(1)} mm · double-tap to adjust`,
+                          )
                       : activeTool === "eraser"
                         ? fillNotice ??
                           (eraserMode === "manual"
@@ -6363,7 +6656,7 @@ export default function Workspace({ document, onBack }: Props) {
               { id: "layout", label: "Layout", icon: LayoutGrid },
               { id: "grid", label: "Grid", icon: Grid3X3 },
               { id: "palette", label: pick("Palet", "Palette"), icon: Palette },
-              { id: "brush", label: activeTool === "eraser" ? pick("Hapus", "Eraser") : activeTool === "point" ? pick("Titik", "Point") : pick("Kuas", "Brush"), icon: Paintbrush },
+              { id: "brush", label: activeTool === "eraser" ? pick("Hapus", "Eraser") : activeTool === "point" ? pick("Titik", "Point") : (activeTool === "line" || activeTool === "rectangle" || activeTool === "circle" || activeTool === "arc" || activeTool === "polygon") ? pick("Tebal", "Stroke") : pick("Kuas", "Brush"), icon: Paintbrush },
               { id: "effects", label: pick("Efek", "Effects"), icon: Sparkles },
               { id: "layers", label: "Layers", icon: LayersIcon },
               { id: "inspector", label: pick("Objek", "Object"), icon: SlidersHorizontal },
@@ -6645,10 +6938,27 @@ export default function Workspace({ document, onBack }: Props) {
                 <div className="ws-layout-segmented ws-tool-context-tabs">
                   <button
                     type="button"
-                    className={activeTool !== "point" && activeTool !== "eraser" ? "active" : ""}
+                    className={activeTool === "brush" ? "active" : ""}
                     onClick={() => setActiveTool("brush")}
                   >
                     {pick("Kuas", "Brush")}
+                  </button>
+                  <button
+                    type="button"
+                    className={activeTool === "line" || activeTool === "rectangle" || activeTool === "circle" || activeTool === "arc" || activeTool === "polygon" ? "active" : ""}
+                    onClick={() => {
+                      if (
+                        activeTool !== "line" &&
+                        activeTool !== "rectangle" &&
+                        activeTool !== "circle" &&
+                        activeTool !== "arc" &&
+                        activeTool !== "polygon"
+                      ) {
+                        setActiveTool("line");
+                      }
+                    }}
+                  >
+                    {pick("Tebal", "Stroke")}
                   </button>
                   <button
                     type="button"
@@ -6666,7 +6976,64 @@ export default function Workspace({ document, onBack }: Props) {
                   </button>
                 </div>
 
-                {activeTool === "eraser" ? (
+                {activeTool === "line" || activeTool === "rectangle" || activeTool === "circle" || activeTool === "arc" || activeTool === "polygon" ? (
+                <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>{pick("Ketebalan Garis & Bentuk", "Line & Shape Thickness")}</span>
+                    <strong>{displayedStrokeWidth.toFixed(1)} mm</strong>
+                  </div>
+                  <div
+                    style={{
+                      height: 30,
+                      borderRadius: 8,
+                      background: "rgba(255,255,255,0.94)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: "0 14px",
+                      margin: "6px 0 10px",
+                      border: "1px solid rgba(0,0,0,0.08)",
+                    }}
+                    aria-hidden="true"
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        height: `${Math.min(20, Math.max(1, displayedStrokeWidth * 1.4))}px`,
+                        borderRadius: 999,
+                        background: activeStroke === "none" ? "#111827" : activeStroke,
+                      }}
+                    />
+                  </div>
+                  <div className="ws-brush-mode-grid" style={{ marginBottom: 10 }}>
+                    {[0.3, 0.7, 1.5, 3, 6, 10].map((presetW) => (
+                      <button
+                        key={presetW}
+                        type="button"
+                        className={`ws-brush-pill ${Math.abs(displayedStrokeWidth - presetW) < 0.05 ? "active" : ""}`}
+                        onClick={() => applyStrokeWidthValue(presetW)}
+                      >
+                        {presetW} mm
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="range"
+                    className="ws-autogrid-slider"
+                    min={0.2}
+                    max={20}
+                    step={0.1}
+                    value={Math.min(20, Math.max(0.2, displayedStrokeWidth))}
+                    onChange={(e) => applyStrokeWidthValue(Number(e.currentTarget.value))}
+                  />
+                  <span className="ws-layout-label" style={{ opacity: 0.8, fontWeight: 400, marginTop: 6 }}>
+                    {pick(
+                      "Berlaku untuk Garis, Kotak, Lingkaran, Lengkung, Poligon, serta objek yang sedang dipilih.",
+                      "Applies to Line, Rectangle, Circle, Arc, Polygon, and currently selected shapes.",
+                    )}
+                  </span>
+                </div>
+                ) : activeTool === "eraser" ? (
                 <div className="ws-layout-group">
                   <span className="ws-layout-label">{pick("Mode Penghapus", "Eraser Mode")}</span>
                   <div className="ws-layout-segmented">
@@ -6757,6 +7124,125 @@ export default function Workspace({ document, onBack }: Props) {
                 </div>
                 ) : activeTool !== "point" ? (
                 <>
+                <div className="ws-layout-group">
+                  <span className="ws-layout-label">{pick("Bentuk Goresan Kuas", "Brush Stroke Path")}</span>
+                  <div className="ws-lighting-layer-actions">
+                    <button
+                      type="button"
+                      className={`ws-brush-pill ${!brushStraightLine ? "active" : ""}`}
+                      onClick={() => toggleBrushStraightLine(false)}
+                    >
+                      {pick("Bebas (Freehand)", "Freehand")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`ws-brush-pill ${brushStraightLine ? "active" : ""}`}
+                      onClick={() => toggleBrushStraightLine(true)}
+                    >
+                      {pick("Garis Lurus (Snap)", "Straight Line (Snap)")}
+                    </button>
+                  </div>
+                  {brushStraightLine && (
+                    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+                      <div className="ws-lighting-layer-actions">
+                        <button
+                          type="button"
+                          className={`ws-brush-pill ${!brushDualStripe ? "active" : ""}`}
+                          onClick={() => setBrushDualStripe(false)}
+                        >
+                          {pick("1 Warna", "Single Color")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`ws-brush-pill ${brushDualStripe ? "active" : ""}`}
+                          onClick={() => setBrushDualStripe(true)}
+                        >
+                          {pick("2 Warna (Pita)", "2-Color Ribbon")}
+                        </button>
+                      </div>
+
+                      {brushDualStripe && (
+                        <div className="ws-invert-preview-box" style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 8 }}>
+                          <div className="ws-autogrid-header">
+                            <span>{pick("Warna Pita ke-2", "2nd Ribbon Color")}</span>
+                            <label className="ws-palette-custom-picker">
+                              <input
+                                type="color"
+                                value={brushSecondColor}
+                                onChange={(e) => {
+                                  setBrushSecondColor(e.currentTarget.value);
+                                  recordRecentColor(e.currentTarget.value);
+                                }}
+                              />
+                              <span>{brushSecondColor.toUpperCase()}</span>
+                            </label>
+                          </div>
+                          <div style={{ display: "flex", flexDirection: "column", borderRadius: 4, overflow: "hidden", border: "1px solid rgba(255,255,255,0.14)" }}>
+                            <div style={{ height: 8, background: brushDualSide === 1 ? brushColor : brushSecondColor }} />
+                            <div style={{ height: 8, background: brushDualSide === 1 ? brushSecondColor : brushColor }} />
+                          </div>
+                          <div className="ws-shadow-presets">
+                            {["#facc15", "#ef4444", "#22c55e", "#38bdf8", "#f97316", "#ffffff", "#000000"].map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                className={`ws-shadow-dot ${brushSecondColor.toLowerCase() === hex ? "active" : ""}`}
+                                style={{ background: hex }}
+                                title={hex}
+                                onClick={() => {
+                                  setBrushSecondColor(hex);
+                                  recordRecentColor(hex);
+                                }}
+                              />
+                            ))}
+                          </div>
+                          <div className="ws-lighting-layer-actions">
+                            <button
+                              type="button"
+                              className="ws-brush-pill"
+                              onClick={() => setBrushDualSide((s) => (s === 1 ? -1 : 1))}
+                            >
+                              {pick("⇄ Balik Sisi", "⇄ Flip Side")}
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-brush-pill"
+                              onClick={() => {
+                                const c1 = brushColor;
+                                setBrushColor(brushSecondColor);
+                                setBrushSecondColor(c1);
+                              }}
+                            >
+                              {pick("⇅ Tukar Warna", "⇅ Swap Colors")}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <label className="ws-property ws-property-toggle" style={{ marginTop: 2 }}>
+                        <span>{pick("Tempel Sisi Garis (Edge-to-Edge)", "Edge-to-Edge Snap")}</span>
+                        <input
+                          type="checkbox"
+                          checked={brushEdgeSnapEnabled}
+                          onChange={(e) => setBrushEdgeSnapEnabled(e.currentTarget.checked)}
+                        />
+                      </label>
+
+                      <span className="ws-layout-label" style={{ opacity: 0.8, fontWeight: 400, lineHeight: 1.35 }}>
+                        {brushEdgeSnapEnabled
+                          ? pick(
+                              "Aktif: menyentuh samping badan garis kuas lain akan menempel rapat (0 celah) dengan ujung sejajar.",
+                              "On: starting beside an existing straight brush snaps flush (0 gap) with aligned ends.",
+                            )
+                          : pick(
+                              "Kunci ketat ke sudut grid/kotak (bebas over/kurang). Nyalakan Tempel Sisi Garis hanya saat ingin mendempetkan garis manual.",
+                              "Locked strictly to grid/cell corners (zero overshoot). Enable Edge-to-Edge Snap only when stacking lines manually.",
+                            )}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
                 <div className="ws-layout-group">
                   <span className="ws-layout-label">{pick("Mode Kuas & Pencahayaan", "Brush & Lighting Mode")}</span>
                   <div className="ws-brush-mode-grid">
@@ -6908,7 +7394,7 @@ export default function Workspace({ document, onBack }: Props) {
                     </label>
                   </div>
                   <div className="ws-shadow-presets">
-                    {["#000000", "#1a1a1a", "#0f172a", "#fff7cc", "#fef08a", "#38bdf8", "#ffffff"].map((hex) => (
+                    {["#000000", "#ef4444", "#facc15", "#22c55e", "#38bdf8", "#1a1a1a", "#ffffff"].map((hex) => (
                       <button
                         key={hex}
                         type="button"
@@ -6932,7 +7418,7 @@ export default function Workspace({ document, onBack }: Props) {
                   <input
                     type="range"
                     className="ws-autogrid-slider"
-                    min={1}
+                    min={0.5}
                     max={20}
                     step={0.5}
                     value={brushSize}

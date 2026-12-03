@@ -180,10 +180,11 @@ function renderBrushSvg(
     }
   }
 
-  // 4. Smooth standard / curved line
+  // 4. Smooth standard / curved or straight snapped line
+  const lineCap = obj.lineCap ?? "round";
   const filterSpec = getBrushFilterSpec(obj.texture, obj.blur, obj.textureIntensity);
   const filterAttr = filterSpec ? ` filter="url(#${filterSpec.id})"` : "";
-  return `${indent}<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${filterAttr}${opacityAttr}${blendAttr}${transform} />`;
+  return `${indent}<path d="${d}" fill="none" stroke="${escapeXml(stroke)}" stroke-width="${obj.strokeWidth}" stroke-linecap="${lineCap}" stroke-linejoin="round"${filterAttr}${opacityAttr}${blendAttr}${transform} />`;
 }
 
 function renderObjectSvg(obj: DocumentObject, indent = "  "): string | null {
