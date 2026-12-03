@@ -881,8 +881,8 @@ export default function Workspace({ document, onBack }: Props) {
   const [radialSpokes, setRadialSpokes] = useState<number>(16);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
   const [floatingPaletteOpen, setFloatingPaletteOpen] = useState<boolean>(false);
-  const [paperTexture, setPaperTexture] = useState<"none" | "sketch" | "watercolor" | "linen">("none");
-  const [paperTextureOpacity, setPaperTextureOpacity] = useState<number>(0.22);
+  const [paperTexture, setPaperTexture] = useState<"none" | "sketch" | "watercolor" | "linen">(document.settings.paperTexture ?? "none");
+  const [paperTextureOpacity, setPaperTextureOpacity] = useState<number>(document.settings.paperTextureOpacity ?? 0.22);
   const [drawCrosshair, setDrawCrosshair] = useState<Coordinate | null>(null);
   const [pointShape, setPointShape] = useState<PointShape>("star4");
   const [pointSize, setPointSize] = useState<number>(2.5);
@@ -990,6 +990,8 @@ export default function Workspace({ document, onBack }: Props) {
       gridSpacing,
       gridUnit,
       snapEnabled,
+      paperTexture,
+      paperTextureOpacity,
     },
     objects,
     layers,

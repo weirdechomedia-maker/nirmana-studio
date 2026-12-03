@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Plus,
@@ -22,10 +22,31 @@ import {
   LogIn,
   Globe,
 } from "lucide-react";
-import NewDocument from "./pages/NewDocument";
-import Workspace from "./pages/Workspace";
-import LearnNirmana from "./pages/LearnNirmana";
-import InspirationGallery from "./pages/InspirationGallery";
+const loadNewDocument = () => import("./pages/NewDocument");
+const loadWorkspace = () => import("./pages/Workspace");
+const loadLearnNirmana = () => import("./pages/LearnNirmana");
+const loadInspirationGallery = () => import("./pages/InspirationGallery");
+
+const NewDocument = lazy(loadNewDocument);
+const Workspace = lazy(loadWorkspace);
+const LearnNirmana = lazy(loadLearnNirmana);
+const InspirationGallery = lazy(loadInspirationGallery);
+
+let workspacePrefetched = false;
+let newDocPrefetched = false;
+function prefetchWorkspaceChunk() {
+  if (!workspacePrefetched) {
+    workspacePrefetched = true;
+    void loadWorkspace();
+  }
+}
+function prefetchNewDocumentChunk() {
+  if (!newDocPrefetched) {
+    newDocPrefetched = true;
+    void loadNewDocument();
+  }
+  prefetchWorkspaceChunk();
+}
 import type { NirmanaDocument, Orientation, PaperSize } from "./types/document";
 import {
   getAllDocuments,
@@ -324,9 +345,9 @@ function App() {
     setPage("workspace");
   }
 
-  function handleExportProject(doc: NirmanaDocument) {
+  async function handleExportProject(doc: NirmanaDocument) {
     try {
-      const bytes = createNirmanaFile(doc);
+      const bytes = await createNirmanaFile(doc);
       const buffer = bytes.buffer.slice(
         bytes.byteOffset,
         bytes.byteOffset + bytes.byteLength
@@ -356,7 +377,7 @@ function App() {
 
     try {
       const buffer = await file.arrayBuffer();
-      const imported = readNirmanaFile(buffer);
+      const imported = await readNirmanaFile(buffer);
 
       const existing = await getDocument(imported.id);
 
@@ -868,12 +889,40 @@ function App() {
     </div>
   ) : null;
 
+  const splashFallback = (
+    <div className="ns-splash" aria-label="Loading Nirmana Studio">
+      <div className="ns-splash-mark" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <rect x="2" y="2" width="11" height="11" rx="2.5" fill="#f3f4f6" />
+          <rect x="15" y="2" width="11" height="11" rx="2.5" stroke="#38bdf8" strokeWidth="2" />
+          <rect x="2" y="15" width="11" height="11" rx="2.5" stroke="#a78bfa" strokeWidth="2" />
+          <rect x="15" y="15" width="11" height="11" rx="2.5" fill="#f3f4f6" fillOpacity="0.88" />
+        </svg>
+      </div>
+      <div className="ns-splash-title">Nirmana Studio</div>
+      <div className="ns-splash-sub">Vector &amp; Op-Art Engine</div>
+      <div className="ns-splash-bar" />
+    </div>
+  );
+
   if (page === "new-document") {
-    return <NewDocument defaultName={formatNirmanaTimestampName()} onBack={() => setPage(newDocumentBackPage)} onCreate={handleCreate} />;
+    return (
+      <Suspense fallback={splashFallback}>
+        <NewDocument
+          defaultName={formatNirmanaTimestampName()}
+          onBack={() => setPage(newDocumentBackPage)}
+          onCreate={handleCreate}
+        />
+      </Suspense>
+    );
   }
 
   if (page === "workspace" && document) {
-    return <Workspace document={document} onBack={() => setPage(returnPage)} />;
+    return (
+      <Suspense fallback={splashFallback}>
+        <Workspace document={document} onBack={() => setPage(returnPage)} />
+      </Suspense>
+    );
   }
 
 
@@ -942,7 +991,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.4</div>
+            <div className="version">NIRMANA STUDIO · v45.0</div>
           </div>
         </aside>
 
@@ -1033,7 +1082,7 @@ function App() {
                             className="project-export"
                             title="Export proyek"
                             aria-label={`Export ${project.settings.name}`}
-                            onClick={() => handleExportProject(project)}
+                            onClick={() => void handleExportProject(project)}
                           >
                             <Download size={16} />
                           </button>
@@ -1139,7 +1188,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.4</div>
+            <div className="version">NIRMANA STUDIO · v45.0</div>
           </div>
         </aside>
 
@@ -1154,20 +1203,22 @@ function App() {
             </div>
           </header>
 
-          {page === "learn" ? (
-            <LearnNirmana
-              onStartPractice={(title) =>
-                void handleQuickStart("A4", "portrait", title)
-              }
-            />
-          ) : (
-            <InspirationGallery
-              projects={projects}
-              onUseIdea={(paper, orientation, title) =>
-                void handleQuickStart(paper, orientation, title)
-              }
-            />
-          )}
+          <Suspense fallback={splashFallback}>
+            {page === "learn" ? (
+              <LearnNirmana
+                onStartPractice={(title) =>
+                  void handleQuickStart("A4", "portrait", title)
+                }
+              />
+            ) : (
+              <InspirationGallery
+                projects={projects}
+                onUseIdea={(paper, orientation, title) =>
+                  void handleQuickStart(paper, orientation, title)
+                }
+              />
+            )}
+          </Suspense>
         </section>
         {studioModal}
       </main>
@@ -1240,7 +1291,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v44.4</div>
+            <div className="version">NIRMANA STUDIO · v45.0</div>
           </div>
       </aside>
 
@@ -1277,7 +1328,7 @@ function App() {
                 )}
               </p>
               <div className="pro-hero-actions">
-                <button className="primary-button pro-cta-primary" onClick={() => startNewDocument("home")}>
+                <button className="primary-button pro-cta-primary" onMouseEnter={prefetchNewDocumentChunk} onTouchStart={prefetchNewDocumentChunk} onClick={() => startNewDocument("home")}>
                   <Plus size={18} aria-hidden="true" /> <span>{pick("Kanvas Baru", "New Canvas")}</span> <ArrowUpRight size={16} className="pro-cta-arrow" aria-hidden="true" />
                 </button>
                 <button className="pro-cta-secondary" onClick={() => setPage("projects")}>
@@ -1360,6 +1411,8 @@ function App() {
             <button
               type="button"
               className="pro-qs-card"
+              onMouseEnter={prefetchWorkspaceChunk}
+              onTouchStart={prefetchWorkspaceChunk}
               onClick={() => void handleQuickStart("A4", "portrait", "Nirmana A4 Portrait")}
             >
               <div className="pro-qs-thumb is-portrait" />
@@ -1373,6 +1426,8 @@ function App() {
             <button
               type="button"
               className="pro-qs-card"
+              onMouseEnter={prefetchWorkspaceChunk}
+              onTouchStart={prefetchWorkspaceChunk}
               onClick={() => void handleQuickStart("A4", "landscape", "Nirmana A4 Landscape")}
             >
               <div className="pro-qs-thumb is-landscape" />
@@ -1386,6 +1441,8 @@ function App() {
             <button
               type="button"
               className="pro-qs-card"
+              onMouseEnter={prefetchWorkspaceChunk}
+              onTouchStart={prefetchWorkspaceChunk}
               onClick={() => void handleQuickStart("A3", "portrait", "Nirmana A3 Studio")}
             >
               <div className="pro-qs-thumb is-a3" />
@@ -1399,6 +1456,8 @@ function App() {
             <button
               type="button"
               className="pro-qs-card is-accent"
+              onMouseEnter={prefetchNewDocumentChunk}
+              onTouchStart={prefetchNewDocumentChunk}
               onClick={() => startNewDocument("home")}
             >
               <div className="pro-qs-thumb is-custom"><Plus size={18} /></div>
@@ -1427,6 +1486,8 @@ function App() {
                   <article
                     className="pro-recent-card"
                     key={project.id}
+                    onMouseEnter={prefetchWorkspaceChunk}
+                    onTouchStart={prefetchWorkspaceChunk}
                     onClick={() => handleOpenProject(project)}
                     role="button"
                     tabIndex={0}

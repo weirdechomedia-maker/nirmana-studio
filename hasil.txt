@@ -1,0 +1,76 @@
+=== VITE CONFIG ===
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [react()],
+})
+=== PACKAGE.JSON ===
+{
+  "name": "nirmana-studio",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "lucide-react": "^1.72.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "eslint": "^10.14.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.72.1",
+    "vite": "^8.3.6"
+  }
+}
+=== INDEX.HTML ===
+8:      name="description"
+15:    <link rel="canonical" href="https://nirmana.aispora.my.id/" />
+18:      property="og:description"
+24:    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+25:    <link rel="apple-touch-icon" href="/favicon.svg" />
+27:    <script type="application/ld+json">
+42:        "description": "Aplikasi web desain dan pembelajaran Nirmana Dwimatra & Op-Art dengan Auto Grid, Palet 11 Turunan Warna, Live Mirror, Shadow 3D, dan Export PNG/SVG."
+44:    </script>
+51:        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+60:      .ns-splash-title { font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+61:      .ns-splash-sub { font-size: 12px; color: rgba(243,244,246,0.58); margin-top: -8px; }
+93:    <noscript>
+94:<main style="max-width:760px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;color:#e5e7eb;background:#141518;">
+116:    </noscript>
+117:    <script type="module" src="/src/main.tsx"></script>
+
+> nirmana-studio@0.0.0 build
+> tsc -b && vite build
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 2120 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   5.53 kB │ gzip:   2.10 kB
+dist/assets/index-CfhmsAIq.css   79.07 kB │ gzip:  15.32 kB
+dist/assets/index-Bxd5UmiI.js   608.65 kB │ gzip: 181.42 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 4.53s

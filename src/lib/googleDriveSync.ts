@@ -1,5 +1,4 @@
 import type { NirmanaDocument } from "../types/document";
-import { getSafeFilename, renderDocumentToPngBlob } from "./exportArtwork";
 
 export interface GoogleUserProfile {
   name: string;
@@ -367,6 +366,7 @@ async function uploadProjectPngToDrive(
   folderId: string,
   doc: NirmanaDocument,
 ): Promise<boolean> {
+  const { getSafeFilename, renderDocumentToPngBlob } = await import("./exportArtwork");
   const pngBlob = await renderDocumentToPngBlob(doc, 140, 1400);
   const filename = `${getSafeFilename(doc.settings.name || "untitled-nirmana")}.png`;
   const existingId = await findProjectPngFileId(

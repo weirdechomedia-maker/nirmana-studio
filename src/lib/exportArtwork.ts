@@ -270,6 +270,8 @@ function renderObjectSvg(obj: DocumentObject, indent = "  "): string | null {
 export function buildCleanSvgString(doc: NirmanaDocument): string {
   const { width, height, background } = doc.settings;
   const bg = background || "#ffffff";
+  const paperTexture = doc.settings.paperTexture ?? "none";
+  const paperTextureOpacity = Math.max(0, Math.min(1, doc.settings.paperTextureOpacity ?? 0.22));
 
   const visibleLayers = [...doc.layers]
     .filter((l) => l.visible)
@@ -288,7 +290,8 @@ export function buildCleanSvgString(doc: NirmanaDocument): string {
   if (
     uniqueBrushFilters.length > 0 ||
     uniqueAirbrushGradients.length > 0 ||
-    uniqueGradients.length > 0
+    uniqueGradients.length > 0 ||
+    paperTexture !== "none"
   ) {
     defsLines.push("  <defs>");
     for (const spec of uniqueBrushFilters) {
@@ -299,6 +302,19 @@ export function buildCleanSvgString(doc: NirmanaDocument): string {
     }
     for (const { gradient } of uniqueGradients) {
       defsLines.push(`    ${buildGradientSvgMarkup(gradient)}`);
+    }
+    if (paperTexture === "sketch") {
+      defsLines.push(
+        `    <filter id="nirmana-tex-sketch" x="0%" y="0%" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" stitchTiles="stitch" result="noise" /><feColorMatrix type="saturate" values="0" in="noise" result="gray" /><feComponentTransfer in="gray"><feFuncR type="linear" slope="0.45" intercept="0.55" /><feFuncG type="linear" slope="0.45" intercept="0.55" /><feFuncB type="linear" slope="0.45" intercept="0.55" /></feComponentTransfer></filter>`,
+      );
+    } else if (paperTexture === "watercolor") {
+      defsLines.push(
+        `    <filter id="nirmana-tex-watercolor" x="0%" y="0%" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="5" seed="7" stitchTiles="stitch" result="noise" /><feDiffuseLighting in="noise" lightingColor="#f7f4eb" surfaceScale="2.2"><feDistantLight azimuth="45" elevation="58" /></feDiffuseLighting></filter>`,
+      );
+    } else if (paperTexture === "linen") {
+      defsLines.push(
+        `    <pattern id="nirmana-tex-linen" width="3" height="3" patternUnits="userSpaceOnUse"><rect width="3" height="3" fill="#f8f6f0" /><path d="M 0 0.75 H 3 M 0 2.25 H 3" stroke="#d6cfc2" stroke-width="0.35" opacity="0.7" /><path d="M 0.75 0 V 3 M 2.25 0 V 3" stroke="#cbc3b4" stroke-width="0.35" opacity="0.65" /></pattern>`,
+      );
     }
     defsLines.push("  </defs>");
   }
@@ -327,6 +343,19 @@ export function buildCleanSvgString(doc: NirmanaDocument): string {
       if (rendered) parts.push(rendered);
     }
     parts.push("  </g>");
+  }
+
+  if (paperTexture !== "none") {
+    const texFill = paperTexture === "linen" ? "url(#nirmana-tex-linen)" : "#ffffff";
+    const texFilterAttr =
+      paperTexture === "sketch"
+        ? ' filter="url(#nirmana-tex-sketch)"'
+        : paperTexture === "watercolor"
+          ? ' filter="url(#nirmana-tex-watercolor)"'
+          : "";
+    parts.push(
+      `  <rect x="0" y="0" width="${width}" height="${height}" fill="${texFill}"${texFilterAttr} opacity="${paperTextureOpacity}" style="mix-blend-mode:multiply" />`,
+    );
   }
 
   parts.push("</svg>");

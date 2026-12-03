@@ -48,6 +48,8 @@ export interface DocumentSettings {
   gridSpacing?: number; // dalam mm
   gridUnit?: "mm" | "cm";
   snapEnabled?: boolean; // Snap to Grid ON/OFF
+  paperTexture?: "none" | "sketch" | "watercolor" | "linen";
+  paperTextureOpacity?: number;
 }
 
 export interface DocumentLayer {

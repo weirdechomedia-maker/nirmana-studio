@@ -1,4 +1,3 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { NirmanaDocument, DocumentObject } from "../types/document";
 
 const FORMAT = "aispora-nirmana";
@@ -235,7 +234,8 @@ function validateDocument(value: unknown): value is NirmanaDocument {
   return validLayers && value.objects.every(validateObject);
 }
 
-export function createNirmanaFile(doc: NirmanaDocument): Uint8Array {
+export async function createNirmanaFile(doc: NirmanaDocument): Promise<Uint8Array> {
+  const { strToU8, zipSync } = await import("fflate");
   const manifest = {
     format: FORMAT,
     formatVersion: FORMAT_VERSION,
@@ -254,12 +254,14 @@ export function createNirmanaFile(doc: NirmanaDocument): Uint8Array {
   );
 }
 
-export function readNirmanaFile(buffer: ArrayBuffer): NirmanaDocument {
+export async function readNirmanaFile(buffer: ArrayBuffer): Promise<NirmanaDocument> {
   if (buffer.byteLength === 0 || buffer.byteLength > MAX_FILE_SIZE) {
     throw new Error("Ukuran file tidak valid atau melebihi 20 MB.");
   }
 
   let files: Record<string, Uint8Array>;
+
+  const { strFromU8, unzipSync } = await import("fflate");
 
   try {
     files = unzipSync(new Uint8Array(buffer));
