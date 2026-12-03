@@ -42,10 +42,56 @@
         "description": "Aplikasi web desain dan pembelajaran Nirmana Dwimatra & Op-Art dengan Auto Grid, Palet 11 Turunan Warna, Live Mirror, Shadow 3D, dan Export PNG/SVG."
       }
     </script>
+      <style id="nirmana-splash-style">
+      html, body { margin: 0; background: #141518; color: #f3f4f6; }
+      .ns-splash {
+        position: fixed; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(circle at 50% 35%, #1f2229 0%, #141518 70%);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #f3f4f6; z-index: 9999;
+      }
+      .ns-splash-mark {
+        width: 52px; height: 52px; border-radius: 14px;
+        background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+      }
+      .ns-splash-title { font-size: 16px; font-weight: 600; letter-spacing: 0.02em; }
+      .ns-splash-sub { font-size: 12px; color: rgba(243,244,246,0.58); margin-top: -8px; }
+      .ns-splash-bar {
+        width: 128px; height: 3px; border-radius: 999px;
+        background: rgba(255,255,255,0.12); overflow: hidden; margin-top: 4px;
+      }
+      .ns-splash-bar::after {
+        content: ""; display: block; width: 45%; height: 100%; border-radius: 999px;
+        background: linear-gradient(90deg, #38bdf8, #a78bfa);
+        animation: ns-slide 1.15s ease-in-out infinite;
+      }
+      @keyframes ns-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
+      }
+    </style>
   </head>
   <body>
     <div id="root">
-      <main style="max-width:760px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;color:#e5e7eb;background:#141518;">
+      <div class="ns-splash" aria-label="Loading Nirmana Studio">
+        <div class="ns-splash-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+            <rect x="2" y="2" width="11" height="11" rx="2.5" fill="#f3f4f6"/>
+            <rect x="15" y="2" width="11" height="11" rx="2.5" stroke="#38bdf8" stroke-width="2"/>
+            <rect x="2" y="15" width="11" height="11" rx="2.5" stroke="#a78bfa" stroke-width="2"/>
+            <rect x="15" y="15" width="11" height="11" rx="2.5" fill="#f3f4f6" fill-opacity="0.88"/>
+          </svg>
+        </div>
+        <div class="ns-splash-title">Nirmana Studio</div>
+        <div class="ns-splash-sub">Vector &amp; Op-Art Engine</div>
+        <div class="ns-splash-bar"></div>
+      </div>
+    </div>
+    <noscript>
+<main style="max-width:760px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;color:#e5e7eb;background:#141518;">
         <h1>Nirmana Studio — Vector &amp; Op-Art Engine</h1>
         <p>
           Ruang presisi gratis untuk membuat komposisi Nirmana Dwimatra, pola geometris, dan seni ilusi optik (Op-Art) langsung di browser HP maupun laptop tanpa instalasi.
@@ -67,7 +113,7 @@
           <a href="/contoh-gambar-nirmana">Contoh Gambar Nirmana</a>
         </nav>
       </main>
-    </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
