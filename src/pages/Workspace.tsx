@@ -349,81 +349,6 @@ function rotatePoint(
   };
 }
 
-/**
- * Membatasi parameter jarak `t` sepanjang garis (bx,by)+t*(ux,uy) agar titiknya tetap
- * di dalam kertas. Berbeda dengan clamp per koordinat, arah garis tidak berubah sehingga
- * garis sejajar/diagonal tetap lurus saat menyentuh tepi kertas.
- * Jika garis dasarnya sama sekali di luar kertas, `t` dikembalikan apa adanya.
- */
-function clampAlongToPaper(
-  bx: number,
-  by: number,
-  ux: number,
-  uy: number,
-  t: number,
-  paperW: number,
-  paperH: number,
-): number {
-  let lo = -Infinity;
-  let hi = Infinity;
-  const axes: Array<[number, number, number]> = [
-    [bx, ux, paperW],
-    [by, uy, paperH],
-  ];
-  for (const [base, dir, max] of axes) {
-    if (Math.abs(dir) > 1e-9) {
-      const t0 = (0 - base) / dir;
-      const t1 = (max - base) / dir;
-      lo = Math.max(lo, Math.min(t0, t1));
-      hi = Math.min(hi, Math.max(t0, t1));
-    } else if (base < 0 || base > max) {
-      return t;
-    }
-  }
-  if (!(lo <= hi)) return t;
-  return Math.min(Math.max(t, lo), hi);
-}
-
-/**
- * Memotong segmen ke dalam kertas (Liang–Barsky) tanpa mengubah arahnya.
- * Mengembalikan null jika segmen seluruhnya di luar kertas.
- */
-function clipSegmentToPaper(
-  p0: Coordinate,
-  p1: Coordinate,
-  paperW: number,
-  paperH: number,
-): [Coordinate, Coordinate] | null {
-  const dx = p1.x - p0.x;
-  const dy = p1.y - p0.y;
-  let t0 = 0;
-  let t1 = 1;
-  const checks: Array<[number, number]> = [
-    [-dx, p0.x - 0],
-    [dx, paperW - p0.x],
-    [-dy, p0.y - 0],
-    [dy, paperH - p0.y],
-  ];
-  for (const [p, q] of checks) {
-    if (Math.abs(p) < 1e-12) {
-      if (q < 0) return null;
-      continue;
-    }
-    const r = q / p;
-    if (p < 0) {
-      if (r > t1) return null;
-      if (r > t0) t0 = r;
-    } else {
-      if (r < t0) return null;
-      if (r < t1) t1 = r;
-    }
-  }
-  return [
-    { x: p0.x + t0 * dx, y: p0.y + t0 * dy },
-    { x: p0.x + t1 * dx, y: p0.y + t1 * dy },
-  ];
-}
-
 function getArcExtremePoints(object: Extract<DocumentObject, { type: "arc" }>) {
   const points: Coordinate[] = [
     { x: object.x1, y: object.y1 },
@@ -887,6 +812,7 @@ export default function Workspace({ document, onBack }: Props) {
   const [mirrorMode, setMirrorMode] = useState<MirrorMode>("off");
   const [repeatCount, setRepeatCount] = useState<number>(8);
   const [autoExtendLine, setAutoExtendLine] = useState<boolean>(false);
+  const [autoExtendArc, setAutoExtendArc] = useState<boolean>(false);
   const [propRepeatMode, setPropRepeatMode] = useState<ProportionalRepeatMode>("grid");
   const [propRepeatCols, setPropRepeatCols] = useState<number>(3);
   const [propRepeatRows, setPropRepeatRows] = useState<number>(3);
@@ -1001,16 +927,8 @@ export default function Workspace({ document, onBack }: Props) {
       if (obj.type !== "brush" || obj.points.length !== 2) continue;
       const layer = layers.find((l) => l.id === obj.layerId);
       if (layer && !layer.visible) continue;
-      // Titik tersimpan ada di ruang kanonik; bila goresan referensi pernah dirotasi,
-      // pakai posisi hasil rotasinya agar menempel ke sisi yang terlihat di layar.
-      let a: Coordinate = obj.points[0];
-      let b: Coordinate = obj.points[1];
-      const refRotation = getRotation(obj);
-      if (refRotation !== 0) {
-        const refPivot = getPivot(obj);
-        a = rotatePoint(a.x, a.y, refPivot.x, refPivot.y, refRotation);
-        b = rotatePoint(b.x, b.y, refPivot.x, refPivot.y, refRotation);
-      }
+      const a = obj.points[0];
+      const b = obj.points[1];
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const len = Math.hypot(dx, dy);
@@ -1054,11 +972,9 @@ export default function Workspace({ document, onBack }: Props) {
 
       if (distFromIdeal < bestScore) {
         bestScore = distFromIdeal;
-        // Batasi di sepanjang garis (bukan per koordinat) agar tetap sejajar di tepi kertas.
-        const startAlong = clampAlongToPaper(a.x + ox, a.y + oy, ux, uy, snappedAlong, width, height);
         bestStart = {
-          x: clamp(a.x + ox + ux * startAlong, 0, width),
-          y: clamp(a.y + oy + uy * startAlong, 0, height),
+          x: clamp(a.x + ux * snappedAlong + ox, 0, width),
+          y: clamp(a.y + uy * snappedAlong + oy, 0, height),
         };
         bestMeta = { ax: a.x, ay: a.y, bx: b.x, by: b.y, ux, uy, ox, oy };
       }
@@ -1091,11 +1007,9 @@ export default function Workspace({ document, onBack }: Props) {
         snappedAlong = Math.round(rawAlong / step) * step;
       }
 
-      // Batasi di sepanjang garis (bukan per koordinat) agar tetap sejajar di tepi kertas.
-      const endAlong = clampAlongToPaper(ax + ox, ay + oy, ux, uy, snappedAlong, width, height);
       return {
-        x: clamp(ax + ox + ux * endAlong, 0, width),
-        y: clamp(ay + oy + uy * endAlong, 0, height),
+        x: clamp(ax + ox + ux * snappedAlong, 0, width),
+        y: clamp(ay + oy + uy * snappedAlong, 0, height),
       };
     }
 
@@ -1254,6 +1168,12 @@ export default function Workspace({ document, onBack }: Props) {
   const [arcStart, setArcStart] = useState<Coordinate | null>(null);
   const [arcEnd, setArcEnd] = useState<Coordinate | null>(null);
   const [arcPreview, setArcPreview] = useState<Coordinate | null>(null);
+  const [arcHandleDrag, setArcHandleDrag] = useState<{
+    objectId: string;
+    handle: "start" | "middle" | "end";
+    originalObjects: DocumentObject[];
+    changed: boolean;
+  } | null>(null);
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => [
     createHistoryEntry(
@@ -2727,6 +2647,12 @@ export default function Workspace({ document, onBack }: Props) {
     if (activeTool === "arc") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
 
+      if (autoExtendArc) {
+        const rawPos = getRawCoordinate(event);
+        createAutoExtendArcAtTap(rawPos);
+        return;
+      }
+
       const position = snapToGrid(getRawCoordinate(event));
 
       if (!arcStart) {
@@ -2943,6 +2869,36 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (activeTool === "select") {
       const position = getRawCoordinate(event);
+      if (selectedObject?.type === "arc" && selectedIds.length === 1) {
+        const arcLayer = layers.find((l) => l.id === selectedObject.layerId);
+        if (arcLayer && arcLayer.visible && !arcLayer.locked) {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const handleTol = Math.max(4.5, (16 * width) / Math.max(1, rect.width));
+          const rot = getRotation(selectedObject);
+          const pivot = getPivot(selectedObject);
+          const toScreenPt = (pt: Coordinate) =>
+            rot !== 0 ? rotatePoint(pt.x, pt.y, pivot.x, pivot.y, rot) : pt;
+          const handleCandidates: { key: "start" | "middle" | "end"; pt: Coordinate }[] = [
+            { key: "middle", pt: toScreenPt({ x: selectedObject.xm, y: selectedObject.ym }) },
+            { key: "start", pt: toScreenPt({ x: selectedObject.x1, y: selectedObject.y1 }) },
+            { key: "end", pt: toScreenPt({ x: selectedObject.x2, y: selectedObject.y2 }) },
+          ];
+          const hitHandle = handleCandidates.find(
+            (c) => Math.hypot(position.x - c.pt.x, position.y - c.pt.y) <= handleTol,
+          );
+          if (hitHandle) {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setArcHandleDrag({
+              objectId: selectedObject.id,
+              handle: hitHandle.key,
+              originalObjects: objects,
+              changed: false,
+            });
+            return;
+          }
+        }
+      }
       const object = findObjectAt(position, event.currentTarget);
       const isTouch = event.pointerType !== "mouse";
       pointerDownRef.current = true;
@@ -3092,6 +3048,44 @@ export default function Workspace({ document, onBack }: Props) {
       const endPt = getOctilinearEnd(lineStart, position);
       setLinePreview(endPt);
       setDrawCrosshair(endPt);
+      return;
+    }
+
+    if (activeTool === "select" && arcHandleDrag) {
+      const targetPt = snapEnabled
+        ? snapToGrid(position)
+        : { x: clamp(position.x, 0, width), y: clamp(position.y, 0, height) };
+      setDrawCrosshair(targetPt);
+      let didUpdate = false;
+      const nextObjects = arcHandleDrag.originalObjects.map((obj) => {
+        if (obj.id !== arcHandleDrag.objectId || obj.type !== "arc") return obj;
+        const rot = getRotation(obj);
+        const pivot = getPivot(obj);
+        const localPt = rot !== 0 ? rotatePoint(targetPt.x, targetPt.y, pivot.x, pivot.y, -rot) : targetPt;
+        const patched =
+          arcHandleDrag.handle === "start"
+            ? { ...obj, x1: localPt.x, y1: localPt.y }
+            : arcHandleDrag.handle === "end"
+              ? { ...obj, x2: localPt.x, y2: localPt.y }
+              : { ...obj, xm: localPt.x, ym: localPt.y };
+        if (
+          !getArcGeometry(
+            { x: patched.x1, y: patched.y1 },
+            { x: patched.xm, y: patched.ym },
+            { x: patched.x2, y: patched.y2 },
+          )
+        ) {
+          return obj;
+        }
+        didUpdate = true;
+        return patched;
+      });
+      if (didUpdate) {
+        setObjects(nextObjects);
+        if (!arcHandleDrag.changed) {
+          setArcHandleDrag((prev) => (prev ? { ...prev, changed: true } : prev));
+        }
+      }
       return;
     }
 
@@ -3305,28 +3299,15 @@ export default function Workspace({ document, onBack }: Props) {
           const secondStrokeColor = isInvertBrush
             ? computeInvertBlendColor(brushSecondColor, canvasBackground)
             : brushSecondColor;
-          // Potong pita kedua ke dalam kertas tanpa mengubah arahnya (clamp per koordinat
-          // membuat garis diagonal miring saat melewati tepi kertas).
-          const clippedSecond = clipSegmentToPaper(
-            { x: pts[0].x + dualOff.x, y: pts[0].y + dualOff.y },
-            { x: pts[1].x + dualOff.x, y: pts[1].y + dualOff.y },
-            width,
-            height,
-          );
-          if (
-            clippedSecond &&
-            Math.hypot(
-              clippedSecond[1].x - clippedSecond[0].x,
-              clippedSecond[1].y - clippedSecond[0].y,
-            ) >= 0.5
-          ) {
-            createdBaseStrokes.push({
-              ...strokeObj,
-              id: generateUuid(),
-              points: [clippedSecond[0], clippedSecond[1]],
-              stroke: secondStrokeColor,
-            });
-          }
+          createdBaseStrokes.push({
+            ...strokeObj,
+            id: generateUuid(),
+            points: [
+              { x: clamp(pts[0].x + dualOff.x, 0, width), y: clamp(pts[0].y + dualOff.y, 0, height) },
+              { x: clamp(pts[1].x + dualOff.x, 0, width), y: clamp(pts[1].y + dualOff.y, 0, height) },
+            ],
+            stroke: secondStrokeColor,
+          });
         }
       }
       const mirroredStrokes = createdBaseStrokes.flatMap((baseObj) =>
@@ -3528,6 +3509,17 @@ export default function Workspace({ document, onBack }: Props) {
       return;
     }
 
+    if (activeTool === "select" && arcHandleDrag) {
+      setDrawCrosshair(null);
+      if (arcHandleDrag.changed) {
+        commitObjects(objects, "Lengkungan kurva diubah");
+      } else {
+        setObjects(arcHandleDrag.originalObjects);
+      }
+      setArcHandleDrag(null);
+      return;
+    }
+
     if (activeTool === "select" && dragState) {
       const position = getRawCoordinate(event);
       const rawDx = position.x - dragState.start.x;
@@ -3633,6 +3625,11 @@ export default function Workspace({ document, onBack }: Props) {
     panStateRef.current = null;
     setIsPanning(false);
     clearSelection();
+    if (arcHandleDrag) {
+      setObjects(arcHandleDrag.originalObjects);
+      setArcHandleDrag(null);
+      setDrawCrosshair(null);
+    }
     setDragState(null);
   }
 
@@ -4080,6 +4077,215 @@ export default function Workspace({ document, onBack }: Props) {
     if (JSON.stringify(next) !== JSON.stringify(objects)) {
       commitObjects(next, `Properti ${field} arc diubah`);
     }
+  }
+
+  function getArcBulgeMm(arc: Extract<DocumentObject, { type: "arc" }>): number {
+    const dx = arc.x2 - arc.x1;
+    const dy = arc.y2 - arc.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.01) return 0;
+    const mx = (arc.x1 + arc.x2) / 2;
+    const my = (arc.y1 + arc.y2) / 2;
+    const nx = -dy / len;
+    const ny = dx / len;
+    return Math.round(((arc.xm - mx) * nx + (arc.ym - my) * ny) * 10) / 10;
+  }
+
+  function applyArcBulgeMm(newBulge: number, label = "Lengkungan kurva diubah") {
+    if (!selectedId || selectedLayer?.locked) return;
+    const next = objects.map((object) => {
+      if (object.id !== selectedId || object.type !== "arc") return object;
+      const dx = object.x2 - object.x1;
+      const dy = object.y2 - object.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.01) return object;
+      const safeBulge = Math.abs(newBulge) < 0.4 ? (newBulge >= 0 ? 0.5 : -0.5) : newBulge;
+      const mx = (object.x1 + object.x2) / 2;
+      const my = (object.y1 + object.y2) / 2;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const xm = clamp(Math.round((mx + nx * safeBulge) * 100) / 100, 0, width);
+      const ym = clamp(Math.round((my + ny * safeBulge) * 100) / 100, 0, height);
+      if (!getArcGeometry({ x: object.x1, y: object.y1 }, { x: xm, y: ym }, { x: object.x2, y: object.y2 })) {
+        return object;
+      }
+      return { ...object, xm, ym };
+    });
+    commitObjects(next, label);
+  }
+
+  function findAutoCurveChordAtPoint(tapPt: Coordinate): {
+    p1: Coordinate;
+    p2: Coordinate;
+    outwardDir: Coordinate;
+  } | null {
+    type Seg = { a: Coordinate; b: Coordinate; isObj: boolean };
+    const segs: Seg[] = [
+      { a: { x: 0, y: 0 }, b: { x: width, y: 0 }, isObj: false },
+      { a: { x: width, y: 0 }, b: { x: width, y: height }, isObj: false },
+      { a: { x: width, y: height }, b: { x: 0, y: height }, isObj: false },
+      { a: { x: 0, y: height }, b: { x: 0, y: 0 }, isObj: false },
+    ];
+    for (const obj of objects) {
+      const layer = layers.find((l) => l.id === obj.layerId);
+      if (layer && !layer.visible) continue;
+      if (obj.type === "line") {
+        segs.push({ a: { x: obj.x1, y: obj.y1 }, b: { x: obj.x2, y: obj.y2 }, isObj: true });
+      } else if (obj.type === "rectangle" && obj.stroke !== "none") {
+        const p0 = { x: obj.x, y: obj.y };
+        const p1 = { x: obj.x + obj.width, y: obj.y };
+        const p2 = { x: obj.x + obj.width, y: obj.y + obj.height };
+        const p3 = { x: obj.x, y: obj.y + obj.height };
+        segs.push({ a: p0, b: p1, isObj: true }, { a: p1, b: p2, isObj: true }, { a: p2, b: p3, isObj: true }, { a: p3, b: p0, isObj: true });
+      } else if (obj.type === "polygon" && !(obj.stroke === "none" && obj.strokeWidth === 0)) {
+        for (let k = 0; k < obj.points.length; k++) {
+          segs.push({ a: obj.points[k], b: obj.points[(k + 1) % obj.points.length], isObj: true });
+        }
+      }
+    }
+
+    const castRay = (ux: number, uy: number): { t: number; pt: Coordinate; seg: Seg } | null => {
+      let bestT = Infinity;
+      let bestHit: { t: number; pt: Coordinate; seg: Seg } | null = null;
+      for (const s of segs) {
+        const sx = s.b.x - s.a.x;
+        const sy = s.b.y - s.a.y;
+        const denom = ux * sy - uy * sx;
+        if (Math.abs(denom) < 1e-6) continue;
+        const qx = s.a.x - tapPt.x;
+        const qy = s.a.y - tapPt.y;
+        const t = (qx * sy - qy * sx) / denom;
+        const u = (qx * uy - qy * ux) / denom;
+        if (t > 0.4 && u >= -0.002 && u <= 1.002 && t < bestT) {
+          bestT = t;
+          bestHit = { t, pt: { x: tapPt.x + ux * t, y: tapPt.y + uy * t }, seg: s };
+        }
+      }
+      return bestHit;
+    };
+
+    let bestObjPair: { len: number; pos: { t: number; pt: Coordinate; seg: Seg }; neg: { t: number; pt: Coordinate; seg: Seg } } | null = null;
+    let bestAnyPair: { len: number; pos: { t: number; pt: Coordinate; seg: Seg }; neg: { t: number; pt: Coordinate; seg: Seg } } | null = null;
+
+    const steps = 24;
+    for (let i = 0; i < steps; i++) {
+      const ang = (i * Math.PI) / steps;
+      const ux = Math.cos(ang);
+      const uy = Math.sin(ang);
+      const hitPos = castRay(ux, uy);
+      const hitNeg = castRay(-ux, -uy);
+      if (!hitPos || !hitNeg) continue;
+      const totalLen = hitPos.t + hitNeg.t;
+      if (totalLen < 2) continue;
+
+      if (hitPos.seg.isObj && hitNeg.seg.isObj) {
+        if (!bestObjPair || totalLen < bestObjPair.len) {
+          bestObjPair = { len: totalLen, pos: hitPos, neg: hitNeg };
+        }
+      }
+      if (!bestAnyPair || totalLen < bestAnyPair.len) {
+        bestAnyPair = { len: totalLen, pos: hitPos, neg: hitNeg };
+      }
+    }
+
+    const chosen = bestObjPair ?? bestAnyPair;
+    if (!chosen) return null;
+
+    const p1 = chosen.neg.pt;
+    const p2 = chosen.pos.pt;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return null;
+    let nx = -dy / len;
+    let ny = dx / len;
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+
+    // Hitung titik temu kedua garis batas (jika konvergen seperti jaring laba-laba)
+    // agar cembungnya SELALU mengarah ke LUAR (menjauhi titik temu), bukan ke dalam!
+    const s1 = chosen.neg.seg;
+    const s2 = chosen.pos.seg;
+    const a1 = s1.b.y - s1.a.y;
+    const b1 = s1.a.x - s1.b.x;
+    const c1 = a1 * s1.a.x + b1 * s1.a.y;
+    const a2 = s2.b.y - s2.a.y;
+    const b2 = s2.a.x - s2.b.x;
+    const c2 = a2 * s2.a.x + b2 * s2.a.y;
+    const det = a1 * b2 - a2 * b1;
+
+    if (Math.abs(det) > 1e-4) {
+      const vx = (b2 * c1 - b1 * c2) / det;
+      const vy = (a1 * c2 - a2 * c1) / det;
+      const awayX = mx - vx;
+      const awayY = my - vy;
+      if (awayX * nx + awayY * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+    } else {
+      // Jika garis sejajar, cembung menjauhi pusat kanvas (atau ke atas jika di tengah)
+      const awayX = mx - width / 2;
+      const awayY = my - height / 2;
+      if (Math.hypot(awayX, awayY) > 5) {
+        if (awayX * nx + awayY * ny < 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+      } else if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) {
+        nx = -nx;
+        ny = -ny;
+      }
+    }
+
+    return { p1, p2, outwardDir: { x: nx, y: ny } };
+  }
+
+  function createAutoExtendArcAtTap(tapPt: Coordinate) {
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    const chord = findAutoCurveChordAtPoint(tapPt);
+    if (!chord) return;
+    const { p1, p2, outwardDir } = chord;
+    const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    if (len < 1) return;
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    const bulge = Math.max(4, Math.min(26, Math.round(len * 0.22 * 10) / 10));
+    let xm = clamp(Math.round((mx + outwardDir.x * bulge) * 100) / 100, 0, width);
+    let ym = clamp(Math.round((my + outwardDir.y * bulge) * 100) / 100, 0, height);
+    if (Math.hypot(xm - mx, ym - my) < 0.6) {
+      xm = clamp(Math.round((mx - outwardDir.x * bulge) * 100) / 100, 0, width);
+      ym = clamp(Math.round((my - outwardDir.y * bulge) * 100) / 100, 0, height);
+    }
+    if (!getArcGeometry(p1, { x: xm, y: ym }, p2)) return;
+
+    const arc: DocumentObject = {
+      id: generateUuid(),
+      type: "arc",
+      layerId: activeLayerId,
+      x1: p1.x,
+      y1: p1.y,
+      xm,
+      ym,
+      x2: p2.x,
+      y2: p2.y,
+      fill: "none",
+      stroke: activeStroke === "none" ? "#202820" : activeStroke,
+      strokeWidth: activeStrokeWidth,
+      opacity: activeOpacity,
+      blendMode: activeBlendMode,
+    };
+    const mirroredArcs = expandObjectWithMirror(arc, mirrorMode, width, height, generateUuid);
+    commitObjects(
+      [...objects, ...mirroredArcs],
+      mirroredArcs.length > 1
+        ? `Kurva Auto-Tepi (${mirroredArcs.length}× Mirror)`
+        : "Kurva Auto-Tepi dibuat",
+    );
+    selectOnly(arc.id);
+    setArcStart(null);
+    setArcEnd(null);
+    setArcPreview(null);
   }
 
   function updateSelectedText(field: string, raw: string) {
@@ -5280,6 +5486,53 @@ export default function Workspace({ document, onBack }: Props) {
             {leftToolbarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
 
+          {(activeTool === "arc" || selectedObject?.type === "arc") && (
+            <div className="ws-curve-context-bar" role="toolbar" aria-label="Kontrol Kurva Otomatis">
+              {activeTool === "arc" && (
+                <>
+                  <button
+                    type="button"
+                    className={`ws-glass-btn ${autoExtendArc ? "active" : ""}`}
+                    onClick={() => {
+                      setAutoExtendArc((v) => !v);
+                      setArcStart(null);
+                      setArcEnd(null);
+                      setArcPreview(null);
+                    }}
+                    title="Ketuk 1× di antara 2 garis untuk langsung membuat kurva tepi-ke-tepi"
+                  >
+                    {autoExtendArc ? pick("Auto-Tepi ON (1× Tap)", "Auto-Edge ON (1-Tap)") : pick("Auto-Tepi", "Auto-Edge")}
+                  </button>
+                </>
+              )}
+              {selectedObject?.type === "arc" && (
+                <>
+                  {activeTool === "arc" && <span className="ws-zoom-sep" aria-hidden="true" />}
+                  <label className="ws-curve-bulge-inline">
+                    <span>{pick("Lengkung", "Bulge")}</span>
+                    <input
+                      type="range"
+                      min={-Math.max(40, Math.round(Math.hypot(selectedObject.x2 - selectedObject.x1, selectedObject.y2 - selectedObject.y1)))}
+                      max={Math.max(40, Math.round(Math.hypot(selectedObject.x2 - selectedObject.x1, selectedObject.y2 - selectedObject.y1)))}
+                      step={0.5}
+                      value={getArcBulgeMm(selectedObject)}
+                      onChange={(e) => applyArcBulgeMm(Number(e.currentTarget.value))}
+                    />
+                    <strong>{getArcBulgeMm(selectedObject)}mm</strong>
+                  </label>
+                  <button
+                    type="button"
+                    className="ws-glass-btn"
+                    title={pick("Balik arah lengkungan", "Flip curve direction")}
+                    onClick={() => applyArcBulgeMm(-getArcBulgeMm(selectedObject), "Arah kurva dibalik")}
+                  >
+                    ⇄
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="ws-zoom-pill" role="group" aria-label="Kontrol Zoom">
             <button type="button" title="Perkecil (Zoom Out)" aria-label="Zoom Out" onClick={() => handleZoomStep(-0.25)}>
               <ZoomOut size={14} />
@@ -6254,9 +6507,19 @@ export default function Workspace({ document, onBack }: Props) {
                         />
                         {selected && (
                           <>
-                            <circle cx={object.x1} cy={object.y1} r="1.8" fill="#8bbd45" />
-                            <circle cx={object.xm} cy={object.ym} r="1.8" fill="#8bbd45" />
-                            <circle cx={object.x2} cy={object.y2} r="1.8" fill="#8bbd45" />
+                            <line
+                              x1={object.x1}
+                              y1={object.y1}
+                              x2={object.x2}
+                              y2={object.y2}
+                              stroke="#8bbd45"
+                              strokeWidth="0.45"
+                              strokeDasharray="1.8 1.5"
+                              opacity={0.55}
+                            />
+                            <circle cx={object.x1} cy={object.y1} r="2.2" fill="#ffffff" stroke="#8bbd45" strokeWidth="0.85" />
+                            <circle cx={object.x2} cy={object.y2} r="2.2" fill="#ffffff" stroke="#8bbd45" strokeWidth="0.85" />
+                            <circle cx={object.xm} cy={object.ym} r="2.5" fill="#facc15" stroke="#141518" strokeWidth="0.85" />
                           </>
                         )}
                       </g>
@@ -8829,7 +9092,48 @@ export default function Workspace({ document, onBack }: Props) {
                   <>
                     <div className="ws-property">
                       <span>Jenis objek</span>
-                      <strong>Arc</strong>
+                      <strong>{pick("Kurva / Arc", "Curve / Arc")}</strong>
+                    </div>
+                    <div className="ws-layout-group" style={{ marginTop: 6, marginBottom: 8 }}>
+                      <div className="ws-autogrid-header">
+                        <span>{pick("Kelengkungan Kurva", "Curve Bulge")}</span>
+                        <strong>{getArcBulgeMm(selectedObject)} mm</strong>
+                      </div>
+                      <input
+                        type="range"
+                        className="ws-autogrid-slider"
+                        min={-Math.max(40, Math.round(Math.hypot(selectedObject.x2 - selectedObject.x1, selectedObject.y2 - selectedObject.y1)))}
+                        max={Math.max(40, Math.round(Math.hypot(selectedObject.x2 - selectedObject.x1, selectedObject.y2 - selectedObject.y1)))}
+                        step={0.5}
+                        value={getArcBulgeMm(selectedObject)}
+                        onChange={(e) => applyArcBulgeMm(Number(e.currentTarget.value))}
+                      />
+                      <div className="ws-lighting-layer-actions" style={{ marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="ws-brush-pill"
+                          onClick={() => applyArcBulgeMm(-getArcBulgeMm(selectedObject), "Arah kurva dibalik")}
+                        >
+                          {pick("⇄ Balik Arah", "⇄ Flip Curve")}
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-brush-pill"
+                          onClick={() => {
+                            const chord = Math.hypot(selectedObject.x2 - selectedObject.x1, selectedObject.y2 - selectedObject.y1);
+                            const sign = getArcBulgeMm(selectedObject) >= 0 ? 1 : -1;
+                            applyArcBulgeMm(sign * Math.max(1, Math.round((chord / 2) * 10) / 10), "Kurva setengah lingkaran");
+                          }}
+                        >
+                          {pick("⌒ 1/2 Lingkaran", "⌒ Half Circle")}
+                        </button>
+                      </div>
+                      <span className="ws-layout-label" style={{ marginTop: 6, opacity: 0.78, fontWeight: 400 }}>
+                        {pick(
+                          "Atau seret langsung titik kuning/putih di kanvas dengan alat Pilih.",
+                          "Or drag the yellow/white control points directly on canvas with Select.",
+                        )}
+                      </span>
                     </div>
                     <label className="ws-property ws-property-edit"><span>X1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.x1} key={`ax1-${selectedObject.id}-${selectedObject.x1}`} onBlur={(e) => updateSelectedArc("x1", e.currentTarget.value)} /></label>
                     <label className="ws-property ws-property-edit"><span>Y1 (mm)</span><input type="number" step={POSITION_INTERVAL_MM} defaultValue={selectedObject.y1} key={`ay1-${selectedObject.id}-${selectedObject.y1}`} onBlur={(e) => updateSelectedArc("y1", e.currentTarget.value)} /></label>

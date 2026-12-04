@@ -1944,11 +1944,141 @@
   color: #94a3b8;
 }
 
+/* --- v43.3: Lock native mobile touch-scroll while drawing tools are active --- */
 .ws-canvas-area.is-drawing-tool {
   touch-action: none;
   overscroll-behavior: none;
 }
+
 .ws-paper {
   touch-action: none;
   overscroll-behavior: none;
+}
+
+
+/* v45.7: Circular Embossed & Glass Embossed Buttons + Auto-Hide Curve Bar */
+.ws-tool,
+.ws-rail-btn,
+.ws-left-toggle-tab {
+  box-shadow:
+    inset 1px 1px 2px rgba(255, 255, 255, 0.16),
+    inset -1px -1px 2px rgba(0, 0, 0, 0.45),
+    0 4px 10px rgba(0, 0, 0, 0.36);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.ws-tool:hover,
+.ws-rail-btn:hover {
+  transform: translateY(-1.5px) scale(1.04);
+  box-shadow:
+    inset 1px 1px 2px rgba(255, 255, 255, 0.24),
+    0 6px 14px rgba(0, 0, 0, 0.45);
+}
+
+.ws-tool.active,
+.ws-rail-btn.active {
+  box-shadow:
+    inset 2px 2px 5px rgba(0, 0, 0, 0.48),
+    inset -1px -1px 2px rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(139, 189, 69, 0.5);
+}
+
+.ws-brush-pill,
+.ws-history-controls button,
+.ws-grid-toggle,
+.ws-glass-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.04) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 4px 12px rgba(0, 0, 0, 0.32);
+  color: #e2e8f0;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.ws-brush-pill:hover,
+.ws-history-controls button:hover:not(:disabled),
+.ws-grid-toggle:hover,
+.ws-glass-btn:hover {
+  transform: translateY(-1.5px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border-color: rgba(216, 243, 106, 0.55);
+  color: #ffffff;
+}
+
+.ws-brush-pill.active,
+.ws-grid-toggle.active,
+.ws-glass-btn.active {
+  background: linear-gradient(180deg, rgba(139, 189, 69, 0.34) 0%, rgba(139, 189, 69, 0.16) 100%);
+  border-color: rgba(216, 243, 106, 0.85);
+  color: #e8ff92;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 4px 14px rgba(139, 189, 69, 0.24);
+}
+
+.ws-curve-context-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 29;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(94vw, 520px);
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(22, 25, 31, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 10px 24px rgba(0, 0, 0, 0.45);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ws-curve-context-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-glass-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.ws-curve-bulge-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.ws-curve-bulge-inline input[type="range"] {
+  width: 78px;
+  accent-color: #8bbd45;
+  cursor: pointer;
+}
+
+.ws-curve-bulge-inline strong {
+  color: #d8f36a;
+  font-size: 10.5px;
+  min-width: 36px;
+  text-align: right;
 }
