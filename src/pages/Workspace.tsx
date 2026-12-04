@@ -813,6 +813,9 @@ export default function Workspace({ document, onBack }: Props) {
   const [repeatCount, setRepeatCount] = useState<number>(8);
   const [autoExtendLine, setAutoExtendLine] = useState<boolean>(false);
   const [autoExtendArc, setAutoExtendArc] = useState<boolean>(false);
+  const [autoExtendArcDir, setAutoExtendArcDir] = useState<"auto" | "h" | "v" | "d1" | "d2">("auto");
+  const [autoExtendArcFlip, setAutoExtendArcFlip] = useState<boolean>(false);
+  const [autoExtendArcSpacingMm, setAutoExtendArcSpacingMm] = useState<number>(2);
   const [propRepeatMode, setPropRepeatMode] = useState<ProportionalRepeatMode>("grid");
   const [propRepeatCols, setPropRepeatCols] = useState<number>(3);
   const [propRepeatRows, setPropRepeatRows] = useState<number>(3);
@@ -4114,13 +4117,10 @@ export default function Workspace({ document, onBack }: Props) {
     commitObjects(next, label);
   }
 
-  function findAutoCurveChordAtPoint(tapPt: Coordinate): {
-    p1: Coordinate;
-    p2: Coordinate;
-    outwardDir: Coordinate;
-  } | null {
-    type Seg = { a: Coordinate; b: Coordinate; isObj: boolean };
-    const segs: Seg[] = [
+  type AutoCurveSeg = { a: Coordinate; b: Coordinate; isObj: boolean };
+
+  function getAutoCurveBoundarySegs(): AutoCurveSeg[] {
+    const segs: AutoCurveSeg[] = [
       { a: { x: 0, y: 0 }, b: { x: width, y: 0 }, isObj: false },
       { a: { x: width, y: 0 }, b: { x: width, y: height }, isObj: false },
       { a: { x: width, y: height }, b: { x: 0, y: height }, isObj: false },
@@ -4143,6 +4143,41 @@ export default function Workspace({ document, onBack }: Props) {
         }
       }
     }
+    return segs;
+  }
+
+  function castAutoCurveRay(
+    origin: Coordinate,
+    ux: number,
+    uy: number,
+    segs: AutoCurveSeg[],
+  ): { t: number; pt: Coordinate; seg: AutoCurveSeg } | null {
+    let bestT = Infinity;
+    let bestHit: { t: number; pt: Coordinate; seg: AutoCurveSeg } | null = null;
+    for (const s of segs) {
+      const sx = s.b.x - s.a.x;
+      const sy = s.b.y - s.a.y;
+      const denom = ux * sy - uy * sx;
+      if (Math.abs(denom) < 1e-6) continue;
+      const qx = s.a.x - origin.x;
+      const qy = s.a.y - origin.y;
+      const t = (qx * sy - qy * sx) / denom;
+      const u = (qx * uy - qy * ux) / denom;
+      if (t > 0.4 && u >= -0.002 && u <= 1.002 && t < bestT) {
+        bestT = t;
+        bestHit = { t, pt: { x: origin.x + ux * t, y: origin.y + uy * t }, seg: s };
+      }
+    }
+    return bestHit;
+  }
+
+  function findAutoCurveChordAtPoint(tapPt: Coordinate): {
+    p1: Coordinate;
+    p2: Coordinate;
+    outwardDir: Coordinate;
+  } | null {
+    type Seg = AutoCurveSeg;
+    const segs = getAutoCurveBoundarySegs();
 
     const castRay = (ux: number, uy: number): { t: number; pt: Coordinate; seg: Seg } | null => {
       let bestT = Infinity;
@@ -4167,9 +4202,18 @@ export default function Workspace({ document, onBack }: Props) {
     let bestObjPair: { len: number; pos: { t: number; pt: Coordinate; seg: Seg }; neg: { t: number; pt: Coordinate; seg: Seg } } | null = null;
     let bestAnyPair: { len: number; pos: { t: number; pt: Coordinate; seg: Seg }; neg: { t: number; pt: Coordinate; seg: Seg } } | null = null;
 
-    const steps = 24;
-    for (let i = 0; i < steps; i++) {
-      const ang = (i * Math.PI) / steps;
+    const anglesToTest: number[] =
+      autoExtendArcDir === "h"
+        ? [0]
+        : autoExtendArcDir === "v"
+          ? [Math.PI / 2]
+          : autoExtendArcDir === "d1"
+            ? [Math.PI / 4]
+            : autoExtendArcDir === "d2"
+              ? [(3 * Math.PI) / 4]
+              : Array.from({ length: 24 }, (_, i) => (i * Math.PI) / 24);
+
+    for (const ang of anglesToTest) {
       const ux = Math.cos(ang);
       const uy = Math.sin(ang);
       const hitPos = castRay(ux, uy);
@@ -4202,47 +4246,121 @@ export default function Workspace({ document, onBack }: Props) {
     const mx = (p1.x + p2.x) / 2;
     const my = (p1.y + p2.y) / 2;
 
-    // Hitung titik temu kedua garis batas (jika konvergen seperti jaring laba-laba)
-    // agar cembungnya SELALU mengarah ke LUAR (menjauhi titik temu), bukan ke dalam!
-    const s1 = chosen.neg.seg;
-    const s2 = chosen.pos.seg;
-    const a1 = s1.b.y - s1.a.y;
-    const b1 = s1.a.x - s1.b.x;
-    const c1 = a1 * s1.a.x + b1 * s1.a.y;
-    const a2 = s2.b.y - s2.a.y;
-    const b2 = s2.a.x - s2.b.x;
-    const c2 = a2 * s2.a.x + b2 * s2.a.y;
-    const det = a1 * b2 - a2 * b1;
-
-    if (Math.abs(det) > 1e-4) {
-      const vx = (b2 * c1 - b1 * c2) / det;
-      const vy = (a1 * c2 - a2 * c1) / det;
-      const awayX = mx - vx;
-      const awayY = my - vy;
-      if (awayX * nx + awayY * ny < 0) {
+    if (autoExtendArcDir !== "auto") {
+      // Mode arah terkunci (↔, ↕, ╲, ╱): gunakan orientasi normal yang 100% konsisten
+      // agar arah cembung TIDAK pernah berganti haluan saat berpindah sudut/segitiga!
+      const refDir =
+        autoExtendArcDir === "h"
+          ? { x: 0, y: -1 }
+          : autoExtendArcDir === "v"
+            ? { x: 1, y: 0 }
+            : autoExtendArcDir === "d1"
+              ? { x: Math.SQRT1_2, y: -Math.SQRT1_2 }
+              : { x: -Math.SQRT1_2, y: -Math.SQRT1_2 };
+      if (refDir.x * nx + refDir.y * ny < 0) {
         nx = -nx;
         ny = -ny;
       }
     } else {
-      // Jika garis sejajar, cembung menjauhi pusat kanvas (atau ke atas jika di tengah)
-      const awayX = mx - width / 2;
-      const awayY = my - height / 2;
-      if (Math.hypot(awayX, awayY) > 5) {
+      // Mode Auto: hitung titik temu kedua garis batas (jika konvergen seperti jaring laba-laba)
+      // agar cembungnya mengarah ke LUAR (menjauhi titik temu)
+      const s1 = chosen.neg.seg;
+      const s2 = chosen.pos.seg;
+      const a1 = s1.b.y - s1.a.y;
+      const b1 = s1.a.x - s1.b.x;
+      const c1 = a1 * s1.a.x + b1 * s1.a.y;
+      const a2 = s2.b.y - s2.a.y;
+      const b2 = s2.a.x - s2.b.x;
+      const c2 = a2 * s2.a.x + b2 * s2.a.y;
+      const det = a1 * b2 - a2 * b1;
+
+      if (Math.abs(det) > 1e-4) {
+        const vx = (b2 * c1 - b1 * c2) / det;
+        const vy = (a1 * c2 - a2 * c1) / det;
+        const awayX = mx - vx;
+        const awayY = my - vy;
         if (awayX * nx + awayY * ny < 0) {
           nx = -nx;
           ny = -ny;
         }
-      } else if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) {
-        nx = -nx;
-        ny = -ny;
+      } else {
+        const awayX = mx - width / 2;
+        const awayY = my - height / 2;
+        if (Math.hypot(awayX, awayY) > 5) {
+          if (awayX * nx + awayY * ny < 0) {
+            nx = -nx;
+            ny = -ny;
+          }
+        } else if (ny > 0 || (Math.abs(ny) < 1e-3 && nx < 0)) {
+          nx = -nx;
+          ny = -ny;
+        }
       }
+    }
+
+    if (autoExtendArcFlip) {
+      nx = -nx;
+      ny = -ny;
     }
 
     return { p1, p2, outwardDir: { x: nx, y: ny } };
   }
 
-  function createAutoExtendArcAtTap(tapPt: Coordinate) {
+  function quantizeTapWithSpacing(tapPt: Coordinate): Coordinate {
+    const sp = autoExtendArcSpacingMm;
+    if (!(sp > 0) || !Number.isFinite(sp)) return tapPt;
+    const firstChord = findAutoCurveChordAtPoint(tapPt);
+    if (!firstChord) return tapPt;
+
+    const { outwardDir } = firstChord;
+    const segs = getAutoCurveBoundarySegs();
+    const hitPos = castAutoCurveRay(tapPt, outwardDir.x, outwardDir.y, segs);
+    const hitNeg = castAutoCurveRay(tapPt, -outwardDir.x, -outwardDir.y, segs);
+    const tPos = hitPos ? hitPos.t : 0;
+    const tNeg = hitNeg ? hitNeg.t : 0;
+    const margin = Math.min(0.6, sp * 0.25);
+    const minT = -tNeg + margin;
+    const maxT = tPos - margin;
+    if (maxT <= minT) return tapPt;
+
+    const totalSpan = tNeg + tPos;
+    const maxSteps = Math.floor((totalSpan - margin) / sp);
+    if (maxSteps < 1) return tapPt;
+
+    const startStep = clamp(Math.round(tNeg / sp), 1, maxSteps);
+    const stepOrder: number[] = [];
+    for (let k = startStep; k <= maxSteps; k++) stepOrder.push(k);
+    for (let k = startStep - 1; k >= 1; k--) stepOrder.push(k);
+
+    const occTol = Math.max(sp * 0.65, 1.0);
+    for (const k of stepOrder) {
+      const t = k * sp - tNeg;
+      if (t < minT || t > maxT) continue;
+      const candidate: Coordinate = {
+        x: clamp(tapPt.x + outwardDir.x * t, 0.1, width - 0.1),
+        y: clamp(tapPt.y + outwardDir.y * t, 0.1, height - 0.1),
+      };
+      const candChord = findAutoCurveChordAtPoint(candidate);
+      if (!candChord) continue;
+      const cmx = (candChord.p1.x + candChord.p2.x) / 2;
+      const cmy = (candChord.p1.y + candChord.p2.y) / 2;
+      const occupied = objects.some((o) => {
+        if (o.type !== "arc") return false;
+        const omx = (o.x1 + o.x2) / 2;
+        const omy = (o.y1 + o.y2) / 2;
+        return Math.hypot(cmx - omx, cmy - omy) < occTol;
+      });
+      if (!occupied) {
+        return candidate;
+      }
+    }
+
+    return tapPt;
+  }
+
+  function createAutoExtendArcAtTap(rawTapPt: Coordinate) {
     if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    const tapPt = quantizeTapWithSpacing(rawTapPt);
     const chord = findAutoCurveChordAtPoint(tapPt);
     if (!chord) return;
     const { p1, p2, outwardDir } = chord;
@@ -5501,8 +5619,52 @@ export default function Workspace({ document, onBack }: Props) {
                     }}
                     title="Ketuk 1× di antara 2 garis untuk langsung membuat kurva tepi-ke-tepi"
                   >
-                    {autoExtendArc ? pick("Auto-Tepi ON (1× Tap)", "Auto-Edge ON (1-Tap)") : pick("Auto-Tepi", "Auto-Edge")}
+                    {autoExtendArc ? pick("Auto-Tepi ON", "Auto-Edge ON") : pick("Auto-Tepi", "Auto-Edge")}
                   </button>
+                  {autoExtendArc && (
+                    <div className="ws-curve-dir-group" role="group" aria-label={pick("Arah Auto-Tepi", "Auto-Edge Direction")}>
+                      {([
+                        { id: "auto", label: "Auto", title: pick("Otomatis semua sudut", "Auto all angles") },
+                        { id: "h", label: "↔", title: pick("Horizontal", "Horizontal") },
+                        { id: "v", label: "↕", title: pick("Vertikal", "Vertical") },
+                        { id: "d1", label: "╲", title: pick("Diagonal ╲", "Diagonal ╲") },
+                        { id: "d2", label: "╱", title: pick("Diagonal /", "Diagonal /") },
+                      ] as const).map((dir) => (
+                        <button
+                          key={dir.id}
+                          type="button"
+                          className={`ws-glass-btn ws-curve-dir-btn ${autoExtendArcDir === dir.id ? "active" : ""}`}
+                          title={dir.title}
+                          onClick={() => setAutoExtendArcDir(dir.id)}
+                        >
+                          {dir.label}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className={`ws-glass-btn ws-curve-dir-btn ${autoExtendArcFlip ? "active" : ""}`}
+                        title={pick("Balik sisi cembung (kiri/kanan atau atas/bawah)", "Flip default bulge side")}
+                        onClick={() => setAutoExtendArcFlip((f) => !f)}
+                      >
+                        {autoExtendArcFlip ? "↺" : "↻"}
+                      </button>
+                      <label className="ws-curve-spacing-input" title={pick("Jarak antar kurva otomatis (0 = bebas)", "Auto-curve spacing in mm (0 = free)")}>
+                        <span>{pick("Jarak", "Gap")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={25}
+                          step={0.5}
+                          value={autoExtendArcSpacingMm}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.currentTarget.value);
+                            setAutoExtendArcSpacingMm(Number.isFinite(val) ? clamp(val, 0, 25) : 0);
+                          }}
+                        />
+                        <span>mm</span>
+                      </label>
+                    </div>
+                  )}
                 </>
               )}
               {selectedObject?.type === "arc" && (

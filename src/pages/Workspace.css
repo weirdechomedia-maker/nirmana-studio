@@ -2082,3 +2082,47 @@
   min-width: 36px;
   text-align: right;
 }
+
+.ws-curve-dir-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ws-curve-dir-btn {
+  padding: 0 7px;
+  min-width: 28px;
+  font-size: 11px;
+}
+
+.ws-curve-spacing-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ws-curve-spacing-input input {
+  width: 36px;
+  background: rgba(15, 18, 24, 0.72);
+  border: 1px solid rgba(216, 243, 106, 0.35);
+  border-radius: 6px;
+  color: #d8f36a;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  padding: 2px 3px;
+  outline: none;
+}
+
+.ws-curve-spacing-input input:focus {
+  border-color: #d8f36a;
+}
