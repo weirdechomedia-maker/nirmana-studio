@@ -816,6 +816,11 @@ export default function Workspace({ document, onBack }: Props) {
   const [autoExtendArcDir, setAutoExtendArcDir] = useState<"auto" | "h" | "v" | "d1" | "d2">("auto");
   const [autoExtendArcFlip, setAutoExtendArcFlip] = useState<boolean>(false);
   const [autoExtendArcSpacingMm, setAutoExtendArcSpacingMm] = useState<number>(2);
+  const [autoHatchLine, setAutoHatchLine] = useState<boolean>(false);
+  const [autoHatchLineMode, setAutoHatchLineMode] = useState<"parallel" | "fan">("fan");
+  const [autoHatchLineDir, setAutoHatchLineDir] = useState<"auto" | "h" | "v" | "d1" | "d2">("auto");
+  const [autoHatchLineSpacingMm, setAutoHatchLineSpacingMm] = useState<number>(2);
+  const [autoHatchPivot, setAutoHatchPivot] = useState<Coordinate | null>(null);
   const [propRepeatMode, setPropRepeatMode] = useState<ProportionalRepeatMode>("grid");
   const [propRepeatCols, setPropRepeatCols] = useState<number>(3);
   const [propRepeatRows, setPropRepeatRows] = useState<number>(3);
@@ -2067,9 +2072,12 @@ export default function Workspace({ document, onBack }: Props) {
   function snapToGrid(point: Coordinate): Coordinate {
     // Magnet sudut kanvas (termasuk pojok bawah A4 297mm), pusat kanvas, & ujung objek selalu aktif
     // baik saat Snap to Grid ON maupun OFF agar garis sudut-ke-sudut presisi tanpa berlebih/kurang.
-    const magneticTol = snapEnabled
-      ? Math.max(5.5, gridSpacingMm * 0.5)
-      : 4.5;
+    const magneticTol =
+      gridSpacingMm < 5
+        ? Math.max(0.45, gridSpacingMm * 0.45)
+        : snapEnabled
+          ? Math.max(5.5, gridSpacingMm * 0.5)
+          : 4.5;
     const smartPt = findSmartSnapPoint(point, objects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
     if (smartPt) return smartPt;
     if (!snapEnabled) {
@@ -2091,9 +2099,12 @@ export default function Workspace({ document, onBack }: Props) {
   ): Coordinate {
     // Prioritaskan magnet ke 4 sudut kanvas (memungkinkan diagonal sudut-ke-sudut A4 54.7°!),
     // titik tengah sisi, pusat kanvas, atau ujung garis lain — baik saat Snap ON maupun OFF!
-    const magneticTol = snapEnabled
-      ? Math.max(6, gridSpacingMm * 0.55)
-      : 4.8;
+    const magneticTol =
+      gridSpacingMm < 5
+        ? Math.max(0.45, gridSpacingMm * 0.48)
+        : snapEnabled
+          ? Math.max(6, gridSpacingMm * 0.55)
+          : 4.8;
     const smartEnd = findSmartSnapPoint(rawEnd, objects, magneticTol, width, height, snapEnabled ? gridSpacingMm : 0);
     if (smartEnd) return smartEnd;
     // Snap OFF → garis bebas (dengan clamp tepi kertas).
@@ -2647,6 +2658,12 @@ export default function Workspace({ document, onBack }: Props) {
       return;
     }
 
+    if (activeTool === "line" && autoHatchLine) {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+      createAutoHatchLineAtTap(getRawCoordinate(event));
+      return;
+    }
+
     if (activeTool === "arc") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
 
@@ -2849,6 +2866,7 @@ export default function Workspace({ document, onBack }: Props) {
     }
 
     if (activeTool === "line") {
+      if (autoHatchLine) return;
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -3403,7 +3421,7 @@ export default function Workspace({ document, onBack }: Props) {
       const end = getOctilinearEnd(lineStart, getRawCoordinate(event));
 
       // Panjang minimal garis: saat Auto-Extend aktif cukup tarikan pendek >= 2 mm untuk tentukan arah!
-      const minLineLen = autoExtendLine ? 2 : snapEnabled ? gridSpacingMm : 0.5;
+      const minLineLen = autoExtendLine ? Math.min(2, Math.max(0.8, gridSpacingMm)) : snapEnabled ? gridSpacingMm : 0.5;
       if (Math.hypot(end.x - lineStart.x, end.y - lineStart.y) >= minLineLen) {
         const seg = autoExtendLine
           ? extendLineToBoundaries(lineStart, end, objects, width, height)
@@ -4130,6 +4148,7 @@ export default function Workspace({ document, onBack }: Props) {
       const layer = layers.find((l) => l.id === obj.layerId);
       if (layer && !layer.visible) continue;
       if (obj.type === "line") {
+        if (obj.isHatch) continue;
         segs.push({ a: { x: obj.x1, y: obj.y1 }, b: { x: obj.x2, y: obj.y2 }, isObj: true });
       } else if (obj.type === "rectangle" && obj.stroke !== "none") {
         const p0 = { x: obj.x, y: obj.y };
@@ -4404,6 +4423,229 @@ export default function Workspace({ document, onBack }: Props) {
     setArcStart(null);
     setArcEnd(null);
     setArcPreview(null);
+  }
+
+  function createAutoHatchLineAtTap(rawTapPt: Coordinate) {
+    if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
+    const sp = autoHatchLineSpacingMm > 0 && Number.isFinite(autoHatchLineSpacingMm) ? autoHatchLineSpacingMm : 2;
+    const segs = getAutoCurveBoundarySegs();
+
+    const commitLineSeg = (p1: Coordinate, p2: Coordinate, labelPrefix: string) => {
+      if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 0.8) return;
+      const line: DocumentObject = {
+        id: generateUuid(),
+        type: "line",
+        layerId: activeLayerId,
+        x1: Math.round(p1.x * 100) / 100,
+        y1: Math.round(p1.y * 100) / 100,
+        x2: Math.round(p2.x * 100) / 100,
+        y2: Math.round(p2.y * 100) / 100,
+        isHatch: true,
+        stroke: activeStroke === "none" ? "#202820" : activeStroke,
+        strokeWidth: activeStrokeWidth,
+        opacity: activeOpacity,
+        blendMode: activeBlendMode,
+      };
+      const mirroredLines = expandObjectWithMirror(line, mirrorMode, width, height, generateUuid);
+      commitObjects(
+        [...objects, ...mirroredLines],
+        mirroredLines.length > 1 ? `${labelPrefix} (${mirroredLines.length}× Mirror)` : labelPrefix,
+      );
+      selectOnly(line.id);
+    };
+
+    if (autoHatchLineMode === "fan") {
+      // Kumpulkan titik sudut struktural (bukan garis arsir) di sekitar area ketukan
+      const rawVerts: Coordinate[] = [];
+      for (const s of segs) {
+        rawVerts.push(s.a, s.b);
+      }
+      for (let i = 0; i < segs.length; i++) {
+        const s1 = segs[i];
+        for (let j = i + 1; j < segs.length; j++) {
+          const s2 = segs[j];
+          const a1 = s1.b.y - s1.a.y;
+          const b1 = s1.a.x - s1.b.x;
+          const c1 = a1 * s1.a.x + b1 * s1.a.y;
+          const a2 = s2.b.y - s2.a.y;
+          const b2 = s2.a.x - s2.b.x;
+          const c2 = a2 * s2.a.x + b2 * s2.a.y;
+          const det = a1 * b2 - a2 * b1;
+          if (Math.abs(det) < 1e-5) continue;
+          const ix = (b2 * c1 - b1 * c2) / det;
+          const iy = (a1 * c2 - a2 * c1) / det;
+          const on1 = ix >= Math.min(s1.a.x, s1.b.x) - 0.1 && ix <= Math.max(s1.a.x, s1.b.x) + 0.1 && iy >= Math.min(s1.a.y, s1.b.y) - 0.1 && iy <= Math.max(s1.a.y, s1.b.y) + 0.1;
+          const on2 = ix >= Math.min(s2.a.x, s2.b.x) - 0.1 && ix <= Math.max(s2.a.x, s2.b.x) + 0.1 && iy >= Math.min(s2.a.y, s2.b.y) - 0.1 && iy <= Math.max(s2.a.y, s2.b.y) + 0.1;
+          if (on1 && on2) {
+            rawVerts.push({ x: ix, y: iy });
+          }
+        }
+      }
+
+      const verts: Coordinate[] = [];
+      for (const v of rawVerts) {
+        if (!verts.some((u) => Math.hypot(u.x - v.x, u.y - v.y) < 0.5)) {
+          verts.push(v);
+        }
+      }
+      verts.sort((a, b) => Math.hypot(a.x - rawTapPt.x, a.y - rawTapPt.y) - Math.hypot(b.x - rawTapPt.x, b.y - rawTapPt.y));
+
+      // Jika belum ada sudut pusat terkunci, ketukan pertama mengunci sudut terdekat!
+      if (!autoHatchPivot) {
+        const nearest = verts[0];
+        if (nearest) {
+          setAutoHatchPivot(nearest);
+        }
+        return;
+      }
+
+      // Jika pengguna mengetuk tepat di sudut lain (< 2.5 mm dari sudut baru dan > 4 mm dari pivot lama), pindahkan pivot ke sudut baru
+      const nearest = verts[0];
+      if (nearest && Math.hypot(nearest.x - rawTapPt.x, nearest.y - rawTapPt.y) < 2.5 && Math.hypot(nearest.x - autoHatchPivot.x, nearest.y - autoHatchPivot.y) > 4) {
+        setAutoHatchPivot(nearest);
+        return;
+      }
+
+      const pivot = autoHatchPivot;
+      const dTap = Math.hypot(rawTapPt.x - pivot.x, rawTapPt.y - pivot.y);
+      if (dTap < 0.8) return;
+      const dirX = (rawTapPt.x - pivot.x) / dTap;
+      const dirY = (rawTapPt.y - pivot.y) / dTap;
+      const oppHit = castAutoCurveRay(pivot, dirX, dirY, segs);
+      if (!oppHit) return;
+
+      const targetSeg = oppHit.seg;
+      const sLen = Math.hypot(targetSeg.b.x - targetSeg.a.x, targetSeg.b.y - targetSeg.a.y);
+      if (sLen < 1) return;
+      const uxSeg = (targetSeg.b.x - targetSeg.a.x) / sLen;
+      const uySeg = (targetSeg.b.y - targetSeg.a.y) / sLen;
+      const probe: Coordinate = {
+        x: oppHit.pt.x - dirX * 0.35,
+        y: oppHit.pt.y - dirY * 0.35,
+      };
+      const otherSegs = segs.filter((s) => s !== targetSeg);
+      const wallPos = castAutoCurveRay(probe, uxSeg, uySeg, otherSegs);
+      const wallNeg = castAutoCurveRay(probe, -uxSeg, -uySeg, otherSegs);
+      const projHit = (oppHit.pt.x - targetSeg.a.x) * uxSeg + (oppHit.pt.y - targetSeg.a.y) * uySeg;
+      const minS = Math.max(0, wallNeg ? projHit - wallNeg.t : 0);
+      const maxS = Math.min(sLen, wallPos ? projHit + wallPos.t : sLen);
+      const cellEdgeLen = maxS - minS;
+      const margin = Math.min(0.6, sp * 0.25);
+      const maxSteps = Math.floor((cellEdgeLen - margin) / sp);
+      if (maxSteps < 1) return;
+
+      const startStep = clamp(Math.round((projHit - minS) / sp), 1, maxSteps);
+      const order: number[] = [];
+      for (let k = startStep; k <= maxSteps; k++) order.push(k);
+      for (let k = startStep - 1; k >= 1; k--) order.push(k);
+
+      const pTol = 0.8;
+      const eTol = Math.max(sp * 0.45, 0.35);
+      for (const k of order) {
+        const sDist = minS + k * sp;
+        if (sDist <= minS + margin * 0.5 || sDist >= maxS - margin * 0.5) continue;
+        const candPt: Coordinate = {
+          x: targetSeg.a.x + uxSeg * sDist,
+          y: targetSeg.a.y + uySeg * sDist,
+        };
+        const occupied = objects.some((o) => {
+          if (o.type !== "line") return false;
+          const matchA = Math.hypot(o.x1 - pivot.x, o.y1 - pivot.y) < pTol && Math.hypot(o.x2 - candPt.x, o.y2 - candPt.y) < eTol;
+          const matchB = Math.hypot(o.x2 - pivot.x, o.y2 - pivot.y) < pTol && Math.hypot(o.x1 - candPt.x, o.y1 - candPt.y) < eTol;
+          return matchA || matchB;
+        });
+        if (!occupied) {
+          commitLineSeg(pivot, candPt, "Garis Kipas");
+          return;
+        }
+      }
+      return;
+    }
+
+    // Mode Sejajar: garis arsir (isHatch) tidak membelah kotak, sehingga jarak sp tetap konsisten di dalam kotak
+    const anglesToTest: number[] =
+      autoHatchLineDir === "h"
+        ? [0]
+        : autoHatchLineDir === "v"
+          ? [Math.PI / 2]
+          : autoHatchLineDir === "d1"
+            ? [Math.PI / 4]
+            : autoHatchLineDir === "d2"
+              ? [(3 * Math.PI) / 4]
+              : Array.from({ length: 24 }, (_, i) => (i * Math.PI) / 24);
+
+    const findLineChord = (pt: Coordinate) => {
+      let bestObjPair: { len: number; p1: Coordinate; p2: Coordinate } | null = null;
+      let bestAnyPair: { len: number; p1: Coordinate; p2: Coordinate } | null = null;
+      for (const ang of anglesToTest) {
+        const ux = Math.cos(ang);
+        const uy = Math.sin(ang);
+        const hitPos = castAutoCurveRay(pt, ux, uy, segs);
+        const hitNeg = castAutoCurveRay(pt, -ux, -uy, segs);
+        if (!hitPos || !hitNeg) continue;
+        const totalLen = hitPos.t + hitNeg.t;
+        if (totalLen < 1.5) continue;
+        if (hitPos.seg.isObj && hitNeg.seg.isObj) {
+          if (!bestObjPair || totalLen < bestObjPair.len) {
+            bestObjPair = { len: totalLen, p1: hitNeg.pt, p2: hitPos.pt };
+          }
+        }
+        if (!bestAnyPair || totalLen < bestAnyPair.len) {
+          bestAnyPair = { len: totalLen, p1: hitNeg.pt, p2: hitPos.pt };
+        }
+      }
+      return bestObjPair ?? bestAnyPair;
+    };
+
+    const first = findLineChord(rawTapPt);
+    if (!first) return;
+    const dx = first.p2.x - first.p1.x;
+    const dy = first.p2.y - first.p1.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const hitPos = castAutoCurveRay(rawTapPt, nx, ny, segs);
+    const hitNeg = castAutoCurveRay(rawTapPt, -nx, -ny, segs);
+    const tPos = hitPos ? hitPos.t : 0;
+    const tNeg = hitNeg ? hitNeg.t : 0;
+    const margin = Math.min(0.6, sp * 0.25);
+    const minT = -tNeg + margin;
+    const maxT = tPos - margin;
+    const maxSteps = Math.floor((tNeg + tPos - margin) / sp);
+    if (maxSteps < 1 || maxT <= minT) {
+      commitLineSeg(first.p1, first.p2, "Garis Auto-Arsir");
+      return;
+    }
+
+    const startStep = clamp(Math.round(tNeg / sp), 1, maxSteps);
+    const order: number[] = [];
+    for (let k = startStep; k <= maxSteps; k++) order.push(k);
+    for (let k = startStep - 1; k >= 1; k--) order.push(k);
+
+    const occTol = Math.max(sp * 0.48, 0.35);
+    for (const k of order) {
+      const t = k * sp - tNeg;
+      if (t < minT || t > maxT) continue;
+      const candPt: Coordinate = {
+        x: clamp(rawTapPt.x + nx * t, 0.1, width - 0.1),
+        y: clamp(rawTapPt.y + ny * t, 0.1, height - 0.1),
+      };
+      const chord = findLineChord(candPt);
+      if (!chord) continue;
+      const cmx = (chord.p1.x + chord.p2.x) / 2;
+      const cmy = (chord.p1.y + chord.p2.y) / 2;
+      const occupied = objects.some((o) => {
+        if (o.type !== "line") return false;
+        const omx = (o.x1 + o.x2) / 2;
+        const omy = (o.y1 + o.y2) / 2;
+        return Math.hypot(cmx - omx, cmy - omy) < occTol;
+      });
+      if (!occupied) {
+        commitLineSeg(chord.p1, chord.p2, "Garis Auto-Arsir");
+        return;
+      }
+    }
   }
 
   function updateSelectedText(field: string, raw: string) {
@@ -5492,7 +5734,7 @@ export default function Workspace({ document, onBack }: Props) {
                   onChange={(e) => handleGridSpacingChange(e.currentTarget.value)}
                   aria-label="Ukuran Base Grid"
                 >
-                  {[5, 10, 15, 20, 25, 30].map((v) => (
+                  {[1, 2, 2.5, 5, 10, 15, 20, 25, 30].map((v) => (
                     <option key={v} value={v}>
                       {v} {gridUnit}
                     </option>
@@ -5604,8 +5846,86 @@ export default function Workspace({ document, onBack }: Props) {
             {leftToolbarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
 
-          {(activeTool === "arc" || selectedObject?.type === "arc") && (
-            <div className="ws-curve-context-bar" role="toolbar" aria-label="Kontrol Kurva Otomatis">
+          {(activeTool === "arc" || selectedObject?.type === "arc" || activeTool === "line") && (
+            <div className="ws-curve-context-bar" role="toolbar" aria-label="Kontrol Otomatis">
+              {activeTool === "line" && (
+                <>
+                  <button
+                    type="button"
+                    className={`ws-glass-btn ${autoHatchLine ? "active" : ""}`}
+                    onClick={() => {
+                      setAutoHatchLine((v) => !v);
+                      setLineStart(null);
+                      setLinePreview(null);
+                    }}
+                    title={pick("Ketuk 1× di dalam kotak/segitiga untuk membuat garis rapat otomatis", "Tap 1× inside a cell/triangle to auto-fill dense lines")}
+                  >
+                    {autoHatchLine ? pick("Auto-Arsir ON", "Auto-Hatch ON") : pick("Auto-Arsir", "Auto-Hatch")}
+                  </button>
+                  {autoHatchLine && (
+                    <div className="ws-curve-dir-group" role="group" aria-label={pick("Pengaturan Auto-Arsir", "Auto-Hatch Settings")}>
+                      <button
+                        type="button"
+                        className={`ws-glass-btn ${autoHatchLineMode === "fan" ? "active" : ""}`}
+                        onClick={() => setAutoHatchLineMode("fan")}
+                        title={pick("Pola kipas memancar dari sudut segitiga", "Fanning pattern radiating from a corner")}
+                      >
+                        {pick("Kipas", "Fan")}
+                      </button>
+                      {autoHatchLineMode === "fan" && autoHatchPivot && (
+                        <button
+                          type="button"
+                          className="ws-glass-btn"
+                          onClick={() => setAutoHatchPivot(null)}
+                          title={pick("Pilih ulang sudut pusat kipas", "Pick a new fan corner")}
+                        >
+                          {pick("Ganti Sudut", "New Corner")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`ws-glass-btn ${autoHatchLineMode === "parallel" ? "active" : ""}`}
+                        onClick={() => setAutoHatchLineMode("parallel")}
+                        title={pick("Garis sejajar tersusun rapi", "Evenly spaced parallel lines")}
+                      >
+                        {pick("Sejajar", "Parallel")}
+                      </button>
+                      {autoHatchLineMode === "parallel" && ([
+                        { id: "auto", label: "Auto", title: pick("Otomatis semua sudut", "Auto all angles") },
+                        { id: "h", label: "↔", title: pick("Horizontal", "Horizontal") },
+                        { id: "v", label: "↕", title: pick("Vertikal", "Vertical") },
+                        { id: "d1", label: "╲", title: pick("Diagonal ╲", "Diagonal ╲") },
+                        { id: "d2", label: "╱", title: pick("Diagonal /", "Diagonal /") },
+                      ] as const).map((dir) => (
+                        <button
+                          key={dir.id}
+                          type="button"
+                          className={`ws-glass-btn ws-curve-dir-btn ${autoHatchLineDir === dir.id ? "active" : ""}`}
+                          title={dir.title}
+                          onClick={() => setAutoHatchLineDir(dir.id)}
+                        >
+                          {dir.label}
+                        </button>
+                      ))}
+                      <label className="ws-curve-spacing-input" title={pick("Jarak antar garis otomatis (mm)", "Auto-line spacing (mm)")}>
+                        <span>{pick("Jarak", "Gap")}</span>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={25}
+                          step={0.5}
+                          value={autoHatchLineSpacingMm}
+                          onChange={(e) => {
+                            const val = Number.parseFloat(e.currentTarget.value);
+                            setAutoHatchLineSpacingMm(Number.isFinite(val) ? clamp(val, 0.5, 25) : 1);
+                          }}
+                        />
+                        <span>mm</span>
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
               {activeTool === "arc" && (
                 <>
                   <button
@@ -6909,6 +7229,13 @@ export default function Workspace({ document, onBack }: Props) {
                       r="1.2"
                       fill="#8bbd45"
                     />
+                  </g>
+                )}
+
+                {activeTool === "line" && autoHatchLine && autoHatchLineMode === "fan" && autoHatchPivot && (
+                  <g pointerEvents="none">
+                    <circle cx={autoHatchPivot.x} cy={autoHatchPivot.y} r="3.2" fill="none" stroke="#8bbd45" strokeWidth="0.9" />
+                    <circle cx={autoHatchPivot.x} cy={autoHatchPivot.y} r="1.4" fill="#d8f36a" stroke="#202820" strokeWidth="0.4" />
                   </g>
                 )}
 

@@ -554,7 +554,7 @@ export function findSmartSnapPointWithStats(
   }
 
   const inv = 1 / index.cellSize;
-  const segTol = Math.max(4.0, toleranceMm * 0.9);
+  const segTol = toleranceMm < 4.0 ? Math.max(0.35, toleranceMm * 0.9) : Math.max(4.0, toleranceMm * 0.9);
   const segSearchRadius = Math.max(toleranceMm + 0.5, segTol);
 
   const tRetStart = now();

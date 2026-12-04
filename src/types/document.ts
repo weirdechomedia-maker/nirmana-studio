@@ -91,6 +91,7 @@ export interface LineObject extends ObjectStyle {
   y1: number;
   x2: number;
   y2: number;
+  isHatch?: boolean;
   rotation?: number;
   pivotX?: number;
   pivotY?: number;
