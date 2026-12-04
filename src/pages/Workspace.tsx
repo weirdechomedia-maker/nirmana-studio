@@ -349,6 +349,81 @@ function rotatePoint(
   };
 }
 
+/**
+ * Membatasi parameter jarak `t` sepanjang garis (bx,by)+t*(ux,uy) agar titiknya tetap
+ * di dalam kertas. Berbeda dengan clamp per koordinat, arah garis tidak berubah sehingga
+ * garis sejajar/diagonal tetap lurus saat menyentuh tepi kertas.
+ * Jika garis dasarnya sama sekali di luar kertas, `t` dikembalikan apa adanya.
+ */
+function clampAlongToPaper(
+  bx: number,
+  by: number,
+  ux: number,
+  uy: number,
+  t: number,
+  paperW: number,
+  paperH: number,
+): number {
+  let lo = -Infinity;
+  let hi = Infinity;
+  const axes: Array<[number, number, number]> = [
+    [bx, ux, paperW],
+    [by, uy, paperH],
+  ];
+  for (const [base, dir, max] of axes) {
+    if (Math.abs(dir) > 1e-9) {
+      const t0 = (0 - base) / dir;
+      const t1 = (max - base) / dir;
+      lo = Math.max(lo, Math.min(t0, t1));
+      hi = Math.min(hi, Math.max(t0, t1));
+    } else if (base < 0 || base > max) {
+      return t;
+    }
+  }
+  if (!(lo <= hi)) return t;
+  return Math.min(Math.max(t, lo), hi);
+}
+
+/**
+ * Memotong segmen ke dalam kertas (Liang–Barsky) tanpa mengubah arahnya.
+ * Mengembalikan null jika segmen seluruhnya di luar kertas.
+ */
+function clipSegmentToPaper(
+  p0: Coordinate,
+  p1: Coordinate,
+  paperW: number,
+  paperH: number,
+): [Coordinate, Coordinate] | null {
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  let t0 = 0;
+  let t1 = 1;
+  const checks: Array<[number, number]> = [
+    [-dx, p0.x - 0],
+    [dx, paperW - p0.x],
+    [-dy, p0.y - 0],
+    [dy, paperH - p0.y],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return null;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return null;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return null;
+      if (r < t1) t1 = r;
+    }
+  }
+  return [
+    { x: p0.x + t0 * dx, y: p0.y + t0 * dy },
+    { x: p0.x + t1 * dx, y: p0.y + t1 * dy },
+  ];
+}
+
 function getArcExtremePoints(object: Extract<DocumentObject, { type: "arc" }>) {
   const points: Coordinate[] = [
     { x: object.x1, y: object.y1 },
@@ -926,8 +1001,16 @@ export default function Workspace({ document, onBack }: Props) {
       if (obj.type !== "brush" || obj.points.length !== 2) continue;
       const layer = layers.find((l) => l.id === obj.layerId);
       if (layer && !layer.visible) continue;
-      const a = obj.points[0];
-      const b = obj.points[1];
+      // Titik tersimpan ada di ruang kanonik; bila goresan referensi pernah dirotasi,
+      // pakai posisi hasil rotasinya agar menempel ke sisi yang terlihat di layar.
+      let a: Coordinate = obj.points[0];
+      let b: Coordinate = obj.points[1];
+      const refRotation = getRotation(obj);
+      if (refRotation !== 0) {
+        const refPivot = getPivot(obj);
+        a = rotatePoint(a.x, a.y, refPivot.x, refPivot.y, refRotation);
+        b = rotatePoint(b.x, b.y, refPivot.x, refPivot.y, refRotation);
+      }
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const len = Math.hypot(dx, dy);
@@ -971,9 +1054,11 @@ export default function Workspace({ document, onBack }: Props) {
 
       if (distFromIdeal < bestScore) {
         bestScore = distFromIdeal;
+        // Batasi di sepanjang garis (bukan per koordinat) agar tetap sejajar di tepi kertas.
+        const startAlong = clampAlongToPaper(a.x + ox, a.y + oy, ux, uy, snappedAlong, width, height);
         bestStart = {
-          x: clamp(a.x + ux * snappedAlong + ox, 0, width),
-          y: clamp(a.y + uy * snappedAlong + oy, 0, height),
+          x: clamp(a.x + ox + ux * startAlong, 0, width),
+          y: clamp(a.y + oy + uy * startAlong, 0, height),
         };
         bestMeta = { ax: a.x, ay: a.y, bx: b.x, by: b.y, ux, uy, ox, oy };
       }
@@ -1006,9 +1091,11 @@ export default function Workspace({ document, onBack }: Props) {
         snappedAlong = Math.round(rawAlong / step) * step;
       }
 
+      // Batasi di sepanjang garis (bukan per koordinat) agar tetap sejajar di tepi kertas.
+      const endAlong = clampAlongToPaper(ax + ox, ay + oy, ux, uy, snappedAlong, width, height);
       return {
-        x: clamp(ax + ox + ux * snappedAlong, 0, width),
-        y: clamp(ay + oy + uy * snappedAlong, 0, height),
+        x: clamp(ax + ox + ux * endAlong, 0, width),
+        y: clamp(ay + oy + uy * endAlong, 0, height),
       };
     }
 
@@ -1992,9 +2079,10 @@ export default function Workspace({ document, onBack }: Props) {
       "image/jpeg",
       "image/webp",
       "image/gif",
+      "image/svg+xml",
     ];
-    if (!allowedRefImageTypes.includes(file.type)) {
-      alert("Pilih file gambar PNG, JPG, WebP, atau GIF.");
+    if (!allowedRefImageTypes.includes(file.type) && !file.name.toLowerCase().endsWith(".svg")) {
+      alert("Pilih file gambar PNG, JPG, WebP, GIF, atau SVG.");
       event.target.value = "";
       return;
     }
@@ -3217,15 +3305,28 @@ export default function Workspace({ document, onBack }: Props) {
           const secondStrokeColor = isInvertBrush
             ? computeInvertBlendColor(brushSecondColor, canvasBackground)
             : brushSecondColor;
-          createdBaseStrokes.push({
-            ...strokeObj,
-            id: generateUuid(),
-            points: [
-              { x: clamp(pts[0].x + dualOff.x, 0, width), y: clamp(pts[0].y + dualOff.y, 0, height) },
-              { x: clamp(pts[1].x + dualOff.x, 0, width), y: clamp(pts[1].y + dualOff.y, 0, height) },
-            ],
-            stroke: secondStrokeColor,
-          });
+          // Potong pita kedua ke dalam kertas tanpa mengubah arahnya (clamp per koordinat
+          // membuat garis diagonal miring saat melewati tepi kertas).
+          const clippedSecond = clipSegmentToPaper(
+            { x: pts[0].x + dualOff.x, y: pts[0].y + dualOff.y },
+            { x: pts[1].x + dualOff.x, y: pts[1].y + dualOff.y },
+            width,
+            height,
+          );
+          if (
+            clippedSecond &&
+            Math.hypot(
+              clippedSecond[1].x - clippedSecond[0].x,
+              clippedSecond[1].y - clippedSecond[0].y,
+            ) >= 0.5
+          ) {
+            createdBaseStrokes.push({
+              ...strokeObj,
+              id: generateUuid(),
+              points: [clippedSecond[0], clippedSecond[1]],
+              stroke: secondStrokeColor,
+            });
+          }
         }
       }
       const mirroredStrokes = createdBaseStrokes.flatMap((baseObj) =>
@@ -7967,7 +8068,7 @@ export default function Workspace({ document, onBack }: Props) {
                   <input
                     ref={refImageInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg"
                     style={{ display: "none" }}
                     onChange={handleImportRefImage}
                   />

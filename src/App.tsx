@@ -376,8 +376,25 @@ function App() {
     setImporting(true);
 
     try {
-      const buffer = await file.arrayBuffer();
-      const imported = await readNirmanaFile(buffer);
+      const lowerName = file.name.toLowerCase();
+      if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(lowerName) || (file.type.startsWith("image/") && file.type !== "image/svg+xml")) {
+        window.alert(
+          "File PNG/JPG adalah gambar datar (bukan vektor), jadi garisnya tidak bisa di-Fill warna.\n\nUntuk melanjutkan proyek agar bisa di-Fill dan diedit lagi, impor file .nirmana atau .svg.\nJika hanya ingin menjiplak PNG sebagai panduan, buka kanvas lalu unggah lewat menu Gambar Referensi."
+        );
+        return;
+      }
+
+      let imported: NirmanaDocument;
+      let isSvgImport = false;
+      if (lowerName.endsWith(".svg") || file.type === "image/svg+xml") {
+        const svgText = await file.text();
+        const { readSvgAsNirmanaDocument } = await import("./engine/svgImport");
+        imported = readSvgAsNirmanaDocument(svgText, file.name);
+        isSvgImport = true;
+      } else {
+        const buffer = await file.arrayBuffer();
+        imported = await readNirmanaFile(buffer);
+      }
 
       const existing = await getDocument(imported.id);
 
@@ -389,9 +406,11 @@ function App() {
       await loadProjects();
 
       window.alert(
-        existing
-          ? "Proyek berhasil diimpor dengan ID baru karena ID sebelumnya sudah digunakan."
-          : "Proyek berhasil diimpor."
+        isSvgImport
+          ? `Proyek SVG berhasil diimpor (${imported.objects.length} objek vektor) dan siap di-Fill / diedit.`
+          : existing
+            ? "Proyek berhasil diimpor dengan ID baru karena ID sebelumnya sudah digunakan."
+            : "Proyek berhasil diimpor."
       );
     } catch (error) {
       console.error("Gagal mengimpor proyek:", error);
@@ -1017,7 +1036,7 @@ function App() {
                 <input
                   ref={importInputRef}
                   type="file"
-                  accept=".nirmana,application/zip"
+                  accept=".nirmana,.svg,application/zip,image/svg+xml"
                   hidden
                   onChange={event => {
                     const file = event.target.files?.[0];

@@ -4,6 +4,7 @@ const FORMAT = "aispora-nirmana";
 const FORMAT_VERSION = 1;
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+const MAX_MANIFEST_SIZE = 100_000;
 const VALID_BLEND_MODES = new Set(["normal", "multiply", "screen", "overlay", "difference", "exclusion"]);
 const VALID_GRADIENT_DIRECTIONS = new Set(["linear-h", "linear-left", "linear-v", "linear-up", "diag-45", "diag-135", "diag-nw", "diag-sw", "radial"]);
 const VALID_BRUSH_TEXTURES = new Set(["smooth", "charcoal", "spray", "ink", "glow", "invert"]);
@@ -264,13 +265,32 @@ export async function readNirmanaFile(buffer: ArrayBuffer): Promise<NirmanaDocum
   }
 
   let files: Record<string, Uint8Array>;
+  let oversizedEntry = false;
 
   const { strFromU8, unzipSync } = await import("fflate");
 
   try {
-    files = unzipSync(new Uint8Array(buffer));
+    // Guard zip bomb: hanya ekstrak dua entri yang dikenal, dan tolak entri yang
+    // ukuran aslinya (menurut header ZIP) melebihi batas SEBELUM dikembangkan di memori.
+    files = unzipSync(new Uint8Array(buffer), {
+      filter: (file) => {
+        let limit: number;
+        if (file.name === "manifest.json") limit = MAX_MANIFEST_SIZE;
+        else if (file.name === "document.json") limit = MAX_DOCUMENT_SIZE;
+        else return false;
+        if (file.originalSize > limit) {
+          oversizedEntry = true;
+          return false;
+        }
+        return true;
+      },
+    });
   } catch {
     throw new Error("File bukan arsip ZIP .nirmana yang valid.");
+  }
+
+  if (oversizedEntry) {
+    throw new Error("Isi dokumen melebihi batas ukuran yang diizinkan.");
   }
 
   const manifestBytes = files["manifest.json"];
@@ -280,8 +300,9 @@ export async function readNirmanaFile(buffer: ArrayBuffer): Promise<NirmanaDocum
     throw new Error("Arsip tidak memiliki manifest.json atau document.json.");
   }
 
+  // Cek ulang pada ukuran hasil ekstraksi (header ZIP bisa berbohong).
   if (
-    manifestBytes.byteLength > 100_000 ||
+    manifestBytes.byteLength > MAX_MANIFEST_SIZE ||
     documentBytes.byteLength > MAX_DOCUMENT_SIZE
   ) {
     throw new Error("Isi dokumen melebihi batas ukuran yang diizinkan.");

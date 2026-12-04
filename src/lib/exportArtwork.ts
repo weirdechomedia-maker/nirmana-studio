@@ -71,21 +71,125 @@ function getArcPath(
   return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArcFlag} ${sweepFlag} ${p2.x} ${p2.y}`;
 }
 
+/**
+ * Pusat bounding box objek di ruang kanonik (sebelum rotasi).
+ * Harus sama dengan fallback getPivot() di Workspace.tsx: kanvas memutar objek
+ * yang belum punya pivotX/pivotY di sekitar pusat bounds-nya, bukan titik (0,0).
+ */
+function getCanonicalCenter(obj: DocumentObject): PolygonPoint {
+  let minX: number;
+  let maxX: number;
+  let minY: number;
+  let maxY: number;
+
+  switch (obj.type) {
+    case "point":
+      minX = maxX = obj.x;
+      minY = maxY = obj.y;
+      break;
+    case "line":
+      minX = Math.min(obj.x1, obj.x2);
+      maxX = Math.max(obj.x1, obj.x2);
+      minY = Math.min(obj.y1, obj.y2);
+      maxY = Math.max(obj.y1, obj.y2);
+      break;
+    case "rectangle":
+      minX = obj.x;
+      maxX = obj.x + obj.width;
+      minY = obj.y;
+      maxY = obj.y + obj.height;
+      break;
+    case "circle":
+      minX = obj.cx - obj.radius;
+      maxX = obj.cx + obj.radius;
+      minY = obj.cy - obj.radius;
+      maxY = obj.cy + obj.radius;
+      break;
+    case "polygon":
+    case "brush": {
+      const xs = obj.points.map((p) => p.x);
+      const ys = obj.points.map((p) => p.y);
+      minX = Math.min(...xs);
+      maxX = Math.max(...xs);
+      minY = Math.min(...ys);
+      maxY = Math.max(...ys);
+      break;
+    }
+    case "text": {
+      const textWidth = obj.content.length * obj.fontSize * 0.6;
+      minX = obj.x;
+      maxX = obj.x + textWidth;
+      minY = obj.y - obj.fontSize;
+      maxY = obj.y;
+      break;
+    }
+    case "arc": {
+      const pts: PolygonPoint[] = [
+        { x: obj.x1, y: obj.y1 },
+        { x: obj.xm, y: obj.ym },
+        { x: obj.x2, y: obj.y2 },
+      ];
+      const p1 = pts[0];
+      const pm = pts[1];
+      const p2 = pts[2];
+      const d =
+        2 * (p1.x * (pm.y - p2.y) + pm.x * (p2.y - p1.y) + p2.x * (p1.y - pm.y));
+      if (Math.abs(d) >= 1e-6) {
+        const p1Sq = p1.x * p1.x + p1.y * p1.y;
+        const pmSq = pm.x * pm.x + pm.y * pm.y;
+        const p2Sq = p2.x * p2.x + p2.y * p2.y;
+        const cx =
+          (p1Sq * (pm.y - p2.y) + pmSq * (p2.y - p1.y) + p2Sq * (p1.y - pm.y)) / d;
+        const cy =
+          (p1Sq * (p2.x - pm.x) + pmSq * (p1.x - p2.x) + p2Sq * (pm.x - p1.x)) / d;
+        const r = Math.hypot(p1.x - cx, p1.y - cy);
+        if (Number.isFinite(r) && r >= 1e-6) {
+          const TAU = Math.PI * 2;
+          const pos = (a: number) => ((a % TAU) + TAU) % TAU;
+          const a1 = Math.atan2(p1.y - cy, p1.x - cx);
+          const am = Math.atan2(pm.y - cy, pm.x - cx);
+          const a2 = Math.atan2(p2.y - cy, p2.x - cx);
+          const sweepCw = pos(a2 - a1);
+          const positive = pos(am - a1) <= sweepCw;
+          const total = positive ? sweepCw : pos(a1 - a2);
+          const steps = 16;
+          for (let i = 0; i <= steps; i += 1) {
+            const angle = positive
+              ? a1 + (total * i) / steps
+              : a1 - (total * i) / steps;
+            pts.push({ x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) });
+          }
+        }
+      }
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      minX = Math.min(...xs);
+      maxX = Math.max(...xs);
+      minY = Math.min(...ys);
+      maxY = Math.max(...ys);
+      break;
+    }
+  }
+
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
 function getTransformAttr(obj: DocumentObject): string {
   const rot =
     typeof obj.rotation === "number" && Number.isFinite(obj.rotation)
       ? obj.rotation
       : 0;
   if (rot === 0) return "";
-  const px =
-    typeof obj.pivotX === "number" && Number.isFinite(obj.pivotX)
-      ? obj.pivotX
-      : 0;
-  const py =
-    typeof obj.pivotY === "number" && Number.isFinite(obj.pivotY)
-      ? obj.pivotY
-      : 0;
-  return ` transform="rotate(${rot} ${px} ${py})"`;
+  const hasPivot =
+    typeof obj.pivotX === "number" &&
+    Number.isFinite(obj.pivotX) &&
+    typeof obj.pivotY === "number" &&
+    Number.isFinite(obj.pivotY);
+  // Pivot tersimpan dipakai apa adanya; bila kosong, pakai pusat bounds seperti di kanvas.
+  const pivot = hasPivot
+    ? { x: obj.pivotX as number, y: obj.pivotY as number }
+    : getCanonicalCenter(obj);
+  return ` transform="rotate(${rot} ${pivot.x} ${pivot.y})"`;
 }
 
 function resolveObjectFill(obj: DocumentObject, fallback = "none"): string {
