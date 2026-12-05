@@ -7662,7 +7662,7 @@ export default function Workspace({ document, onBack }: Props) {
               <span className="ws-longpress-hint">
                 {pick("Tahan menu/alat: info", "Hold menu/tool: info")}
               </span>
-              <span>{objects.length} obj · {activeTool.toUpperCase()} · v46.23</span>
+              <span>{objects.length} obj · {activeTool.toUpperCase()} · v46.28</span>
             </div>
           </footer>
         </section>

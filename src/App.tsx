@@ -62,6 +62,7 @@ import { generateUuid } from "./lib/uuid";
 import { getPointShapePath, getSmoothBrushPath } from "./lib/pointShapes";
 import { SUPPORT_CONFIG } from "./config/support";
 import { HELP_TREE_DATA } from "./data/helpTree";
+import { initWasmEngine, isWasmEngineActive } from "./lib/wasmEngine";
 import { useLang } from "./lib/i18n";
 import {
   backupProjectsToDrive,
@@ -264,6 +265,12 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 }
 
 function App() {
+  const [wasmReady, setWasmReady] = useState(false);
+  useEffect(() => {
+    void initWasmEngine().then((ok) => {
+      if (ok) setWasmReady(true);
+    });
+  }, []);
   const { lang, setLang, toggleLang, pick } = useLang();
   const [appTheme, setAppTheme] = useState<"dark" | "light">(() => {
     try {
@@ -1149,7 +1156,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.23</div>
+            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1347,7 +1354,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.23</div>
+            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1451,7 +1458,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.23</div>
+            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 

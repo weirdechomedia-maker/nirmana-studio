@@ -6,6 +6,7 @@ import type {
   PolygonPoint,
 } from "../types/document";
 import { normalizeHexColor } from "./stage1ColorLayer.js";
+import { opticalDeformPointsWithWasm } from "./wasmEngine";
 
 export type AutoShadingMode = "bevel-gradient" | "directional-layers" | "both";
 
@@ -545,6 +546,8 @@ export function applyDynamicPatternDeformation(
   const frequency = Math.max(1, Math.min(6, Math.round(options.frequency)));
   const w = (pt: PolygonPoint) =>
     warpPoint(pt, options.mode, strength, frequency, options.canvasWidth, options.canvasHeight);
+  const warpBatch = (pts: PolygonPoint[]) =>
+    opticalDeformPointsWithWasm(pts, options.mode, strength, frequency, options.canvasWidth, options.canvasHeight) ?? pts.map(w);
 
   return objects.map((obj) => {
     if (!targetIds.has(obj.id)) return obj;
@@ -559,7 +562,7 @@ export function applyDynamicPatternDeformation(
         { x: obj.x + obj.width, y: obj.y + obj.height },
         { x: obj.x, y: obj.y + obj.height },
       ].map((c) => rotatePointAround(c, px, py, rot));
-      const dense = subdivideClosedRing(corners, 5).map(w);
+      const dense = warpBatch(subdivideClosedRing(corners, 5));
       return {
         id: obj.id,
         type: "polygon",
@@ -582,7 +585,7 @@ export function applyDynamicPatternDeformation(
       const dense = worldPts.length <= 12 ? subdivideClosedRing(worldPts, 4) : worldPts;
       return {
         ...obj,
-        points: dense.map(w),
+        points: warpBatch(dense),
         rotation: 0,
       };
     }
@@ -600,7 +603,7 @@ export function applyDynamicPatternDeformation(
         id: obj.id,
         type: "polygon",
         layerId: obj.layerId,
-        points: ring.map(w),
+        points: warpBatch(ring),
         fill: obj.fill,
         fillGradient: obj.fillGradient,
         stroke: obj.stroke,

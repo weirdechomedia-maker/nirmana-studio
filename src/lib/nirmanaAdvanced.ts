@@ -1,4 +1,5 @@
 import type { DocumentLayer, DocumentObject, PolygonPoint } from "../types/document";
+import { distortPointsWithWasm } from "./wasmEngine";
 type Coordinate = PolygonPoint;
 
 export type DistortionMode = "bulge" | "pinch" | "swirl";
@@ -75,6 +76,8 @@ export function applyOpArtDistortion(
   const maxR = Math.hypot(cx, cy) * 0.92;
   const warp = (pt: Coordinate) =>
     distortPoint(pt, mode, strength, cx, cy, maxR);
+  const warpBatch = (pts: Coordinate[]) =>
+    distortPointsWithWasm(pts, mode, strength, cx, cy, maxR) ?? pts.map(warp);
 
   return objects.map((obj) => {
     if (!targetIds.has(obj.id)) return obj;
@@ -128,11 +131,11 @@ export function applyOpArtDistortion(
     }
 
     if (obj.type === "polygon") {
-      return { ...obj, points: obj.points.map(warp) };
+      return { ...obj, points: warpBatch(obj.points) };
     }
 
     if (obj.type === "brush") {
-      return { ...obj, points: obj.points.map(warp) };
+      return { ...obj, points: warpBatch(obj.points) };
     }
 
     if (obj.type === "circle") {
