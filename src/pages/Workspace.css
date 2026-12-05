@@ -2787,3 +2787,311 @@ details:not([open]) > summary .ws-collapse-icon {
   border: 1px solid #cbd5e1 !important;
   box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff !important;
 }
+
+/* === v46.14: Bottom Bar Long-Press Hint & Floating 3D Info Popup === */
+.ws-tool-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-bottom-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: 10px;
+}
+
+.ws-longpress-hint {
+  font-size: 10px;
+  color: #7dd3fc;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+:root[data-theme="light"] .ws-longpress-hint {
+  color: #0284c7 !important;
+  font-weight: 500;
+}
+
+.ws-tool,
+.ws-tool *,
+.ws-rail-btn,
+.ws-rail-btn *,
+.ws-drawer-topbar,
+.ws-drawer-topbar * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+.ws-tool,
+.ws-rail-btn {
+  touch-action: pan-y !important;
+}
+
+@media (max-width: 560px) {
+  .ws-longpress-hint {
+    font-size: 9.5px;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.ws-longpress-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999 !important;
+  background: rgba(8, 10, 14, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+:root[data-theme="light"] .ws-longpress-backdrop {
+  background: rgba(15, 23, 42, 0.34);
+}
+
+.ws-longpress-card {
+  width: min(420px, 100%);
+  max-height: 82vh;
+  overflow-y: auto;
+  border-radius: 20px;
+  padding: 18px 18px 16px;
+  background: #181c22;
+  border: 1px solid #2b323d;
+  color: #e2e8f0;
+  box-shadow:
+    12px 12px 28px rgba(0, 0, 0, 0.78),
+    -6px -6px 18px rgba(255, 255, 255, 0.04),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.08);
+  animation: wsLongPressPop 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes wsLongPressPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+:root[data-theme="light"] .ws-longpress-card {
+  background: #eef2f6;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: #0f172a;
+  box-shadow:
+    10px 10px 26px rgba(15, 23, 42, 0.22),
+    -6px -6px 18px rgba(255, 255, 255, 0.9);
+}
+
+.ws-longpress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.ws-longpress-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-longpress-title-wrap h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: inherit;
+}
+
+.ws-longpress-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(251, 146, 60, 0.16);
+  color: #fb923c;
+  border: 1px solid rgba(251, 146, 60, 0.35);
+}
+
+:root[data-theme="light"] .ws-longpress-badge {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0284c7;
+  border-color: rgba(2, 132, 199, 0.3);
+}
+
+.ws-longpress-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: linear-gradient(145deg, #252a33, #111419);
+  color: #cbd5e1;
+  box-shadow:
+    3px 3px 8px rgba(0, 0, 0, 0.7),
+    -2px -2px 6px rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme="light"] .ws-longpress-close {
+  background: linear-gradient(145deg, #f8fafc, #dbe4ee);
+  color: #334155;
+  box-shadow:
+    3px 3px 8px rgba(15, 23, 42, 0.14),
+    -2px -2px 6px rgba(255, 255, 255, 0.9);
+}
+
+.ws-longpress-desc {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+:root[data-theme="light"] .ws-longpress-desc {
+  color: #334155;
+}
+
+.ws-longpress-subs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ws-longpress-sub-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ws-longpress-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid #2e3642;
+  background: #12151a;
+  color: #94a3b8;
+  transition: transform 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.ws-longpress-chip.active {
+  color: #fb923c;
+  border-color: rgba(251, 146, 60, 0.55);
+  background: rgba(251, 146, 60, 0.12);
+}
+
+:root[data-theme="light"] .ws-longpress-chip {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+:root[data-theme="light"] .ws-longpress-chip.active {
+  color: #0284c7;
+  border-color: rgba(2, 132, 199, 0.5);
+  background: rgba(2, 132, 199, 0.12);
+}
+
+.ws-longpress-subdetail {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #12151a;
+  border: 1px solid #262c36;
+}
+
+.ws-longpress-subdetail strong {
+  display: block;
+  font-size: 12px;
+  color: #f8fafc;
+  margin-bottom: 4px;
+}
+
+.ws-longpress-subdetail p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+:root[data-theme="light"] .ws-longpress-subdetail {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+:root[data-theme="light"] .ws-longpress-subdetail strong {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .ws-longpress-subdetail p {
+  color: #475569;
+}
+
+.ws-longpress-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ws-longpress-action {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.35);
+}
+
+:root[data-theme="light"] .ws-longpress-action {
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);
+}
+
+.ws-longpress-dismiss {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #2f3744;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+:root[data-theme="light"] .ws-longpress-dismiss {
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.ws-drawer-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 768px) {
+  .ws-curve-context-bar {
+    max-width: calc(100vw - 144px) !important;
+  }
+}

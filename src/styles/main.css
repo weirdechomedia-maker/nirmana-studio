@@ -2970,3 +2970,201 @@ body {
     box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.75) !important;
   }
 }
+
+/* v46.12: 2-Level Interactive Help Tree Modal (Dark & Light 3D Embossed) */
+.help-tree-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.help-tree-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 13px;
+  background: #111418;
+  box-shadow: inset 2px 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.help-tree-tab {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.help-tree-tab.active {
+  background: linear-gradient(145deg, #262b34, #111419);
+  color: #38bdf8;
+  box-shadow: 3px 3px 8px rgba(0, 0, 0, 0.8), 0 0 0 1.5px rgba(56, 189, 248, 0.55);
+}
+
+.help-tree-section,
+.help-tree-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: #14171c;
+  border: 1px solid #242932;
+}
+
+.help-tree-branch {
+  border-left: 3px solid #38bdf8;
+}
+
+.help-tree-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+
+.help-tree-parent-desc {
+  margin: 0;
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.help-tree-nodes,
+.help-tree-subs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.help-tree-node,
+.help-tree-sub {
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(145deg, #262b34, #111419);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 3px 3px 7px rgba(0, 0, 0, 0.8), -1.5px -1.5px 4px rgba(68, 76, 90, 0.3);
+}
+
+.help-tree-node.is-menu.active {
+  color: #38bdf8;
+  box-shadow: 3px 3px 7px rgba(0, 0, 0, 0.8), 0 0 0 1.8px rgba(56, 189, 248, 0.85);
+}
+
+.help-tree-node.is-tool.active {
+  color: #a3e635;
+  box-shadow: 3px 3px 7px rgba(0, 0, 0, 0.8), 0 0 0 1.8px rgba(163, 230, 53, 0.85);
+}
+
+.help-tree-sub.active {
+  color: #fb923c;
+  box-shadow: 3px 3px 7px rgba(0, 0, 0, 0.8), 0 0 0 1.8px rgba(249, 115, 22, 0.85);
+}
+
+.help-tree-detail {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #181c22;
+  border: 1px solid #2b323d;
+  box-shadow: 4px 4px 12px rgba(0, 0, 0, 0.75);
+}
+
+.help-tree-detail strong {
+  display: block;
+  font-size: 13px;
+  color: #fb923c;
+  margin-bottom: 4px;
+}
+
+.help-tree-detail p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #f1f5f9;
+  line-height: 1.5;
+}
+
+.help-quick-gestures {
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #111418;
+}
+
+/* Light Mode for Interactive Help Tree Modal */
+:root[data-theme="light"] .help-tree-tabs {
+  background: #e2e8f0;
+  box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff;
+}
+
+:root[data-theme="light"] .help-tree-tab {
+  color: #334155;
+}
+
+:root[data-theme="light"] .help-tree-tab.active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0);
+  color: #0284c7;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 5px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.55);
+}
+
+:root[data-theme="light"] .help-tree-section,
+:root[data-theme="light"] .help-tree-branch,
+:root[data-theme="light"] .help-tree-detail {
+  background: #eef2f6;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 5px 5px 12px #cfd7e2, -4px -4px 10px #ffffff;
+}
+
+:root[data-theme="light"] .help-tree-branch {
+  border-left: 3px solid #0284c7;
+}
+
+:root[data-theme="light"] .help-tree-label {
+  color: #475569;
+}
+
+:root[data-theme="light"] .help-tree-parent-desc,
+:root[data-theme="light"] .help-tree-detail p,
+:root[data-theme="light"] .help-quick-gestures {
+  color: #1e293b;
+}
+
+:root[data-theme="light"] .help-quick-gestures {
+  background: #e2e8f0;
+}
+
+:root[data-theme="light"] .help-tree-node,
+:root[data-theme="light"] .help-tree-sub {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0);
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff;
+}
+
+:root[data-theme="light"] .help-tree-node.is-menu.active {
+  color: #0284c7;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff, 0 0 0 2px #0284c7;
+}
+
+:root[data-theme="light"] .help-tree-node.is-tool.active {
+  color: #4d7c0f;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff, 0 0 0 2px #65a30d;
+}
+
+:root[data-theme="light"] .help-tree-sub.active {
+  color: #ea580c;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff, 0 0 0 2px #f97316;
+}
+
+:root[data-theme="light"] .help-tree-detail strong {
+  color: #ea580c;
+}

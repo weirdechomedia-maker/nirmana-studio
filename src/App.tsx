@@ -61,6 +61,7 @@ import { createDocumentSettings, createNirmanaDocument, formatNirmanaTimestampNa
 import { generateUuid } from "./lib/uuid";
 import { getPointShapePath, getSmoothBrushPath } from "./lib/pointShapes";
 import { SUPPORT_CONFIG } from "./config/support";
+import { HELP_TREE_DATA } from "./data/helpTree";
 import { useLang } from "./lib/i18n";
 import {
   backupProjectsToDrive,
@@ -294,6 +295,9 @@ function App() {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [activeModal, setActiveModal] = useState<"settings" | "help" | "donate" | "account" | null>(null);
+  const [helpTreeTab, setHelpTreeTab] = useState<"tools" | "menu">("menu");
+  const [helpNodeId, setHelpNodeId] = useState<string>("layout");
+  const [helpSubId, setHelpSubId] = useState<string>("layout-backdrop");
   const [showDonateQris, setShowDonateQris] = useState(false);
   const [googleSession, setGoogleSession] = useState<GoogleAuthSession | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
@@ -951,24 +955,94 @@ function App() {
           </div>
         )}
 
-        {activeModal === "help" && (
-          <div className="studio-modal-body">
-            <ul className="help-guide-list">
-              <li>
-                <strong>Cubit &amp; Geser 2 Jari:</strong> Perbesar, perkecil, atau geser kanvas langsung di HP tanpa pindah tool, atau gunakan kapsul Zoom di tengah bawah.
-              </li>
-              <li>
-                <strong>Auto Grid &amp; Fill Irisan:</strong> Buat grid 5–300 mm di drawer Grid, warnai tiap sel dengan Fill, lalu klik <em>Sembunyikan Semua Garis</em> untuk hasil bersih.
-              </li>
-              <li>
-                <strong>Live Mirror &amp; Shadow 3D:</strong> Aktifkan cermin ¼ Kuadran / 8× di drawer Layout agar gambar simetris otomatis, lalu tambahkan bayangan lewat tool Brush mode Shadow 3D.
-              </li>
-              <li>
-                <strong>Simpan &amp; Export:</strong> Gunakan tombol <strong>PNG / SVG / Bingkai Pameran</strong> untuk gambar siap cetak, dan unduh file <strong>.nirmana</strong> di Proyek Saya untuk cadangan yang bisa diedit ulang.
-              </li>
-            </ul>
-          </div>
-        )}
+        {activeModal === "help" && (() => {
+          const nodes = HELP_TREE_DATA[helpTreeTab];
+          const activeNode = nodes.find((n) => n.id === helpNodeId) ?? nodes[0];
+          const activeSub = activeNode.subs.find((s) => s.id === helpSubId) ?? activeNode.subs[0];
+
+          return (
+            <div className="studio-modal-body help-tree-modal">
+              <div className="help-tree-tabs">
+                <button
+                  type="button"
+                  className={`help-tree-tab ${helpTreeTab === "menu" ? "active" : ""}`}
+                  onClick={() => {
+                    setHelpTreeTab("menu");
+                    setHelpNodeId(HELP_TREE_DATA.menu[0].id);
+                    setHelpSubId(HELP_TREE_DATA.menu[0].subs[0].id);
+                  }}
+                >
+                  {pick("Menu Tree (8 Panel)", "Menu Tree (8 Panels)")}
+                </button>
+                <button
+                  type="button"
+                  className={`help-tree-tab ${helpTreeTab === "tools" ? "active" : ""}`}
+                  onClick={() => {
+                    setHelpTreeTab("tools");
+                    setHelpNodeId(HELP_TREE_DATA.tools[0].id);
+                    setHelpSubId(HELP_TREE_DATA.tools[0].subs[0].id);
+                  }}
+                >
+                  {pick("Tools Tree (12 Alat)", "Tools Tree (12 Tools)")}
+                </button>
+              </div>
+
+              <div className="help-tree-section">
+                <span className="help-tree-label">
+                  {helpTreeTab === "menu"
+                    ? pick("1. Pilih Menu Utama:", "1. Select Main Menu:")
+                    : pick("1. Pilih Alat (Tool):", "1. Select Tool:")}
+                </span>
+                <div className="help-tree-nodes">
+                  {nodes.map((node) => (
+                    <button
+                      key={node.id}
+                      type="button"
+                      className={`help-tree-node ${helpTreeTab === "tools" ? "is-tool" : "is-menu"} ${activeNode.id === node.id ? "active" : ""}`}
+                      onClick={() => {
+                        setHelpNodeId(node.id);
+                        setHelpSubId(node.subs[0].id);
+                      }}
+                    >
+                      {pick(node.labelId, node.labelEn)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="help-tree-branch">
+                <span className="help-tree-label">
+                  {pick(`2. Menu di dalam "${activeNode.labelId}":`, `2. Inside "${activeNode.labelEn}":`)}
+                </span>
+                <p className="help-tree-parent-desc">{pick(activeNode.descId, activeNode.descEn)}</p>
+                <div className="help-tree-subs">
+                  {activeNode.subs.map((sub) => (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      className={`help-tree-sub ${activeSub.id === sub.id ? "active" : ""}`}
+                      onClick={() => setHelpSubId(sub.id)}
+                    >
+                      {pick(sub.labelId, sub.labelEn)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="help-tree-detail">
+                <strong>{pick(activeSub.labelId, activeSub.labelEn)}</strong>
+                <p>{pick(activeSub.descId, activeSub.descEn)}</p>
+              </div>
+
+              <div className="help-quick-gestures">
+                <span><strong>{pick("Gestur 2 Jari:", "2-Finger Gesture:")}</strong> {pick("Cubit untuk zoom, geser 2 jari untuk pindah area kanvas.", "Pinch to zoom, 2-finger drag to pan anytime.")}</span>
+                <small style={{ display: "block", marginTop: 4, opacity: 0.85 }}>
+                  {pick("Info tree ini juga menjadi referensi cepat saat menekan & menahan menu/alat.", "This tree also serves as the quick reference for press-and-hold menu/tool tooltips.")}
+                </small>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   ) : null;
@@ -1075,7 +1149,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.0</div>
+            <div className="version">NIRMANA STUDIO · v46.20</div>
           </div>
         </aside>
 
@@ -1273,7 +1347,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.0</div>
+            <div className="version">NIRMANA STUDIO · v46.20</div>
           </div>
         </aside>
 
@@ -1377,7 +1451,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.0</div>
+            <div className="version">NIRMANA STUDIO · v46.20</div>
           </div>
       </aside>
 

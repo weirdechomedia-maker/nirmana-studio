@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import type { ChangeEvent, PointerEvent, MouseEvent, TouchEvent } from "react";
 import {
   ArrowLeft,
@@ -50,8 +51,10 @@ import {
   Sparkles,
   Eye,
   EyeOff,
+  HelpCircle,
   X,
 } from "lucide-react";
+import { HELP_TREE_DATA, type HelpTreeNode } from "../data/helpTree";
 import {
   PAPER_DIMENSIONS,
   type DocumentLayer,
@@ -846,6 +849,74 @@ export default function Workspace({ document, onBack }: Props) {
     }
   });
   const [activeRightDrawer, setActiveRightDrawer] = useState<RightDrawerTab | null>(null);
+  const [longPressHelp, setLongPressHelp] = useState<{
+    kind: "menu" | "tools";
+    node: HelpTreeNode;
+    activeSubId: string | null;
+  } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressOpenedAtRef = useRef<number>(0);
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  const handleLongPressMove = (clientX: number, clientY: number) => {
+    if (!longPressOriginRef.current) return;
+    const dist = Math.hypot(
+      clientX - longPressOriginRef.current.x,
+      clientY - longPressOriginRef.current.y,
+    );
+    if (dist > 14) {
+      clearLongPressTimer();
+    }
+  };
+
+  const openLongPressHelpNow = (kind: "menu" | "tools", rawId: string) => {
+    clearLongPressTimer();
+    const mappedId =
+      kind === "menu"
+        ? rawId === "brush"
+          ? "brush-menu"
+          : rawId === "document"
+            ? "info"
+            : rawId === "inspector"
+              ? "object"
+              : rawId
+        : rawId;
+    const node = HELP_TREE_DATA[kind].find((item) => item.id === mappedId);
+    if (!node) return;
+    longPressTriggeredRef.current = true;
+    longPressOpenedAtRef.current = Date.now();
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(18);
+    }
+    setLongPressHelp({
+      kind,
+      node,
+      activeSubId: node.subs[0]?.id ?? null,
+    });
+  };
+
+  const startLongPressHelp = (
+    kind: "menu" | "tools",
+    rawId: string,
+    clientX = 0,
+    clientY = 0,
+  ) => {
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    longPressOriginRef.current = { x: clientX, y: clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      openLongPressHelpNow(kind, rawId);
+    }, 320);
+  };
   const [brushPoints, setBrushPoints] = useState<Coordinate[]>([]);
   const [brushMode, setBrushMode] = useState<"solid" | "shadow">("shadow");
   const [brushTexture, setBrushTexture] = useState<BrushTexture>("spray");
@@ -4540,24 +4611,39 @@ export default function Workspace({ document, onBack }: Props) {
       const minS = Math.max(0, wallNeg ? projHit - wallNeg.t : 0);
       const maxS = Math.min(sLen, wallPos ? projHit + wallPos.t : sLen);
       const cellEdgeLen = maxS - minS;
-      const margin = Math.min(0.6, sp * 0.25);
-      const maxSteps = Math.floor((cellEdgeLen - margin) / sp);
-      if (maxSteps < 1) return;
+      if (cellEdgeLen < 0.8) return;
+      const maxSteps = Math.max(1, Math.round(cellEdgeLen / sp));
 
-      const startStep = clamp(Math.round((projHit - minS) / sp), 1, maxSteps);
+      const startStep = clamp(Math.round((projHit - minS) / sp), 0, maxSteps);
       const order: number[] = [];
       for (let k = startStep; k <= maxSteps; k++) order.push(k);
-      for (let k = startStep - 1; k >= 1; k--) order.push(k);
+      for (let k = startStep - 1; k >= 0; k--) order.push(k);
+
+      const isOnExistingWall = (p1: Coordinate, p2: Coordinate) => {
+        const mx = (p1.x + p2.x) * 0.5;
+        const my = (p1.y + p2.y) * 0.5;
+        return segs.some((s) => {
+          const slx = s.b.x - s.a.x;
+          const sly = s.b.y - s.a.y;
+          const slen2 = slx * slx + sly * sly;
+          if (slen2 < 1e-4) return false;
+          const t = clamp(((mx - s.a.x) * slx + (my - s.a.y) * sly) / slen2, 0, 1);
+          const px = s.a.x + t * slx;
+          const py = s.a.y + t * sly;
+          return Math.hypot(mx - px, my - py) < 0.35;
+        });
+      };
 
       const pTol = 0.8;
       const eTol = Math.max(sp * 0.45, 0.35);
       for (const k of order) {
-        const sDist = minS + k * sp;
-        if (sDist <= minS + margin * 0.5 || sDist >= maxS - margin * 0.5) continue;
+        const sDist = clamp(minS + k * sp, minS, maxS);
         const candPt: Coordinate = {
           x: targetSeg.a.x + uxSeg * sDist,
           y: targetSeg.a.y + uySeg * sDist,
         };
+        if (Math.hypot(candPt.x - pivot.x, candPt.y - pivot.y) < 1.2) continue;
+        if (isOnExistingWall(pivot, candPt)) continue;
         const occupied = objects.some((o) => {
           if (o.type !== "line") return false;
           const matchA = Math.hypot(o.x1 - pivot.x, o.y1 - pivot.y) < pTol && Math.hypot(o.x2 - candPt.x, o.y2 - candPt.y) < eTol;
@@ -5729,7 +5815,22 @@ export default function Workspace({ document, onBack }: Props) {
               <button
                 key={tool.id}
                 className={`ws-tool ${activeTool === tool.id ? "active" : ""}`}
-                onClick={() => handleToolChange(tool.id)}
+                onPointerDown={(e) => startLongPressHelp("tools", tool.id, e.clientX, e.clientY)}
+                onPointerMove={(e) => handleLongPressMove(e.clientX, e.clientY)}
+                onPointerUp={clearLongPressTimer}
+                onPointerLeave={clearLongPressTimer}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openLongPressHelpNow("tools", tool.id);
+                }}
+                onClick={() => {
+                  if (longPressTriggeredRef.current) {
+                    longPressTriggeredRef.current = false;
+                    return;
+                  }
+                  handleToolChange(tool.id);
+                }}
                 title={tool.label}
                 aria-label={tool.label}
               >
@@ -7557,7 +7658,12 @@ export default function Workspace({ document, onBack }: Props) {
                               ? fillNotice ?? "Ketuk ruang tertutup untuk mengisi warna otomatis"
                               : `${width} × ${height} mm · ${objects.length} objek`}
             </span>
-            <span>{objects.length} obj · {activeTool.toUpperCase()}</span>
+            <div className="ws-bottom-meta">
+              <span className="ws-longpress-hint">
+                {pick("Tahan menu/alat: info", "Hold menu/tool: info")}
+              </span>
+              <span>{objects.length} obj · {activeTool.toUpperCase()} · v46.20</span>
+            </div>
           </footer>
         </section>
 
@@ -7582,11 +7688,24 @@ export default function Workspace({ document, onBack }: Props) {
                   className={`ws-rail-btn ${isActive ? "active" : ""}`}
                   title={item.label}
                   aria-label={item.label}
-                  onClick={() =>
+                  onPointerDown={(e) => startLongPressHelp("menu", item.id, e.clientX, e.clientY)}
+                  onPointerMove={(e) => handleLongPressMove(e.clientX, e.clientY)}
+                  onPointerUp={clearLongPressTimer}
+                  onPointerLeave={clearLongPressTimer}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openLongPressHelpNow("menu", item.id);
+                  }}
+                  onClick={() => {
+                    if (longPressTriggeredRef.current) {
+                      longPressTriggeredRef.current = false;
+                      return;
+                    }
                     setActiveRightDrawer((prev) =>
                       prev === item.id ? null : item.id,
-                    )
-                  }
+                    );
+                  }}
                 >
                   <Icon size={18} />
                   <span>{item.label}</span>
@@ -7597,7 +7716,24 @@ export default function Workspace({ document, onBack }: Props) {
         )}
 
         <aside className={`workspace-properties ws-floating-drawer ${activeRightDrawer ? "is-open" : ""}`}>
-          <div className="ws-drawer-topbar">
+          <div
+            className="ws-drawer-topbar"
+            onPointerDown={(e) => {
+              if (activeRightDrawer) {
+                startLongPressHelp("menu", activeRightDrawer, e.clientX, e.clientY);
+              }
+            }}
+            onPointerMove={(e) => handleLongPressMove(e.clientX, e.clientY)}
+            onPointerUp={clearLongPressTimer}
+            onPointerLeave={clearLongPressTimer}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (activeRightDrawer) {
+                openLongPressHelpNow("menu", activeRightDrawer);
+              }
+            }}
+          >
             <span className="ws-panel-heading">
               {activeRightDrawer === "layout"
                 ? pick("LAYOUT & KOMPOSISI", "LAYOUT & COMPOSITION")
@@ -7619,15 +7755,31 @@ export default function Workspace({ document, onBack }: Props) {
                           ? "INSPECTOR & HISTORY"
                           : pick("DOKUMEN", "DOCUMENT")}
             </span>
-            <button
-              type="button"
-              className="ws-drawer-close"
-              title="Tutup panel"
-              aria-label="Tutup panel"
-              onClick={() => setActiveRightDrawer(null)}
-            >
-              <X size={15} />
-            </button>
+            <div className="ws-drawer-topbar-actions">
+              {activeRightDrawer && (
+                <button
+                  type="button"
+                  className="ws-drawer-close"
+                  title={pick("Informasi menu ini", "Menu info")}
+                  aria-label={pick("Informasi menu ini", "Menu info")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openLongPressHelpNow("menu", activeRightDrawer);
+                  }}
+                >
+                  <HelpCircle size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="ws-drawer-close"
+                title="Tutup panel"
+                aria-label="Tutup panel"
+                onClick={() => setActiveRightDrawer(null)}
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
 
           {activeRightDrawer === "effects" && (
@@ -9897,6 +10049,123 @@ export default function Workspace({ document, onBack }: Props) {
           </div>
         </aside>
       </section>
+
+      {longPressHelp && createPortal(
+        <div
+          className="ws-longpress-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={pick(longPressHelp.node.labelId, longPressHelp.node.labelEn)}
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && Date.now() - longPressOpenedAtRef.current >= 250) {
+              setLongPressHelp(null);
+            }
+          }}
+        >
+          <div
+            className="ws-longpress-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ws-longpress-header">
+              <div className="ws-longpress-title-wrap">
+                <span className="ws-longpress-badge">
+                  {longPressHelp.kind === "menu" ? "MENU" : "TOOL"}
+                </span>
+                <h3>{pick(longPressHelp.node.labelId, longPressHelp.node.labelEn)}</h3>
+              </div>
+              <button
+                type="button"
+                className="ws-longpress-close"
+                aria-label={pick("Tutup informasi", "Close info")}
+                onClick={() => setLongPressHelp(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="ws-longpress-desc">
+              {pick(longPressHelp.node.descId, longPressHelp.node.descEn)}
+            </p>
+
+            {longPressHelp.node.subs.length > 0 && (
+              <div className="ws-longpress-subs">
+                <div className="ws-longpress-sub-chips">
+                  {longPressHelp.node.subs.map((sub) => {
+                    const isSubActive = longPressHelp.activeSubId === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        className={`ws-longpress-chip ${isSubActive ? "active" : ""}`}
+                        onClick={() =>
+                          setLongPressHelp((prev) =>
+                            prev ? { ...prev, activeSubId: sub.id } : null,
+                          )
+                        }
+                      >
+                        {pick(sub.labelId, sub.labelEn)}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const activeSub =
+                    longPressHelp.node.subs.find(
+                      (s) => s.id === longPressHelp.activeSubId,
+                    ) ?? longPressHelp.node.subs[0];
+                  if (!activeSub) return null;
+                  return (
+                    <div className="ws-longpress-subdetail">
+                      <strong>{pick(activeSub.labelId, activeSub.labelEn)}</strong>
+                      <p>{pick(activeSub.descId, activeSub.descEn)}</p>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            <div className="ws-longpress-footer">
+              <button
+                type="button"
+                className="ws-longpress-action"
+                onClick={() => {
+                  if (longPressHelp.kind === "tools") {
+                    handleToolChange(longPressHelp.node.id as Tool);
+                  } else {
+                    const drawerMap: Record<string, RightDrawerTab> = {
+                      layout: "layout",
+                      grid: "grid",
+                      palette: "palette",
+                      "brush-menu": "brush",
+                      effects: "effects",
+                      layers: "layers",
+                      object: "inspector",
+                      info: "document",
+                    };
+                    const targetDrawer = drawerMap[longPressHelp.node.id];
+                    if (targetDrawer) {
+                      setActiveRightDrawer(targetDrawer);
+                    }
+                  }
+                  setLongPressHelp(null);
+                }}
+              >
+                {longPressHelp.kind === "tools"
+                  ? pick("Pakai Alat Ini", "Use This Tool")
+                  : pick("Buka Menu Ini", "Open This Menu")}
+              </button>
+              <button
+                type="button"
+                className="ws-longpress-dismiss"
+                onClick={() => setLongPressHelp(null)}
+              >
+                {pick("Tutup", "Close")}
+              </button>
+            </div>
+          </div>
+        </div>,
+        window.document.body,
+      )}
     </main>
   );
 }

@@ -274,15 +274,7 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitNotice, setSubmitNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  // Curator modal state (tersembunyi dari publik: hanya aktif via ?curator=1 atau ketuk judul 5x)
-  const [curatorModeVisible, setCuratorModeVisible] = useState(() => {
-    try {
-      return new URLSearchParams(window.location.search).get("curator") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [titleTapCount, setTitleTapCount] = useState(0);
+  // Curator modal state
   const [showCurator, setShowCurator] = useState(false);
   const [adminKey, setAdminKey] = useState(() => {
     try {
@@ -298,19 +290,36 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
   const [curatorMsg, setCuratorMsg] = useState("");
   const [curatorAuthed, setCuratorAuthed] = useState(false);
 
+async function parseApiJson(res: Response) {
+  const ct = res.headers.get("content-type") || "";
+  if (!ct.includes("application/json")) {
+    throw new Error("API_OFFLINE_PREVIEW");
+  }
+  return res.json();
+}
+
   const loadCommunityGallery = useCallback(async (cat: string) => {
     setLoading(true);
     setErrorMsg("");
     try {
       const res = await fetch(`/api/gallery?category=${encodeURIComponent(cat)}&limit=40`);
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Failed to load gallery");
       }
       setConfigured(data.configured !== false);
       setItems(Array.isArray(data.items) ? data.items : []);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal memuat galeri.");
+      if (err instanceof Error && err.message === "API_OFFLINE_PREVIEW") {
+        setErrorMsg(
+          pick(
+            "Galeri komunitas hanya aktif di versi online (nirmana.aispora.my.id). Di preview lokal, gunakan tab Resep Studio.",
+            "Community gallery requires the live deployment (nirmana.aispora.my.id). In local preview, use Studio Recipes.",
+          ),
+        );
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : "Gagal memuat galeri.");
+      }
     } finally {
       setLoading(false);
     }
@@ -341,7 +350,7 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: item.id }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (res.ok && data.ok && typeof data.likes === "number") {
         setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, likes: data.likes } : x)));
       }
@@ -409,7 +418,7 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(check.data),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || pick("Gagal mengirim karya.", "Failed to submit artwork."));
       }
@@ -426,7 +435,12 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
     } catch (err) {
       setSubmitNotice({
         kind: "err",
-        text: err instanceof Error ? err.message : pick("Gagal mengirim karya.", "Submission failed."),
+        text:
+          err instanceof Error && err.message === "API_OFFLINE_PREVIEW"
+            ? pick("Server galeri belum tersedia di mode preview lokal.", "Gallery server is unavailable in local preview mode.")
+            : err instanceof Error
+              ? err.message
+              : pick("Gagal mengirim karya.", "Submission failed."),
       });
     } finally {
       setSubmitBusy(false);
@@ -445,7 +459,7 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
       const res = await fetch(`/api/gallery/admin/list?status=${encodeURIComponent(statusToLoad)}`, {
         headers: { "x-admin-key": cleanKey },
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok || !data.ok) {
         setCuratorAuthed(false);
         throw new Error(data.error || "Unauthorized");
@@ -459,7 +473,13 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
       setCuratorItems(Array.isArray(data.items) ? data.items : []);
       if (data.counts) setCuratorCounts(data.counts);
     } catch (err) {
-      setCuratorMsg(err instanceof Error ? err.message : "Gagal membuka antrean kurasi.");
+      setCuratorMsg(
+        err instanceof Error && err.message === "API_OFFLINE_PREVIEW"
+          ? pick("Server kurasi belum tersedia di mode preview lokal.", "Curator server is unavailable in local preview mode.")
+          : err instanceof Error
+            ? err.message
+            : "Gagal membuka antrean kurasi.",
+      );
     } finally {
       setCuratorBusy(false);
     }
@@ -477,14 +497,20 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
         },
         body: JSON.stringify({ id, action }),
       });
-      const data = await res.json();
+      const data = await parseApiJson(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "Gagal memproses aksi kurasi.");
       }
       await loadCuratorQueue(adminKey, curatorStatus);
       void loadCommunityGallery(categoryFilter);
     } catch (err) {
-      setCuratorMsg(err instanceof Error ? err.message : "Aksi kurasi gagal.");
+      setCuratorMsg(
+        err instanceof Error && err.message === "API_OFFLINE_PREVIEW"
+          ? pick("Server kurasi belum tersedia di mode preview lokal.", "Curator server is unavailable in local preview mode.")
+          : err instanceof Error
+            ? err.message
+            : "Aksi kurasi gagal.",
+      );
     } finally {
       setCuratorBusy(false);
     }
@@ -497,20 +523,7 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
           <span className="eyebrow">
             <Lightbulb size={13} /> {pick("GALERI KOMUNITAS & INSPIRASI", "COMMUNITY GALLERY & INSPIRATION")}
           </span>
-          <h1
-            className="projects-title"
-            onClick={() => {
-              const next = titleTapCount + 1;
-              if (next >= 5) {
-                setTitleTapCount(0);
-                setCuratorModeVisible(true);
-                setShowCurator(true);
-                if (adminKey.trim()) void loadCuratorQueue(adminKey, curatorStatus);
-              } else {
-                setTitleTapCount(next);
-              }
-            }}
-          >
+          <h1 className="projects-title">
             {pick(<>Galeri <em>Nirmana.</em></>, <>Nirmana <em>Gallery.</em></>)}
           </h1>
           <p className="projects-subtitle">
@@ -532,20 +545,18 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
           >
             <ImagePlus size={16} /> {pick("Kirim Karya", "Submit Artwork")}
           </button>
-          {curatorModeVisible && (
-            <button
-              type="button"
-              className="project-refresh"
-              onClick={() => {
-                setShowCurator(true);
-                if (adminKey.trim()) {
-                  void loadCuratorQueue(adminKey, curatorStatus);
-                }
-              }}
-            >
-              <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
-            </button>
-          )}
+          <button
+            type="button"
+            className="project-refresh"
+            onClick={() => {
+              setShowCurator(true);
+              if (adminKey.trim()) {
+                void loadCuratorQueue(adminKey, curatorStatus);
+              }
+            }}
+          >
+            <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
+          </button>
         </div>
       </section>
 
