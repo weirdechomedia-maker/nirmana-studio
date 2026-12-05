@@ -1,3 +1,4 @@
+import { ChevronUp } from "lucide-react";
 import { useMemo, useState } from "react";
 import type {
   BlendMode,
@@ -330,7 +331,7 @@ export default function ColorPalettePanel({
       <details open>
         <summary>
           <span>{pick("Palet Warna", "Color Palette")}</span>
-          <span className="ws-collapse-icon">🔼</span>
+          <span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span>
         </summary>
         <div className="ws-collapsible-content ws-palette-body">
           {/* Status scope + Pipet Warna */}

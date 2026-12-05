@@ -2126,3 +2126,664 @@
 .ws-curve-spacing-input input:focus {
   border-color: #d8f36a;
 }
+
+/* v46.4: Tactile Press Bounce + Expanding Circular Wave (::after) + Bright Rim Glow */
+@keyframes wsPressBounceLime {
+  0% {
+    transform: scale(0.88);
+    box-shadow:
+      inset 3px 3px 6px rgba(0, 0, 0, 0.75),
+      0 0 0 1px rgba(163, 230, 53, 0.95),
+      0 0 8px 1px rgba(132, 204, 22, 0.6);
+  }
+  55% {
+    transform: scale(1.07);
+    box-shadow:
+      4px 4px 10px var(--emb-dark),
+      -3px -3px 8px var(--emb-light),
+      inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.16),
+      0 0 0 3px rgba(163, 230, 53, 1),
+      0 0 16px 4px rgba(132, 204, 22, 0.75);
+  }
+  100% {
+    transform: scale(1.02);
+    box-shadow:
+      4px 4px 10px var(--emb-dark),
+      -3px -3px 8px var(--emb-light),
+      inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.16),
+      0 0 0 2.5px rgba(163, 230, 53, 0.95),
+      0 0 12px 2.5px rgba(132, 204, 22, 0.62);
+  }
+}
+
+@keyframes wsPressBounceCyan {
+  0% {
+    transform: scale(0.88);
+    box-shadow:
+      inset 3px 3px 6px rgba(0, 0, 0, 0.75),
+      0 0 0 1px rgba(56, 189, 248, 0.95),
+      0 0 8px 1px rgba(56, 189, 248, 0.6);
+  }
+  55% {
+    transform: scale(1.07);
+    box-shadow:
+      4px 4px 10px var(--emb-dark),
+      -3px -3px 8px var(--emb-light),
+      inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.16),
+      0 0 0 3px rgba(56, 189, 248, 1),
+      0 0 16px 4px rgba(56, 189, 248, 0.75);
+  }
+  100% {
+    transform: scale(1.02);
+    box-shadow:
+      4px 4px 10px var(--emb-dark),
+      -3px -3px 8px var(--emb-light),
+      inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.16),
+      0 0 0 2.5px rgba(56, 189, 248, 0.95),
+      0 0 12px 2.5px rgba(56, 189, 248, 0.62);
+  }
+}
+
+@keyframes wsPressBounceCoral {
+  0% {
+    transform: scale(0.92);
+    box-shadow:
+      inset 2px 2px 5px rgba(0, 0, 0, 0.7),
+      0 0 0 1px rgba(251, 146, 60, 0.95);
+  }
+  55% {
+    transform: scale(1.04);
+    box-shadow:
+      3px 3px 8px var(--emb-dark),
+      -2px -2px 6px var(--emb-light),
+      0 0 0 2.5px rgba(251, 146, 60, 1),
+      0 0 14px 3px rgba(249, 115, 22, 0.65);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow:
+      3px 3px 8px var(--emb-dark),
+      -2px -2px 6px var(--emb-light),
+      0 0 0 2px rgba(251, 146, 60, 0.92),
+      0 0 10px 2px rgba(249, 115, 22, 0.5);
+  }
+}
+
+@keyframes wsRingWave {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.workspace {
+  --emb-dark: rgba(0, 0, 0, 0.88);
+  --emb-light: rgba(68, 76, 90, 0.46);
+}
+
+:root[data-theme="light"] .workspace {
+  --emb-dark: rgba(163, 177, 198, 0.72);
+  --emb-light: rgba(255, 255, 255, 0.95);
+  background: #e6ebf2 !important;
+  color: #0f172a !important;
+}
+
+/* Hapus total efek glass/transparan di semua bracket & bar */
+.workspace-toolbar,
+.ws-right-rail,
+.workspace-properties.ws-floating-drawer,
+.ws-stage-toolbar,
+.ws-bottom-bar,
+.ws-curve-context-bar,
+.ws-zoom-pill,
+.ws-glass-btn,
+.ws-brush-pill,
+.ws-history-controls button,
+.ws-grid-toggle {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Dark Mode: Bracket Menu Solid Gelap + Ruang 12px di sisi tombol agar glow tidak terpotong */
+.workspace-toolbar,
+.ws-right-rail {
+  width: 64px !important;
+  padding: 10px 12px !important;
+  background: #14171c !important;
+  border: 1px solid #242932 !important;
+  box-shadow: 6px 6px 18px rgba(0, 0, 0, 0.75) !important;
+}
+
+.ws-right-rail {
+  overflow: visible !important;
+}
+
+.ws-stage-toolbar,
+.ws-bottom-bar {
+  background: #14171c !important;
+  border-color: #242932 !important;
+}
+
+.workspace-properties.ws-floating-drawer {
+  background: #181c22 !important;
+  border: 1px solid #2a303a !important;
+  box-shadow: 8px 8px 22px rgba(0, 0, 0, 0.78) !important;
+}
+
+.ws-curve-context-bar,
+.ws-zoom-pill {
+  background: #181c22 !important;
+  border: 1px solid #2a303a !important;
+  box-shadow: 6px 6px 18px rgba(0, 0, 0, 0.72) !important;
+}
+
+/* Dark Mode: Tombol Hitam 3D Embossed Bulat + Anti Tap Highlight Kotak */
+.ws-left-toggle-tab,
+.ws-panel-toggle-tab {
+  position: absolute !important;
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 50% !important;
+  -webkit-tap-highlight-color: transparent !important;
+  outline: none !important;
+}
+
+.ws-tool,
+.ws-rail-btn {
+  position: relative !important;
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 50% !important;
+  -webkit-tap-highlight-color: transparent !important;
+  outline: none !important;
+  background: linear-gradient(145deg, #262b34, #101317) !important;
+  border: none !important;
+  color: #94a3b8 !important;
+  box-shadow:
+    4px 4px 10px var(--emb-dark),
+    -3px -3px 8px var(--emb-light),
+    inset 1.5px 1.5px 3px rgba(255, 255, 255, 0.14),
+    inset -1.5px -1.5px 3px rgba(0, 0, 0, 0.85) !important;
+  transition: transform 0.12s ease, box-shadow 0.18s ease, color 0.16s ease !important;
+}
+
+.ws-tool:focus,
+.ws-tool:focus-visible,
+.ws-rail-btn:focus,
+.ws-rail-btn:focus-visible {
+  outline: none !important;
+}
+
+.ws-tool.active {
+  border-radius: 50% !important;
+  background: linear-gradient(145deg, #262b34, #101317) !important;
+  border: none !important;
+  color: #a3e635 !important;
+  animation: wsPressBounceLime 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+.ws-tool.active::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: -2px !important;
+  border-radius: 50% !important;
+  border: 2.5px solid #a3e635 !important;
+  box-shadow: 0 0 12px rgba(163, 230, 53, 0.85) !important;
+  pointer-events: none !important;
+  animation: wsRingWave 0.5s ease-out forwards !important;
+}
+
+.ws-tool.active svg {
+  filter: drop-shadow(0 0 6px rgba(163, 230, 53, 0.95));
+}
+
+.ws-rail-btn.active {
+  border-radius: 50% !important;
+  background: linear-gradient(145deg, #262b34, #101317) !important;
+  border: none !important;
+  color: #38bdf8 !important;
+  animation: wsPressBounceCyan 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+.ws-rail-btn.active::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: -2px !important;
+  border-radius: 50% !important;
+  border: 2.5px solid #38bdf8 !important;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.85) !important;
+  pointer-events: none !important;
+  animation: wsRingWave 0.5s ease-out forwards !important;
+}
+
+.ws-rail-btn.active svg {
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.95));
+}
+
+/* :active diletakkan SETELAH .active agar tombol yang sudah aktif tetap membal saat ditekan */
+.ws-tool:active,
+.ws-rail-btn:active,
+.ws-left-toggle-tab:active,
+.ws-panel-toggle-tab:active,
+.ws-glass-btn:active,
+.ws-floating-drawer button:active {
+  transform: scale(0.88) !important;
+  transition: transform 0.08s ease !important;
+}
+
+.ws-glass-btn,
+.ws-floating-drawer button:not(.color-swatch):not(.ws-shadow-dot):not(.ws-palette-swatch):not(.ws-basic-color-chip):not(.ws-hotcold-swatch):not(.ws-recent-color-chip):not(.ws-fp-swatch):not(.ws-gradient-preset-btn):not([style*="background"]) {
+  -webkit-tap-highlight-color: transparent !important;
+  outline: none !important;
+  background: linear-gradient(145deg, #262b34, #12151a) !important;
+  border: none !important;
+  color: #cbd5e1 !important;
+  box-shadow:
+    3px 3px 8px var(--emb-dark),
+    -2px -2px 6px var(--emb-light),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.12),
+    inset -1px -1px 2px rgba(0, 0, 0, 0.75) !important;
+}
+
+.ws-glass-btn.active,
+.ws-floating-drawer button:not(.color-swatch):not(.ws-shadow-dot):not(.ws-palette-swatch):not(.ws-basic-color-chip):not(.ws-hotcold-swatch):not(.ws-recent-color-chip):not(.ws-fp-swatch):not(.ws-gradient-preset-btn):not([style*="background"]).active {
+  background: linear-gradient(145deg, #262b34, #12151a) !important;
+  border: none !important;
+  color: #fb923c !important;
+  animation: wsPressBounceCoral 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+/* Light Mode: Bracket Menu & Bar Terang Solid (#e9eef4 / #eef2f6) + Tombol 3D Smooth */
+:root[data-theme="light"] .workspace-topbar,
+:root[data-theme="light"] .ws-stage-toolbar,
+:root[data-theme="light"] .ws-bottom-bar {
+  background: #eef2f6 !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-document-name strong,
+:root[data-theme="light"] .ws-brand-name {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-document-name span,
+:root[data-theme="light"] .ws-brand-subtitle,
+:root[data-theme="light"] .ws-status,
+:root[data-theme="light"] .ws-bottom-bar,
+:root[data-theme="light"] .ws-tool-hint {
+  color: #475569 !important;
+}
+
+:root[data-theme="light"] .workspace-toolbar,
+:root[data-theme="light"] .ws-right-rail,
+:root[data-theme="light"] .workspace-properties.ws-floating-drawer,
+:root[data-theme="light"] .ws-curve-context-bar,
+:root[data-theme="light"] .ws-zoom-pill {
+  background: #e9eef4 !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 7px 7px 18px var(--emb-dark), -5px -5px 14px var(--emb-light) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-back,
+:root[data-theme="light"] .ws-save,
+:root[data-theme="light"] .ws-grid-style-btn,
+:root[data-theme="light"] .ws-topbar-grid-select,
+:root[data-theme="light"] .ws-history-controls button,
+:root[data-theme="light"] .ws-grid-toggle {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #1e293b !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .ws-tool,
+:root[data-theme="light"] .ws-rail-btn,
+:root[data-theme="light"] .ws-left-toggle-tab,
+:root[data-theme="light"] .ws-panel-toggle-tab {
+  border-radius: 50% !important;
+  -webkit-tap-highlight-color: transparent !important;
+  outline: none !important;
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #475569 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow:
+    4px 4px 9px #cbd5e1,
+    -3px -3px 8px #ffffff,
+    inset 1px 1px 2px rgba(255, 255, 255, 0.95) !important;
+}
+
+:root[data-theme="light"] .ws-tool.active {
+  border-radius: 50% !important;
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  border: none !important;
+  color: #4d7c0f !important;
+  animation: wsPressBounceLime 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+:root[data-theme="light"] .ws-tool.active svg {
+  filter: drop-shadow(0 0 5px rgba(101, 163, 13, 0.7));
+}
+
+:root[data-theme="light"] .ws-rail-btn.active {
+  border-radius: 50% !important;
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  border: none !important;
+  color: #0284c7 !important;
+  animation: wsPressBounceCyan 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+:root[data-theme="light"] .ws-rail-btn.active svg {
+  filter: drop-shadow(0 0 5px rgba(2, 132, 199, 0.7));
+}
+
+:root[data-theme="light"] .ws-tool:active,
+:root[data-theme="light"] .ws-rail-btn:active,
+:root[data-theme="light"] .ws-left-toggle-tab:active,
+:root[data-theme="light"] .ws-panel-toggle-tab:active {
+  transform: scale(0.88) !important;
+}
+
+:root[data-theme="light"] .ws-glass-btn,
+:root[data-theme="light"] .ws-floating-drawer button:not(.color-swatch):not(.ws-shadow-dot):not(.ws-palette-swatch):not(.ws-basic-color-chip):not(.ws-hotcold-swatch):not(.ws-recent-color-chip):not(.ws-fp-swatch):not(.ws-gradient-preset-btn):not([style*="background"]),
+:root[data-theme="light"] .ws-zoom-pill button {
+  -webkit-tap-highlight-color: transparent !important;
+  outline: none !important;
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #334155 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow:
+    3px 3px 8px #cbd5e1,
+    -2px -2px 6px #ffffff,
+    inset 1px 1px 1px rgba(255, 255, 255, 0.9) !important;
+}
+
+:root[data-theme="light"] .ws-glass-btn.active,
+:root[data-theme="light"] .ws-floating-drawer button:not(.color-swatch):not(.ws-shadow-dot):not(.ws-palette-swatch):not(.ws-basic-color-chip):not(.ws-hotcold-swatch):not(.ws-recent-color-chip):not(.ws-fp-swatch):not(.ws-gradient-preset-btn):not([style*="background"]).active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  border: none !important;
+  color: #ea580c !important;
+  animation: wsPressBounceCoral 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer,
+:root[data-theme="light"] .ws-floating-drawer h3,
+:root[data-theme="light"] .ws-floating-drawer label,
+:root[data-theme="light"] .ws-floating-drawer span,
+:root[data-theme="light"] .ws-curve-bulge-inline,
+:root[data-theme="light"] .ws-curve-spacing-input {
+  color: #1e293b !important;
+}
+
+:root[data-theme="light"] .ws-curve-spacing-input {
+  background: #e4eaf2 !important;
+  border: none !important;
+  box-shadow: inset 2px 2px 5px var(--emb-dark), inset -2px -2px 4px var(--emb-light) !important;
+}
+
+:root[data-theme="light"] .ws-curve-spacing-input input {
+  background: #ffffff !important;
+  color: #0284c7 !important;
+  border: 1px solid rgba(2, 132, 199, 0.35) !important;
+}
+
+/* v46.5: Comprehensive Light Mode Fix for Drawer Inner Cards, Palette Panel & High-Contrast Text */
+:root[data-theme="light"] .ws-floating-drawer .ws-property-section,
+:root[data-theme="light"] .ws-floating-drawer .ws-fx-card,
+:root[data-theme="light"] .ws-floating-drawer .ws-lighting-layer-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-invert-preview-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-invert-swatch-item,
+:root[data-theme="light"] .ws-floating-drawer .ws-layer-row,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-scope,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-segmented,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-steps-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-controls,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-hue-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-body,
+:root[data-theme="light"] .ws-download-menu,
+:root[data-theme="light"] .ws-floating-palette {
+  background: #eef2f6 !important;
+  border-color: rgba(203, 213, 225, 0.85) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-fx-card,
+:root[data-theme="light"] .ws-floating-drawer .ws-lighting-layer-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-invert-preview-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-scope,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-steps-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-controls,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-hue-box {
+  box-shadow: 4px 4px 10px #cfd7e2, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-segmented {
+  background: #e2e8f0 !important;
+  box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-property,
+:root[data-theme="light"] .ws-floating-drawer .ws-property span,
+:root[data-theme="light"] .ws-floating-drawer .ws-property-toggle,
+:root[data-theme="light"] .ws-floating-drawer .ws-fx-hint,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-subhead,
+:root[data-theme="light"] .ws-floating-drawer .ws-panel-heading,
+:root[data-theme="light"] .ws-floating-drawer p,
+:root[data-theme="light"] .ws-floating-drawer small {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-property strong,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-hex-readout,
+:root[data-theme="light"] .ws-grid-description,
+:root[data-theme="light"] .ws-topbar-grid-select {
+  color: #0284c7 !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer select,
+:root[data-theme="light"] .ws-floating-drawer input[type="text"],
+:root[data-theme="light"] .ws-floating-drawer input[type="number"],
+:root[data-theme="light"] .ws-floating-drawer .ws-layer-blend-select {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer button:not(.color-swatch):not(.ws-shadow-dot):not(.ws-palette-swatch):not(.ws-basic-color-chip):not(.ws-hotcold-swatch):not(.ws-recent-color-chip):not(.ws-fp-swatch):not(.ws-gradient-preset-btn):not([style*="background"]).active,
+:root[data-theme="light"] .ws-floating-drawer .ws-brush-pill.active,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-target-btn.active,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-width-btn.active,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-none-btn.active,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-segmented button.active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #ea580c !important;
+  box-shadow:
+    3px 3px 8px #cbd5e1,
+    -2px -2px 6px #ffffff,
+    0 0 0 2px #f97316,
+    0 0 10px rgba(249, 115, 22, 0.35) !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer button.active svg {
+  color: #ea580c !important;
+  filter: drop-shadow(0 0 4px rgba(249, 115, 22, 0.5));
+}
+
+:root[data-theme="light"] .ws-download-menu button {
+  background: transparent !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-download-menu button:hover:not(:disabled) {
+  background: #e2e8f0 !important;
+  color: #0284c7 !important;
+}
+
+/* v46.6: Embossed Collapse Icon, Zero White Shadow on Dark Canvas, Sharp Grid/Mirror Badges & Text */
+.ws-collapse-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 24px !important;
+  height: 24px !important;
+  border-radius: 7px !important;
+  background: linear-gradient(145deg, #262b34, #101317) !important;
+  color: #f8fafc !important;
+  box-shadow:
+    2px 2px 5px rgba(0, 0, 0, 0.8),
+    -1.5px -1.5px 4px rgba(255, 255, 255, 0.14),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.12) !important;
+  transition: transform 0.2s ease !important;
+}
+
+details:not([open]) > summary .ws-collapse-icon {
+  transform: rotate(180deg) !important;
+}
+
+:root[data-theme="light"] .ws-collapse-icon {
+  background: linear-gradient(145deg, #ffffff, #e2e8f0) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow:
+    3px 3px 7px #cbd5e1,
+    -2px -2px 6px #ffffff,
+    inset 1px 1px 2px rgba(255, 255, 255, 0.95) !important;
+}
+
+/* Hilangkan shadow putih di tepi rail/drawer saat Kanvas Hitam (is-dark-canvas) aktif di Mode Terang */
+:root[data-theme="light"] .workspace.is-dark-canvas .workspace-toolbar,
+:root[data-theme="light"] .workspace.is-dark-canvas .ws-right-rail,
+:root[data-theme="light"] .workspace.is-dark-canvas .workspace-properties.ws-floating-drawer,
+:root[data-theme="light"] .workspace.is-dark-canvas .ws-curve-context-bar,
+:root[data-theme="light"] .workspace.is-dark-canvas .ws-zoom-pill,
+:root[data-theme="light"] .workspace.is-dark-canvas .ws-left-toggle-tab,
+:root[data-theme="light"] .workspace.is-dark-canvas .ws-panel-toggle-tab {
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45) !important;
+  border-color: rgba(226, 232, 240, 0.45) !important;
+}
+
+/* Perbaiki GRID 20 mm & PUTAR 4x di bar atas mode terang + pertajam semua teks */
+:root[data-theme="light"] .ws-topbar-grid-select,
+:root[data-theme="light"] .ws-topbar-grid-select span {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-topbar-grid-select select {
+  color: #0284c7 !important;
+  font-weight: 700 !important;
+  background: transparent !important;
+}
+
+:root[data-theme="light"] .ws-mirror-badge {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0284c7 !important;
+  font-weight: 700 !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow:
+    3px 3px 8px #cbd5e1,
+    -2px -2px 6px #ffffff,
+    0 0 0 1.5px rgba(2, 132, 199, 0.5) !important;
+}
+
+:root[data-theme="light"] .ws-document-name span,
+:root[data-theme="light"] .ws-brand-subtitle,
+:root[data-theme="light"] .ws-status,
+:root[data-theme="light"] .ws-bottom-bar,
+:root[data-theme="light"] .ws-tool-hint,
+:root[data-theme="light"] .ws-stage-toolbar,
+:root[data-theme="light"] .ws-layout-label,
+:root[data-theme="light"] .ws-floating-drawer .ws-property,
+:root[data-theme="light"] .ws-floating-drawer .ws-property span,
+:root[data-theme="light"] .ws-floating-drawer .ws-property-toggle,
+:root[data-theme="light"] .ws-floating-drawer .ws-fx-hint,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-subhead,
+:root[data-theme="light"] .ws-floating-drawer p,
+:root[data-theme="light"] .ws-floating-drawer small {
+  color: #1e293b !important;
+}
+
+/* v46.7: Preserve Swatch Colors on Active, Lift Floating Palette Above Zoom Pill, Light Boxes & High-Contrast Values */
+.ws-shadow-dot.active,
+.ws-palette-swatch.active,
+.ws-basic-color-chip.active,
+.ws-hotcold-swatch.active,
+.ws-recent-color-chip.active,
+.ws-fp-swatch.active {
+  box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #f97316 !important;
+  transform: scale(1.08) !important;
+}
+
+:root[data-theme="light"] .ws-shadow-dot.active,
+:root[data-theme="light"] .ws-palette-swatch.active,
+:root[data-theme="light"] .ws-basic-color-chip.active,
+:root[data-theme="light"] .ws-hotcold-swatch.active,
+:root[data-theme="light"] .ws-recent-color-chip.active,
+:root[data-theme="light"] .ws-fp-swatch.active {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #f97316 !important;
+}
+
+/* Angkat bar palet bawah di atas zoom pill agar tidak saling menutupi */
+.ws-floating-palette {
+  bottom: 96px !important;
+  z-index: 34 !important;
+}
+
+/* Light Mode: Ubah semua kotak gelap di dalam Gradasi, Riwayat Warna, Harmony, AutoGrid & Segmented Wrappers */
+:root[data-theme="light"] .ws-floating-drawer .ws-recent-colors-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-gradient-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-gradient-stop-row,
+:root[data-theme="light"] .ws-floating-drawer .ws-hotcold-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-harmony-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-blend-box,
+:root[data-theme="light"] .ws-floating-drawer .ws-eyedropper-feedback,
+:root[data-theme="light"] .ws-floating-drawer .ws-autogrid-box {
+  background: #eef2f6 !important;
+  border: 1px solid rgba(203, 213, 225, 0.9) !important;
+  box-shadow: 4px 4px 10px #cfd7e2, -3px -3px 8px #ffffff !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-layout-segmented,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-segmented,
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-segmented-4 {
+  background: #e2e8f0 !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff !important;
+}
+
+/* Pertajam semua angka & nilai di dalam drawer (20 mm, 15 mm, 5 mm, 3.5 mm, 42%) agar tidak lime samar */
+:root[data-theme="light"] .ws-floating-drawer strong,
+:root[data-theme="light"] .ws-autogrid-header strong,
+:root[data-theme="light"] .ws-layout-group strong {
+  color: #0284c7 !important;
+  font-weight: 700 !important;
+}
+
+:root[data-theme="light"] .ws-floating-drawer .ws-recent-colors-box span,
+:root[data-theme="light"] .ws-floating-drawer .ws-gradient-box span,
+:root[data-theme="light"] .ws-floating-drawer .ws-gradient-box label {
+  color: #0f172a !important;
+}
+
+/* Slider track terang di mode terang */
+:root[data-theme="light"] .ws-floating-drawer input[type="range"] {
+  background: #cbd5e1 !important;
+  border-radius: 999px;
+}
+
+:root[data-theme="light"] .ws-floating-drawer input[type="range"]::-webkit-slider-runnable-track {
+  background: #cbd5e1 !important;
+  border-radius: 999px;
+}
+
+/* v46.8: Light Mode background for 11 Turunan Warna (.ws-palette-steps-grid) */
+:root[data-theme="light"] .ws-floating-drawer .ws-palette-steps-grid {
+  background: #e2e8f0 !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff !important;
+}

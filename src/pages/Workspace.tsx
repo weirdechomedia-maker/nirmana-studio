@@ -9,6 +9,7 @@ import {
 import type { ChangeEvent, PointerEvent, MouseEvent, TouchEvent } from "react";
 import {
   ArrowLeft,
+  ChevronUp,
   Circle,
   Grid3X3,
   Hand,
@@ -803,6 +804,14 @@ export default function Workspace({ document, onBack }: Props) {
     startMidY: number;
     startScrollLeft: number;
     startScrollTop: number;
+    lastScale: number;
+    isZooming: boolean;
+  } | null>(null);
+  const pendingZoomAnchorRef = useRef<{
+    fx: number;
+    fy: number;
+    vpCenterX: number;
+    vpCenterY: number;
   } | null>(null);
   const [docPaperSize, setDocPaperSize] = useState<PaperSize>(() => document.settings.paperSize);
   const [docOrientation, setDocOrientation] = useState<Orientation>(() => document.settings.orientation);
@@ -3017,6 +3026,7 @@ export default function Workspace({ document, onBack }: Props) {
   }
 
   function handlePointerMove(event: PointerEvent<SVGSVGElement>) {
+    if (pinchStateRef.current) return;
     if (activeTool === "hand" && panStateRef.current) {
       const area = canvasAreaRef.current;
       if (area) {
@@ -5444,7 +5454,7 @@ export default function Workspace({ document, onBack }: Props) {
     const area = canvasAreaRef.current;
     if (!area) return;
 
-    // Batalkan interaksi 1-jari yang sedang berjalan agar tidak menggambar garis nyasar saat mencubit
+    // Batalkan interaksi 1-jari yang sedang berjalan agar tidak menggambar garis nyasar saat mencubit/geser 2 jari
     cancelInteraction();
 
     const t0 = event.touches[0];
@@ -5460,6 +5470,8 @@ export default function Workspace({ document, onBack }: Props) {
       startMidY: (t0.clientY + t1.clientY) / 2,
       startScrollLeft: area.scrollLeft,
       startScrollTop: area.scrollTop,
+      lastScale: 1,
+      isZooming: false,
     };
   }
 
@@ -5476,25 +5488,69 @@ export default function Workspace({ document, onBack }: Props) {
     const midX = (t0.clientX + t1.clientX) / 2;
     const midY = (t0.clientY + t1.clientY) / 2;
 
-    if (Math.abs(dist - pinch.startDist) < 2) return;
-    const rawRatio = dist / pinch.startDist;
-    const dampedRatio = 1 + (rawRatio - 1) * 0.68;
-    const nextZoom = clamp(Number((pinch.startZoom * dampedRatio).toFixed(3)), 0.2, 4);
-
-    setZoomMode("manual");
-    setZoom(nextZoom);
-
+    // Geser 2 jari langsung ke scrollLeft/scrollTop tanpa re-render React (mulus 120fps seperti tool Hand)
     const dx = midX - pinch.startMidX;
     const dy = midY - pinch.startMidY;
     area.scrollLeft = pinch.startScrollLeft - dx;
     area.scrollTop = pinch.startScrollTop - dy;
+
+    // Deadzone 5% agar geser 2 jari murni tidak memicu zoom bergetar; saat mencubit, scale lewat GPU transform
+    const rawRatio = dist / pinch.startDist;
+    if (!pinch.isZooming && Math.abs(rawRatio - 1) > 0.05) {
+      pinch.isZooming = true;
+    }
+    if (pinch.isZooming && frameRef.current) {
+      const targetZoom = clamp(pinch.startZoom * rawRatio, 0.2, 4);
+      const scaleFactor = targetZoom / pinch.startZoom;
+      pinch.lastScale = scaleFactor;
+      frameRef.current.style.willChange = "transform";
+      frameRef.current.style.transform = `scale(${scaleFactor})`;
+    }
   }
 
   function handleTouchEndArea(event: TouchEvent<HTMLDivElement>) {
     if (event.touches.length < 2) {
+      const pinch = pinchStateRef.current;
       pinchStateRef.current = null;
+      const area = canvasAreaRef.current;
+      const frame = frameRef.current;
+      if (pinch && pinch.isZooming && area && frame && frame.getBoundingClientRect().width > 0) {
+        const endRect = frame.getBoundingClientRect();
+        const areaRect = area.getBoundingClientRect();
+        const vpCenterX = areaRect.left + areaRect.width / 2;
+        const vpCenterY = areaRect.top + areaRect.height / 2;
+        pendingZoomAnchorRef.current = {
+          fx: (vpCenterX - endRect.left) / endRect.width,
+          fy: (vpCenterY - endRect.top) / endRect.height,
+          vpCenterX,
+          vpCenterY,
+        };
+      }
+      if (frame) {
+        frame.style.transform = "";
+        frame.style.willChange = "";
+      }
+      if (pinch && pinch.isZooming) {
+        const nextZoom = clamp(Number((pinch.startZoom * pinch.lastScale).toFixed(3)), 0.2, 4);
+        setZoomMode("manual");
+        setZoom(nextZoom);
+      }
     }
   }
+
+  useLayoutEffect(() => {
+    const anchor = pendingZoomAnchorRef.current;
+    if (!anchor) return;
+    pendingZoomAnchorRef.current = null;
+    const area = canvasAreaRef.current;
+    const frame = frameRef.current;
+    if (!area || !frame) return;
+    const newRect = frame.getBoundingClientRect();
+    const targetX = newRect.left + anchor.fx * newRect.width;
+    const targetY = newRect.top + anchor.fy * newRect.height;
+    area.scrollLeft += targetX - anchor.vpCenterX;
+    area.scrollTop += targetY - anchor.vpCenterY;
+  }, [zoom, zoomMode]);
 
   function handleZoomStep(delta: number) {
     const base = zoomMode === "fit" ? fitRatio : zoom;
@@ -5549,7 +5605,7 @@ export default function Workspace({ document, onBack }: Props) {
   );
 
   return (
-    <main className="workspace">
+    <main className={`workspace ${canvasBackdrop === "dark" ? "is-dark-canvas" : "is-light-canvas"}`}>
       <header className="workspace-topbar">
         <div className="workspace-brand">
           <button className="ws-back" onClick={() => void handleWorkspaceBack()} title="Kembali">
@@ -5846,7 +5902,7 @@ export default function Workspace({ document, onBack }: Props) {
             {leftToolbarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
 
-          {(activeTool === "arc" || selectedObject?.type === "arc" || activeTool === "line") && (
+          {!activeRightDrawer && (activeTool === "arc" || selectedObject?.type === "arc" || activeTool === "line") && (
             <div className="ws-curve-context-bar" role="toolbar" aria-label="Kontrol Otomatis">
               {activeTool === "line" && (
                 <>
@@ -6015,6 +6071,7 @@ export default function Workspace({ document, onBack }: Props) {
             </div>
           )}
 
+          {!activeRightDrawer && (
           <div className="ws-zoom-pill" role="group" aria-label="Kontrol Zoom">
             <button type="button" title="Perkecil (Zoom Out)" aria-label="Zoom Out" onClick={() => handleZoomStep(-0.25)}>
               <ZoomOut size={14} />
@@ -6062,6 +6119,7 @@ export default function Workspace({ document, onBack }: Props) {
               </>
             )}
           </div>
+          )}
 
           {floatingPaletteOpen && (
             <div className="ws-floating-palette" role="toolbar" aria-label="Palet Warna Melayang">
@@ -8362,7 +8420,7 @@ export default function Workspace({ document, onBack }: Props) {
           <section className="ws-property-section ws-collapsible">
             <details open>
 
-            <summary><span>Document</span><span className="ws-collapse-icon">🔼</span></summary>
+            <summary><span>Document</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
             <div className="ws-property"><span>Nama</span><strong>{name}</strong></div>
             <div className="ws-property"><span>Ukuran</span><strong>{paperSize}</strong></div>
@@ -8377,7 +8435,7 @@ export default function Workspace({ document, onBack }: Props) {
           <div className={activeRightDrawer === "layout" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
           <section className="ws-property-section ws-collapsible ws-layout-panel">
             <details open>
-              <summary><span>Layout</span><span className="ws-collapse-icon">🔼</span></summary>
+              <summary><span>Layout</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content ws-layout-body">
                 <div className="ws-layout-group">
                   <span className="ws-layout-label">Meja Kerja Kanvas</span>
@@ -9034,7 +9092,7 @@ export default function Workspace({ document, onBack }: Props) {
           <section className="ws-property-section ws-collapsible">
             <details open>
 
-            <summary><span>Drawing Engine</span><span className="ws-collapse-icon">🔼</span></summary>
+            <summary><span>Drawing Engine</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
             <div className="ws-property"><span>Base Grid</span><strong>{gridSpacing} {gridUnit}</strong></div>
             <div className="ws-property"><span>Line mode</span><strong>{snapEnabled ? "Octilinear (snap)" : "Free"}</strong></div>
@@ -9049,7 +9107,7 @@ export default function Workspace({ document, onBack }: Props) {
           <section className="ws-property-section ws-collapsible">
             <details open>
 
-            <summary><span>Grid</span><span className="ws-collapse-icon">🔼</span></summary>
+            <summary><span>Grid</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
                 <label className="ws-property ws-property-toggle">
                   <span>Tampilkan Grid</span>
@@ -9328,7 +9386,7 @@ export default function Workspace({ document, onBack }: Props) {
           <div className={activeRightDrawer === "layers" ? "ws-drawer-section-visible" : "ws-drawer-section-hidden"}>
           <section className="ws-property-section ws-collapsible ws-layer-panel">
             <details open>
-              <summary><span>Layers ({layers.length})</span><span className="ws-collapse-icon">🔼</span></summary>
+              <summary><span>Layers ({layers.length})</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
                 <button className="ws-layer-add" onClick={addLayer}>{pick("＋ Tambah Layer", "＋ Add Layer")}</button>
                 <div className="ws-layer-actions">
@@ -9416,7 +9474,7 @@ export default function Workspace({ document, onBack }: Props) {
           <section className="ws-property-section ws-collapsible">
             <details open>
 
-            <summary><span>Selection Inspector</span><span className="ws-collapse-icon">🔼</span></summary>
+            <summary><span>Selection Inspector</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
 
             {selectedObject ? (
@@ -9762,7 +9820,7 @@ export default function Workspace({ document, onBack }: Props) {
             <section className="ws-property-section ws-history-panel ws-collapsible">
             <details open>
 
-              <summary><span>History · {history.length} aksi</span><span className="ws-collapse-icon">🔼</span></summary>
+              <summary><span>History · {history.length} aksi</span><span className="ws-collapse-icon" aria-hidden="true"><ChevronUp size={14} strokeWidth={2.5} /></span></summary>
               <div className="ws-collapsible-content">
 
               <div className="ws-history-buttons">

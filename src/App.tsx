@@ -21,6 +21,8 @@ import {
   LogOut,
   LogIn,
   Globe,
+  Sun,
+  Moon,
 } from "lucide-react";
 const loadNewDocument = () => import("./pages/NewDocument");
 const loadWorkspace = () => import("./pages/Workspace");
@@ -262,6 +264,25 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
 
 function App() {
   const { lang, setLang, toggleLang, pick } = useLang();
+  const [appTheme, setAppTheme] = useState<"dark" | "light">(() => {
+    try {
+      const saved = window.localStorage.getItem("nirmana-studio-theme");
+      return saved === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+  useEffect(() => {
+    window.document.documentElement.dataset.theme = appTheme;
+    try {
+      window.localStorage.setItem("nirmana-studio-theme", appTheme);
+    } catch {
+      // ignore storage failure
+    }
+  }, [appTheme]);
+  function toggleTheme() {
+    setAppTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }
   const menu = menuItems.map((m) => ({ ...m, label: pick(m.labelId, m.labelEn), shortLabel: pick(m.shortId, m.shortEn) }));
   const [page, setPage] = useState<"home" | "new-document" | "workspace" | "projects" | "learn" | "inspiration">("home");
   const [returnPage, setReturnPage] = useState<"home" | "projects">("home");
@@ -576,6 +597,19 @@ function App() {
     </button>
   );
 
+  const themeToggleButton = (
+    <button
+      type="button"
+      className={`theme-toggle-btn ${appTheme === "light" ? "is-light" : ""}`}
+      onClick={toggleTheme}
+      title={appTheme === "dark" ? pick("Ganti ke Tema Terang", "Switch to Light Theme") : pick("Ganti ke Tema Gelap", "Switch to Dark Theme")}
+      aria-label={pick("Ganti Tema Terang atau Gelap", "Toggle Light or Dark Theme")}
+    >
+      {appTheme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
+      <span>{appTheme === "dark" ? pick("Terang", "Light") : pick("Gelap", "Dark")}</span>
+    </button>
+  );
+
   const accountButton = (
     <button
       type="button"
@@ -608,6 +642,15 @@ function App() {
 
   const mobileHeaderQuickActions = (
     <div className="mobile-header-actions">
+      <button
+        type="button"
+        className="mobile-header-icon-btn"
+        title={pick("Dukung & Donasi", "Support & Donate")}
+        aria-label={pick("Dukung & Donasi", "Support & Donate")}
+        onClick={() => setActiveModal("donate")}
+      >
+        <Coffee size={16} aria-hidden="true" />
+      </button>
       <button
         type="button"
         className="mobile-header-icon-btn"
@@ -819,6 +862,28 @@ function App() {
           <div className="studio-modal-body">
             <div className="settings-row">
               <div>
+                <strong>{pick("Tema Antarmuka", "Interface Theme")}</strong>
+                <span>{pick("Pilih tampilan gelap atau terang lembut (Neumorphic Embossed).", "Choose dark mode or soft light Neumorphic Embossed mode.")}</span>
+              </div>
+              <div className="settings-segmented">
+                <button
+                  type="button"
+                  className={appTheme === "dark" ? "active" : ""}
+                  onClick={() => setAppTheme("dark")}
+                >
+                  {pick("Gelap", "Dark")}
+                </button>
+                <button
+                  type="button"
+                  className={appTheme === "light" ? "active" : ""}
+                  onClick={() => setAppTheme("light")}
+                >
+                  {pick("Terang", "Light")}
+                </button>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div>
                 <strong>{pick("Bahasa Antarmuka", "Interface Language")}</strong>
                 <span>{pick("Otomatis mengikuti bahasa browser, bisa diubah kapan saja.", "Auto-detects your browser language; switch anytime.")}</span>
               </div>
@@ -1010,7 +1075,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v45.0</div>
+            <div className="version">NIRMANA STUDIO · v46.0</div>
           </div>
         </aside>
 
@@ -1020,6 +1085,7 @@ function App() {
             <div className="top-actions">
               <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
               {mobileHeaderQuickActions}
+              {themeToggleButton}
               {langToggleButton}
               {accountButton}
             </div>
@@ -1207,7 +1273,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v45.0</div>
+            <div className="version">NIRMANA STUDIO · v46.0</div>
           </div>
         </aside>
 
@@ -1217,6 +1283,7 @@ function App() {
             <div className="top-actions">
               <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
               {mobileHeaderQuickActions}
+              {themeToggleButton}
               {langToggleButton}
               {accountButton}
             </div>
@@ -1310,7 +1377,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v45.0</div>
+            <div className="version">NIRMANA STUDIO · v46.0</div>
           </div>
       </aside>
 
@@ -1320,7 +1387,8 @@ function App() {
           <div className="top-actions">
             <span className="status"><i /> {pick("Ruang lokal", "Local workspace")}</span>
             {mobileHeaderQuickActions}
-            {langToggleButton}
+            {themeToggleButton}
+              {langToggleButton}
             {accountButton}
           </div>
         </header>

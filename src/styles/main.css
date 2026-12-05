@@ -2388,3 +2388,585 @@ body {
   color: #f3f4f6 !important;
   background: rgba(17, 18, 22, 0.86) !important;
 }
+
+/* v46.0: Theme Toggle Button & Light Soft Neumorphic Embossed Theme */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(145deg, #252824, #1a1c19);
+  color: #e5e7eb;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.45), -1px -1px 4px rgba(255, 255, 255, 0.05);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.theme-toggle-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.6);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+:root[data-theme="light"] {
+  color: #0f172a;
+  background: #e9eef4;
+  --muted: #475569;
+  --line: #cbd5e1;
+  --accent: #0f766e;
+}
+
+:root[data-theme="light"] body,
+:root[data-theme="light"] .app-shell,
+:root[data-theme="light"] .main-area {
+  background: #e9eef4;
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .sidebar,
+:root[data-theme="light"] .topbar {
+  background: #eef2f6;
+  border-color: #cbd5e1;
+}
+
+:root[data-theme="light"] .nav-item {
+  color: #475569;
+  border-radius: 12px;
+}
+
+:root[data-theme="light"] .nav-item.active {
+  color: #0f766e;
+  background: #eef2f6;
+  box-shadow: 4px 4px 10px #cfd7e2, -4px -4px 10px #ffffff, 0 0 0 1.5px rgba(6, 182, 212, 0.55);
+}
+
+:root[data-theme="light"] .breadcrumb,
+:root[data-theme="light"] .help-card strong,
+:root[data-theme="light"] h1,
+:root[data-theme="light"] h2,
+:root[data-theme="light"] h3,
+:root[data-theme="light"] .project-card strong {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] .help-card,
+:root[data-theme="light"] .project-card,
+:root[data-theme="light"] .studio-modal {
+  background: #eef2f6;
+  border-color: #d6dee8;
+  box-shadow: 8px 8px 18px #cfd7e2, -6px -6px 16px #ffffff;
+}
+
+:root[data-theme="light"] .lang-toggle-btn,
+:root[data-theme="light"] .theme-toggle-btn,
+:root[data-theme="light"] .avatar.account-trigger {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0);
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff;
+}
+
+:root[data-theme="light"] .theme-toggle-btn.is-light {
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff, 0 0 0 1.5px rgba(245, 158, 11, 0.55), 0 0 12px rgba(245, 158, 11, 0.28);
+}
+
+:root[data-theme="light"] .btn-primary,
+:root[data-theme="light"] .projects-actions button {
+  background: #eef2f6;
+  color: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 12px;
+  box-shadow: 5px 5px 11px #cfd7e2, -4px -4px 10px #ffffff;
+}
+
+:root[data-theme="light"] .btn-primary:hover {
+  box-shadow: 5px 5px 11px #cfd7e2, -4px -4px 10px #ffffff, 0 0 0 1.5px rgba(139, 189, 69, 0.7), 0 0 14px rgba(139, 189, 69, 0.3);
+}
+
+/* v46.5: Comprehensive Light Mode for Home, Projects, Learn, Gallery & Mobile Bottom Nav */
+:root[data-theme="light"] .pro-hero-card,
+:root[data-theme="light"] .pro-feature-tile,
+:root[data-theme="light"] .pro-qs-card,
+:root[data-theme="light"] .pro-recent-card,
+:root[data-theme="light"] .gallery-setup-banner,
+:root[data-theme="light"] .gallery-curator-card {
+  background: #eef2f6 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 7px 7px 16px #cfd7e2, -5px -5px 14px #ffffff !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .pro-feature-tag {
+  color: #0284c7 !important;
+}
+
+:root[data-theme="light"] .pro-feature-tile h3,
+:root[data-theme="light"] .pro-qs-info strong,
+:root[data-theme="light"] .pro-recent-meta strong,
+:root[data-theme="light"] .pro-hero-title {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .pro-feature-tile p,
+:root[data-theme="light"] .pro-qs-info span,
+:root[data-theme="light"] .pro-recent-meta span,
+:root[data-theme="light"] .pro-hero-desc,
+:root[data-theme="light"] .pro-guide-label,
+:root[data-theme="light"] .pro-legal-footer {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .pro-legal-links a,
+:root[data-theme="light"] .pro-link-btn {
+  color: #0284c7 !important;
+}
+
+:root[data-theme="light"] .pro-guide-links a {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #1e293b !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff !important;
+}
+
+:root[data-theme="light"] .pro-guide-links a:hover {
+  color: #0284c7 !important;
+  border-color: #0284c7 !important;
+}
+
+/* Projects Page: Open Project, A4/Custom Badge, Unduh & Trash */
+:root[data-theme="light"] .project-card-preview > span,
+:root[data-theme="light"] .pro-recent-badge {
+  background: #eef2f6 !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 2px 2px 6px #cbd5e1, -2px -2px 5px #ffffff !important;
+}
+
+:root[data-theme="light"] .project-card-actions button,
+:root[data-theme="light"] .project-card-actions .project-export,
+:root[data-theme="light"] .project-card-actions .project-delete,
+:root[data-theme="light"] .project-refresh,
+:root[data-theme="light"] .project-retry {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  border-radius: 12px !important;
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .project-card-actions .project-export {
+  color: #0284c7 !important;
+}
+
+:root[data-theme="light"] .project-card-actions .project-delete {
+  color: #dc2626 !important;
+}
+
+:root[data-theme="light"] .project-card-actions button:hover {
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.55) !important;
+}
+
+/* Gallery Page: Submit Artwork, Tabs, Filter Chips */
+:root[data-theme="light"] .pro-cta-primary {
+  background: linear-gradient(145deg, #0284c7, #0369a1) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 5px 5px 12px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .pro-cta-secondary {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .gallery-mode-tabs {
+  background: #e2e8f0 !important;
+  border-radius: 14px !important;
+  padding: 4px !important;
+  box-shadow: inset 2px 2px 5px #cbd5e1, inset -2px -2px 4px #ffffff !important;
+}
+
+:root[data-theme="light"] .gallery-tab-btn {
+  background: transparent !important;
+  color: #334155 !important;
+  border: none !important;
+}
+
+:root[data-theme="light"] .gallery-tab-btn.active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0284c7 !important;
+  box-shadow: 3px 3px 8px #cbd5e1, -2px -2px 6px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.5) !important;
+}
+
+:root[data-theme="light"] .gallery-chip {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #334155 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff !important;
+}
+
+:root[data-theme="light"] .gallery-chip.active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0284c7 !important;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff, 0 0 0 2px #0284c7 !important;
+}
+
+/* Mobile Bottom Nav in Light Mode */
+@media (max-width: 760px) {
+  :root[data-theme="light"] .sidebar {
+    background: #eef2f6 !important;
+    border-top: 1px solid #cbd5e1 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 -4px 16px rgba(148, 163, 184, 0.25) !important;
+  }
+
+  :root[data-theme="light"] .sidebar .nav-item {
+    color: #475569 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  :root[data-theme="light"] .sidebar .nav-item.active {
+    background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+    color: #0284c7 !important;
+    border-radius: 12px !important;
+    box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.55) !important;
+  }
+}
+
+/* v46.6: Light Mode Sharp Text, Topbar Icons, Hero Badge, Submit Artwork & Mobile Topbar Fit */
+:root[data-theme="light"] {
+  --muted: #334155 !important;
+}
+
+:root[data-theme="light"] .breadcrumb,
+:root[data-theme="light"] .breadcrumb * {
+  color: #1e293b !important;
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .mobile-header-icon-btn {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 3px 3px 7px #cbd5e1, -2px -2px 6px #ffffff !important;
+}
+
+:root[data-theme="light"] .pro-hero-badge {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+:root[data-theme="light"] .pro-hero-badge svg {
+  color: #0284c7 !important;
+}
+
+:root[data-theme="light"] .pro-count-pill {
+  background: #e2e8f0 !important;
+  color: #0284c7 !important;
+  font-weight: 700 !important;
+}
+
+:root[data-theme="light"] .primary-button {
+  background: linear-gradient(145deg, #0284c7, #0369a1) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 4px 4px 10px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .gallery-hero-desc,
+:root[data-theme="light"] .pro-hero-desc,
+:root[data-theme="light"] .pro-feature-tile p,
+:root[data-theme="light"] .pro-qs-info span,
+:root[data-theme="light"] .pro-recent-meta span,
+:root[data-theme="light"] .project-date,
+:root[data-theme="light"] .learn-card p {
+  color: #334155 !important;
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    padding: 0 8px !important;
+    gap: 6px !important;
+  }
+
+  .breadcrumb {
+    font-size: 11.5px !important;
+    max-width: 82px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-actions,
+  .mobile-header-actions {
+    gap: 5px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .mobile-header-icon-btn {
+    width: 30px !important;
+    height: 30px !important;
+    padding: 0 !important;
+  }
+
+  .theme-toggle-btn,
+  .lang-toggle-btn {
+    padding: 5px 8px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+
+  .avatar.account-trigger {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    flex-shrink: 0 !important;
+  }
+}
+
+/* v46.7: Light Mode Desktop Sidebar & Learn Nirmana Cards */
+:root[data-theme="light"] .sidebar {
+  background: #eef2f6 !important;
+  border-right: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .sidebar .brand strong,
+:root[data-theme="light"] .sidebar .brand-title {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .sidebar .brand span,
+:root[data-theme="light"] .sidebar .nav-label,
+:root[data-theme="light"] .sidebar .version {
+  color: #475569 !important;
+}
+
+:root[data-theme="light"] .sidebar .nav-item,
+:root[data-theme="light"] .sidebar .nav-donate {
+  color: #1e293b !important;
+}
+
+:root[data-theme="light"] .sidebar .nav-item svg,
+:root[data-theme="light"] .sidebar .nav-donate svg {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .sidebar .nav-item.active {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0284c7 !important;
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.5) !important;
+}
+
+:root[data-theme="light"] .sidebar .nav-item.active svg {
+  color: #0284c7 !important;
+}
+
+/* Learn Nirmana Cards */
+:root[data-theme="light"] .learn-card,
+:root[data-theme="light"] .insp-card {
+  background: #eef2f6 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 7px 7px 16px #cfd7e2, -5px -5px 14px #ffffff !important;
+}
+
+:root[data-theme="light"] .learn-card-media,
+:root[data-theme="light"] .insp-media {
+  background: #e2e8f0 !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+}
+
+:root[data-theme="light"] .learn-card-body h3,
+:root[data-theme="light"] .insp-body h3 {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .learn-card-body p,
+:root[data-theme="light"] .insp-body p {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .learn-tip {
+  background: #e2e8f0 !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .learn-action-btn {
+  background: linear-gradient(145deg, #f7f9fc, #e2e8f0) !important;
+  color: #0284c7 !important;
+  border: 1px solid rgba(255, 255, 255, 0.9) !important;
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff !important;
+}
+
+:root[data-theme="light"] .learn-action-btn:hover {
+  box-shadow: 4px 4px 9px #cbd5e1, -3px -3px 8px #ffffff, 0 0 0 1.5px rgba(2, 132, 199, 0.6) !important;
+}
+
+/* v46.9: Oval Cloud Pill (No Text Clipping) + Dark Mode 3D Depth on Home, Projects, Learn, Gallery & Nav */
+.avatar.account-trigger.is-cloud-pill {
+  width: auto !important;
+  min-width: max-content !important;
+  height: 32px !important;
+  padding: 0 11px !important;
+  border-radius: 999px !important;
+  gap: 5px !important;
+  white-space: nowrap !important;
+}
+
+@media (max-width: 760px) {
+  .avatar.account-trigger.is-cloud-pill {
+    width: auto !important;
+    min-width: max-content !important;
+    height: 30px !important;
+    padding: 0 9px !important;
+    font-size: 11px !important;
+  }
+}
+
+/* Dark Mode 3D Depth across Main Shell, Home, Projects, Learn & Gallery */
+:root:not([data-theme="light"]) .app-shell,
+:root:not([data-theme="light"]) .main-area {
+  background: #111418 !important;
+}
+
+:root:not([data-theme="light"]) .topbar,
+:root:not([data-theme="light"]) .sidebar {
+  background: #14171c !important;
+  border-color: #242932 !important;
+}
+
+:root:not([data-theme="light"]) .mobile-header-icon-btn,
+:root:not([data-theme="light"]) .theme-toggle-btn,
+:root:not([data-theme="light"]) .lang-toggle-btn,
+:root:not([data-theme="light"]) .avatar.account-trigger {
+  background: linear-gradient(145deg, #262b34, #111419) !important;
+  border: none !important;
+  color: #e2e8f0 !important;
+  box-shadow:
+    3px 3px 8px rgba(0, 0, 0, 0.85),
+    -2px -2px 6px rgba(68, 76, 90, 0.35),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.12),
+    inset -1px -1px 2px rgba(0, 0, 0, 0.8) !important;
+}
+
+:root:not([data-theme="light"]) .sidebar .nav-item.active {
+  background: linear-gradient(145deg, #262b34, #111419) !important;
+  color: #38bdf8 !important;
+  border-radius: 12px !important;
+  box-shadow:
+    4px 4px 10px rgba(0, 0, 0, 0.85),
+    -2px -2px 6px rgba(68, 76, 90, 0.35),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.12),
+    0 0 0 1.5px rgba(56, 189, 248, 0.55),
+    0 0 12px rgba(56, 189, 248, 0.25) !important;
+}
+
+:root:not([data-theme="light"]) .pro-hero-card,
+:root:not([data-theme="light"]) .pro-feature-tile,
+:root:not([data-theme="light"]) .pro-qs-card,
+:root:not([data-theme="light"]) .pro-recent-card,
+:root:not([data-theme="light"]) .project-card,
+:root:not([data-theme="light"]) .learn-card,
+:root:not([data-theme="light"]) .insp-card,
+:root:not([data-theme="light"]) .gallery-setup-banner,
+:root:not([data-theme="light"]) .gallery-curator-card,
+:root:not([data-theme="light"]) .help-card,
+:root:not([data-theme="light"]) .studio-modal {
+  background: #181c22 !important;
+  border: 1px solid #262c36 !important;
+  box-shadow:
+    7px 7px 18px rgba(0, 0, 0, 0.82),
+    -3px -3px 10px rgba(68, 76, 90, 0.2) !important;
+}
+
+:root:not([data-theme="light"]) .learn-tip {
+  background: #111418 !important;
+  border: 1px solid #242932 !important;
+  box-shadow: inset 2px 2px 5px rgba(0, 0, 0, 0.75) !important;
+}
+
+:root:not([data-theme="light"]) .btn-primary,
+:root:not([data-theme="light"]) .projects-actions button,
+:root:not([data-theme="light"]) .pro-cta-secondary,
+:root:not([data-theme="light"]) .project-card-actions button,
+:root:not([data-theme="light"]) .project-card-actions .project-export,
+:root:not([data-theme="light"]) .project-card-actions .project-delete,
+:root:not([data-theme="light"]) .project-refresh,
+:root:not([data-theme="light"]) .project-retry,
+:root:not([data-theme="light"]) .learn-action-btn,
+:root:not([data-theme="light"]) .gallery-chip,
+:root:not([data-theme="light"]) .pro-guide-links a {
+  background: linear-gradient(145deg, #262b34, #111419) !important;
+  border: none !important;
+  color: #e2e8f0 !important;
+  border-radius: 12px !important;
+  box-shadow:
+    4px 4px 10px rgba(0, 0, 0, 0.85),
+    -2px -2px 6px rgba(68, 76, 90, 0.32),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.12),
+    inset -1px -1px 2px rgba(0, 0, 0, 0.8) !important;
+}
+
+:root:not([data-theme="light"]) .pro-cta-primary,
+:root:not([data-theme="light"]) .primary-button {
+  background: linear-gradient(145deg, #0ea5e9, #0369a1) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 12px !important;
+  box-shadow:
+    4px 4px 12px rgba(0, 0, 0, 0.85),
+    -2px -2px 6px rgba(56, 189, 248, 0.25),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.28) !important;
+}
+
+:root:not([data-theme="light"]) .project-card-actions .project-export {
+  color: #38bdf8 !important;
+}
+
+:root:not([data-theme="light"]) .project-card-actions .project-delete {
+  color: #f87171 !important;
+}
+
+:root:not([data-theme="light"]) .learn-action-btn {
+  color: #38bdf8 !important;
+}
+
+:root:not([data-theme="light"]) .gallery-mode-tabs {
+  background: #111418 !important;
+  border-radius: 14px !important;
+  padding: 4px !important;
+  box-shadow: inset 2px 2px 6px rgba(0, 0, 0, 0.85), inset -1px -1px 4px rgba(68, 76, 90, 0.2) !important;
+}
+
+:root:not([data-theme="light"]) .gallery-tab-btn.active,
+:root:not([data-theme="light"]) .gallery-chip.active {
+  background: linear-gradient(145deg, #262b34, #111419) !important;
+  color: #38bdf8 !important;
+  box-shadow:
+    3px 3px 8px rgba(0, 0, 0, 0.85),
+    -2px -2px 6px rgba(68, 76, 90, 0.35),
+    0 0 0 1.5px rgba(56, 189, 248, 0.65),
+    0 0 10px rgba(56, 189, 248, 0.28) !important;
+}
+
+@media (max-width: 760px) {
+  :root:not([data-theme="light"]) .sidebar {
+    background: #14171c !important;
+    border-top: 1px solid #242932 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.75) !important;
+  }
+}
