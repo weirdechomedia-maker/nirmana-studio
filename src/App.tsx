@@ -1149,7 +1149,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.20</div>
+            <div className="version">NIRMANA STUDIO · v46.23</div>
           </div>
         </aside>
 
@@ -1347,7 +1347,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.20</div>
+            <div className="version">NIRMANA STUDIO · v46.23</div>
           </div>
         </aside>
 
@@ -1451,7 +1451,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.20</div>
+            <div className="version">NIRMANA STUDIO · v46.23</div>
           </div>
       </aside>
 

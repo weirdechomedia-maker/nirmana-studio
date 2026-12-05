@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -289,6 +289,22 @@ export default function InspirationGallery({ projects = [], onUseIdea }: Inspira
   const [curatorBusy, setCuratorBusy] = useState(false);
   const [curatorMsg, setCuratorMsg] = useState("");
   const [curatorAuthed, setCuratorAuthed] = useState(false);
+  const curatorTapRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
+
+  function handleSecretCuratorTap() {
+    const now = Date.now();
+    const prev = curatorTapRef.current;
+    const nextCount = now - prev.lastAt < 1800 ? prev.count + 1 : 1;
+    if (nextCount >= 5) {
+      curatorTapRef.current = { count: 0, lastAt: 0 };
+      setShowCurator(true);
+      if (adminKey.trim()) {
+        void loadCuratorQueue(adminKey, curatorStatus);
+      }
+    } else {
+      curatorTapRef.current = { count: nextCount, lastAt: now };
+    }
+  }
 
 async function parseApiJson(res: Response) {
   const ct = res.headers.get("content-type") || "";
@@ -523,7 +539,7 @@ async function parseApiJson(res: Response) {
           <span className="eyebrow">
             <Lightbulb size={13} /> {pick("GALERI KOMUNITAS & INSPIRASI", "COMMUNITY GALLERY & INSPIRATION")}
           </span>
-          <h1 className="projects-title">
+          <h1 className="projects-title" onClick={handleSecretCuratorTap} style={{ userSelect: "none" }}>
             {pick(<>Galeri <em>Nirmana.</em></>, <>Nirmana <em>Gallery.</em></>)}
           </h1>
           <p className="projects-subtitle">
@@ -545,18 +561,22 @@ async function parseApiJson(res: Response) {
           >
             <ImagePlus size={16} /> {pick("Kirim Karya", "Submit Artwork")}
           </button>
-          <button
-            type="button"
-            className="project-refresh"
-            onClick={() => {
-              setShowCurator(true);
-              if (adminKey.trim()) {
-                void loadCuratorQueue(adminKey, curatorStatus);
-              }
-            }}
-          >
-            <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
-          </button>
+          {((typeof window !== "undefined" &&
+            new URLSearchParams(window.location.search).get("curator") === "1") ||
+            Boolean(adminKey.trim())) && (
+            <button
+              type="button"
+              className="project-refresh"
+              onClick={() => {
+                setShowCurator(true);
+                if (adminKey.trim()) {
+                  void loadCuratorQueue(adminKey, curatorStatus);
+                }
+              }}
+            >
+              <ShieldCheck size={16} /> {pick("Kurator", "Curator")}
+            </button>
+          )}
         </div>
       </section>
 
