@@ -282,6 +282,11 @@ function App() {
   });
   useEffect(() => {
     window.document.documentElement.dataset.theme = appTheme;
+    window.document.documentElement.style.colorScheme = appTheme === "light" ? "light" : "dark";
+    const themeMeta = window.document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute("content", appTheme === "light" ? "#e6ebf2" : "#111418");
+    }
     try {
       window.localStorage.setItem("nirmana-studio-theme", appTheme);
     } catch {
@@ -1156,7 +1161,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.29{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1354,7 +1359,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.29{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1458,7 +1463,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.28{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.29{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 

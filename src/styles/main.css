@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   font-family: 'DM Sans', sans-serif;
   color: #eeeae2;
   background: #111210;
@@ -3167,4 +3168,123 @@ body {
 
 :root[data-theme="light"] .help-tree-detail strong {
   color: #ea580c;
+}
+
+/* === v46.29: Color-scheme & 3D Dark/Light Modal Polish (Settings, Help, Donate) === */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root:not([data-theme="light"]) {
+  color-scheme: dark;
+}
+
+:root:not([data-theme="light"]) .studio-modal-card {
+  background: #181c22 !important;
+  border: 1px solid #262c36 !important;
+  border-radius: 20px !important;
+  color: #f1f5f9 !important;
+  box-shadow:
+    10px 14px 32px rgba(0, 0, 0, 0.88),
+    -4px -4px 14px rgba(68, 76, 90, 0.2),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.08) !important;
+}
+
+:root:not([data-theme="light"]) .studio-modal-head {
+  border-bottom-color: #242932 !important;
+}
+
+:root:not([data-theme="light"]) .studio-modal-close,
+:root:not([data-theme="light"]) .studio-modal-secondary {
+  background: linear-gradient(145deg, #262b34, #111419) !important;
+  border: none !important;
+  color: #e2e8f0 !important;
+  box-shadow:
+    3px 3px 8px rgba(0, 0, 0, 0.82),
+    -2px -2px 5px rgba(68, 76, 90, 0.28),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.1) !important;
+}
+
+:root:not([data-theme="light"]) .settings-segmented {
+  background: #111418 !important;
+  border: 1px solid #242932 !important;
+  box-shadow: inset 2px 2px 6px rgba(0, 0, 0, 0.82) !important;
+}
+
+:root:not([data-theme="light"]) .settings-segmented button.active {
+  background: linear-gradient(145deg, #0ea5e9, #0369a1) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.35) !important;
+}
+
+:root[data-theme="light"] .studio-modal-card {
+  background: #eef2f6 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 20px !important;
+  color: #0f172a !important;
+  box-shadow:
+    10px 14px 32px rgba(148, 163, 184, 0.52),
+    -5px -5px 14px rgba(255, 255, 255, 0.88),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.9) !important;
+}
+
+:root[data-theme="light"] .studio-modal-head {
+  border-bottom-color: #cbd5e1 !important;
+}
+
+:root[data-theme="light"] .studio-modal-head h3,
+:root[data-theme="light"] .settings-row strong,
+:root[data-theme="light"] .help-guide-list strong {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .studio-modal-body,
+:root[data-theme="light"] .settings-row span,
+:root[data-theme="light"] .settings-meta {
+  color: #475569 !important;
+}
+
+:root[data-theme="light"] .settings-row {
+  border-bottom-color: #cbd5e1 !important;
+}
+
+:root[data-theme="light"] .studio-modal-close,
+:root[data-theme="light"] .studio-modal-secondary {
+  background: linear-gradient(145deg, #ffffff, #dce3ec) !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #1e293b !important;
+  box-shadow:
+    3px 3px 8px rgba(148, 163, 184, 0.55),
+    -2px -2px 6px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.9) !important;
+}
+
+:root[data-theme="light"] .studio-modal-primary {
+  background: linear-gradient(145deg, #0ea5e9, #0284c7) !important;
+  color: #ffffff !important;
+  box-shadow:
+    4px 4px 12px rgba(2, 132, 199, 0.28),
+    inset 1px 1px 2px rgba(255, 255, 255, 0.35) !important;
+}
+
+:root[data-theme="light"] .settings-segmented {
+  background: #e2e8f0 !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: inset 2px 2px 5px rgba(148, 163, 184, 0.45) !important;
+}
+
+:root[data-theme="light"] .settings-segmented button {
+  color: #475569 !important;
+}
+
+:root[data-theme="light"] .settings-segmented button.active {
+  background: linear-gradient(145deg, #0ea5e9, #0284c7) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3) !important;
+}
+
+:root[data-theme="light"] .donate-hero-badge {
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  color: #92400e !important;
 }

@@ -3095,3 +3095,48 @@ details:not([open]) > summary .ws-collapse-icon {
     max-width: calc(100vw - 144px) !important;
   }
 }
+
+/* === v46.29: Samsung Internet Canvas Force-Dark Protection & Narrow Sub-bar Fit === */
+.ws-paper-frame,
+.ws-paper {
+  color-scheme: light !important;
+  forced-color-adjust: none !important;
+  -webkit-forced-color-adjust: none !important;
+}
+
+@media (max-width: 520px) {
+  .ws-stage-toolbar {
+    gap: 6px !important;
+    padding: 0 12px 0 10px !important;
+  }
+
+  .ws-stage-info {
+    gap: 5px !important;
+    font-size: 10px !important;
+  }
+
+  .ws-topbar-grid-select {
+    padding: 3px 6px !important;
+    gap: 4px !important;
+    font-size: 10px !important;
+  }
+
+  .ws-topbar-grid-select select {
+    font-size: 10px !important;
+  }
+
+  .ws-grid-style-btn {
+    padding: 4px 8px !important;
+    font-size: 10px !important;
+  }
+
+  .ws-history-controls {
+    gap: 4px !important;
+    padding-right: 2px;
+  }
+
+  .ws-history-controls button {
+    width: 28px !important;
+    height: 28px !important;
+  }
+}
