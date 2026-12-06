@@ -410,12 +410,24 @@ footer { display: flex; justify-content: space-between; color: #696a62; font-siz
 }
 
 .project-card-actions .project-export {
-  width: 36px;
+  width: auto;
+  min-width: 36px;
   height: 34px;
-  padding: 0;
+  padding: 0 11px;
+  gap: 5px;
+  font-size: 11px;
   border-color: var(--line);
   background: transparent;
   color: var(--accent);
+  white-space: nowrap;
+}
+
+.project-card-body .project-export-hint {
+  margin: 10px 0 0;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+  opacity: 0.88;
 }
 
 .project-card-actions .project-export:hover {

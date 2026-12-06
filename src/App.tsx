@@ -551,10 +551,28 @@ function App() {
 
   async function handleCloudBackup() {
     if (!googleSession) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncMessage(
+        pick(
+          "Perangkat sedang offline. Semua proyek tetap tersimpan aman di perangkat dan bisa dicadangkan ke Google Drive saat online kembali.",
+          "Device is offline. All projects remain safely stored locally and can be backed up to Google Drive once online.",
+        ),
+      );
+      return;
+    }
     setSyncBusy(true);
     setSyncMessage("Mengunggah backup JSON & pratinjau PNG ke Google Drive...");
     try {
       const allDocs = await getAllDocuments();
+      if (allDocs.length === 0) {
+        setSyncMessage(
+          pick(
+            "Belum ada proyek lokal untuk dicadangkan. Gunakan Pulihkan dari Drive jika ingin mengambil proyek lama Anda.",
+            "No local projects to back up yet. Use Restore from Drive to retrieve existing cloud backups.",
+          ),
+        );
+        return;
+      }
       const result = await runGoogleDriveAction((token) =>
         backupProjectsToDrive(token, allDocs),
       );
@@ -570,6 +588,15 @@ function App() {
 
   async function handleCloudRestore() {
     if (!googleSession) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncMessage(
+        pick(
+          "Perangkat sedang offline. Tidak dapat mengunduh dari Google Drive saat ini.",
+          "Device is offline. Cannot restore from Google Drive right now.",
+        ),
+      );
+      return;
+    }
     setSyncBusy(true);
     setSyncMessage("Mengunduh backup dari Google Drive...");
     try {
@@ -577,22 +604,32 @@ function App() {
         restoreProjectsFromDrive(token),
       );
       let restoredCount = 0;
+      let keptLocalNewerCount = 0;
       for (const remoteDoc of remoteDocs) {
         const localDoc = await getDocument(remoteDoc.id);
-        if (
-          !localDoc ||
-          remoteDoc.settings.updatedAt > localDoc.settings.updatedAt
-        ) {
+        const remoteTs = new Date(remoteDoc.settings.updatedAt).getTime() || 0;
+        const localTs = localDoc ? new Date(localDoc.settings.updatedAt).getTime() || 0 : -1;
+        if (!localDoc || remoteTs > localTs) {
           await saveDocument(remoteDoc);
           restoredCount++;
+        } else if (localTs > remoteTs) {
+          keptLocalNewerCount++;
         }
       }
       await loadProjects();
-      setSyncMessage(
-        restoredCount > 0
-          ? `Berhasil memulihkan ${restoredCount} proyek dari Google Drive.`
-          : `Semua ${remoteDocs.length} proyek lokal sudah versi terbaru.`,
-      );
+      if (restoredCount > 0) {
+        setSyncMessage(
+          keptLocalNewerCount > 0
+            ? `Berhasil memulihkan ${restoredCount} proyek dari Google Drive (${keptLocalNewerCount} proyek lokal yang lebih baru tetap dipertahankan).`
+            : `Berhasil memulihkan ${restoredCount} proyek dari Google Drive.`,
+        );
+      } else if (keptLocalNewerCount > 0) {
+        setSyncMessage(
+          `${keptLocalNewerCount} proyek lokal lebih baru dari versi Google Drive sehingga tetap dipertahankan.`,
+        );
+      } else {
+        setSyncMessage(`Semua ${remoteDocs.length} proyek lokal sudah versi terbaru.`);
+      }
     } catch (error) {
       setSyncMessage(error instanceof Error ? error.message : "Gagal memulihkan dari Google Drive.");
     } finally {
@@ -1161,7 +1198,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.51{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.54{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1182,7 +1219,7 @@ function App() {
               <div>
                 <span className="eyebrow">YOUR CREATIVE LIBRARY</span>
                 <h1>{pick(<>Proyek <em>saya.</em></>, <>My <em>Projects.</em></>)}</h1>
-                <p>{pick("Semua dokumen tersimpan di perangkat ini.", "All documents saved locally on this device.")}</p>
+                <p>{pick("Semua dokumen tersimpan di perangkat ini. Unduh .nirmana untuk cadangan proyek dan buka lagi lewat menu Import.", "All documents saved locally on this device. Download .nirmana to back up a project and reopen it via Import.")}</p>
               </div>
               <div className="projects-actions">
                 <input
@@ -1251,11 +1288,12 @@ function App() {
                           <button onClick={() => handleOpenProject(project)}>{pick("Buka proyek", "Open project")}</button>
                           <button
                             className="project-export"
-                            title="Export proyek"
-                            aria-label={`Export ${project.settings.name}`}
+                            title={pick("Unduh cadangan .nirmana (buka lagi di menu Import)", "Download .nirmana backup (reopen via Import)")}
+                            aria-label={`Export ${project.settings.name} (.nirmana)`}
                             onClick={() => void handleExportProject(project)}
                           >
-                            <Download size={16} />
+                            <Download size={14} />
+                            <span>.nirmana</span>
                           </button>
                           <button
                             className="project-delete"
@@ -1266,6 +1304,12 @@ function App() {
                             <Trash2 size={16} />
                           </button>
                         </div>
+                        <p className="project-export-hint">
+                          {pick(
+                            "Unduh .nirmana untuk cadangan proyek · buka lagi di menu Import (Proyek Saya).",
+                            "Download .nirmana for project backup · reopen via Import (My Projects)."
+                          )}
+                        </p>
                       </div>
                     </article>
                   ))}
@@ -1359,7 +1403,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.51{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.54{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1463,7 +1507,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.51{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.54{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 
@@ -1734,7 +1778,7 @@ function App() {
               <a href="/terms">{pick("Ketentuan Layanan", "Terms of Service")}</a>
             </nav>
             <div className="pro-mobile-version">
-              NIRMANA STUDIO · v46.51{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
+              NIRMANA STUDIO · v46.54{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
             </div>
           </footer>
         </div>

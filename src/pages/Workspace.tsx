@@ -161,7 +161,7 @@ import {
   safeRunRegionFill,
   shouldWarnBeforeUnload,
 } from "../lib/recoveryGuardrails";
-import { exportDocumentAsFramedPng, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
+import { exportDocumentAsFramedPng, exportDocumentAsPdf, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
 import {
   expandObjectWithMirror,
   generatePatternRepeat,
@@ -1208,6 +1208,9 @@ export default function Workspace({ document, onBack }: Props) {
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [saveStatus, setSaveStatus] = useState<"saving" | "saved" | "error">("saved");
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
   const isDirtyRef = useRef<boolean>(false);
   const saveStatusRef = useRef<"saving" | "saved" | "error">("saved");
   const hasMountedAutosaveRef = useRef<boolean>(false);
@@ -1348,8 +1351,14 @@ export default function Workspace({ document, onBack }: Props) {
         event.returnValue = "";
       }
     };
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
       window.removeEventListener("beforeunload", handleBeforeUnload);
       if (fillNoticeTimerRef.current !== null) {
         window.clearTimeout(fillNoticeTimerRef.current);
@@ -5734,15 +5743,21 @@ export default function Workspace({ document, onBack }: Props) {
     commitObjects(next, "Opasitas diubah");
   }
 
-  function generateAutoGrid() {
+  function runAutoGridWithOptions(opts: {
+    mode: AutoGridMode;
+    sizeMm: number;
+    marginMm: number;
+    spokes: number;
+    layerTitlePrefix?: string;
+  }) {
     if (!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)) {
       return;
     }
 
-    const size = clamp(Math.round(autoGridSize), 5, 300);
+    const size = clamp(Math.round(opts.sizeMm), 5, 300);
     const maxMargin = Math.max(0, Math.floor(Math.min(width, height) / 2) - 1);
     const margin = clamp(
-      Number.isFinite(autoGridMargin) ? autoGridMargin : 0,
+      Number.isFinite(opts.marginMm) ? opts.marginMm : 0,
       0,
       maxMargin,
     );
@@ -5753,7 +5768,8 @@ export default function Workspace({ document, onBack }: Props) {
       isometric: "Isometrik",
       radial: "Radial",
     };
-    const modeLabel = modeLabels[autoGridMode];
+    const modeLabel = modeLabels[opts.mode];
+    const layerTitle = opts.layerTitlePrefix ?? `Auto Grid ${modeLabel} ${size} mm`;
 
     let targetLayerId = activeLayerId;
     let nextLayers = layers;
@@ -5763,7 +5779,7 @@ export default function Workspace({ document, onBack }: Props) {
         layers.length > 0 ? Math.max(...layers.map((l) => l.order)) + 1 : 0;
       const gridLayer: DocumentLayer = {
         id: generateUuid(),
-        name: `Auto Grid ${modeLabel} ${size} mm`,
+        name: layerTitle,
         visible: true,
         locked: false,
         order: nextOrder,
@@ -5774,12 +5790,12 @@ export default function Workspace({ document, onBack }: Props) {
 
     const strokeColor = activeStroke === "none" ? "#202820" : activeStroke;
     const newCells = generateAutoGridObjects({
-      mode: autoGridMode,
+      mode: opts.mode,
       sizeMm: size,
       marginMm: margin,
       canvasWidth: width,
       canvasHeight: height,
-      radialSpokes,
+      radialSpokes: opts.spokes,
       layerId: targetLayerId,
       strokeColor,
       strokeWidth: activeStrokeWidth,
@@ -5789,7 +5805,7 @@ export default function Workspace({ document, onBack }: Props) {
 
     if (newCells.length === 0) return;
 
-    const historyLabel = `Auto Grid ${modeLabel} ${size} mm (${newCells.length} sel)`;
+    const historyLabel = `${layerTitle} (${newCells.length} sel)`;
     const nextObjects = [...objects, ...newCells];
     if (autoGridNewLayer) {
       setLayers(nextLayers);
@@ -5803,6 +5819,74 @@ export default function Workspace({ document, onBack }: Props) {
       commitObjects(nextObjects, historyLabel);
     }
     clearSelection();
+  }
+
+  function generateAutoGrid() {
+    runAutoGridWithOptions({
+      mode: autoGridMode,
+      sizeMm: autoGridSize,
+      marginMm: autoGridMargin,
+      spokes: radialSpokes,
+    });
+  }
+
+  function applyStarterAutoGridPreset(
+    preset: "square4x4" | "square6x6" | "diagonal4x4" | "radial12",
+  ) {
+    const maxMargin = Math.max(0, Math.floor(Math.min(width, height) / 2) - 1);
+    const margin = clamp(
+      Number.isFinite(autoGridMargin) ? autoGridMargin : 0,
+      0,
+      maxMargin,
+    );
+    const innerSpan = Math.max(20, Math.min(width - margin * 2, height - margin * 2));
+
+    if (preset === "square4x4") {
+      const cell = clamp(Math.floor(innerSpan / 4), 5, 300);
+      setAutoGridMode("square");
+      setAutoGridSize(cell);
+      runAutoGridWithOptions({
+        mode: "square",
+        sizeMm: cell,
+        marginMm: margin,
+        spokes: radialSpokes,
+        layerTitlePrefix: `Preset Kotak 4×4 (${cell} mm)`,
+      });
+    } else if (preset === "square6x6") {
+      const cell = clamp(Math.floor(innerSpan / 6), 5, 300);
+      setAutoGridMode("square");
+      setAutoGridSize(cell);
+      runAutoGridWithOptions({
+        mode: "square",
+        sizeMm: cell,
+        marginMm: margin,
+        spokes: radialSpokes,
+        layerTitlePrefix: `Preset Kotak 6×6 (${cell} mm)`,
+      });
+    } else if (preset === "diagonal4x4") {
+      const cell = clamp(Math.floor(innerSpan / 4), 5, 300);
+      setAutoGridMode("diagonal");
+      setAutoGridSize(cell);
+      runAutoGridWithOptions({
+        mode: "diagonal",
+        sizeMm: cell,
+        marginMm: margin,
+        spokes: radialSpokes,
+        layerTitlePrefix: `Preset Diagonal 45° (${cell} mm)`,
+      });
+    } else {
+      const ringSize = clamp(Math.floor(innerSpan / 8), 8, 300);
+      setAutoGridMode("radial");
+      setAutoGridSize(ringSize);
+      setRadialSpokes(12);
+      runAutoGridWithOptions({
+        mode: "radial",
+        sizeMm: ringSize,
+        marginMm: margin,
+        spokes: 12,
+        layerTitlePrefix: "Preset Radial Kipas 12",
+      });
+    }
   }
 
   const isStrokeableObject = (obj: DocumentObject) => {
@@ -5890,7 +5974,7 @@ export default function Workspace({ document, onBack }: Props) {
     if (exportingPng) return;
     setExportingPng(true);
     try {
-      await exportDocumentAsFramedPng(currentDocument, 200);
+      await exportDocumentAsFramedPng(currentDocument, 300);
     } catch (error) {
       console.error("Export PNG Bingkai gagal:", error);
       alert("Gagal mengekspor PNG Bingkai.");
@@ -5903,10 +5987,23 @@ export default function Workspace({ document, onBack }: Props) {
     if (exportingPng) return;
     setExportingPng(true);
     try {
-      await exportDocumentAsPng(currentDocument, 200);
+      await exportDocumentAsPng(currentDocument, 300);
     } catch (error) {
       console.error("Export PNG gagal:", error);
       alert("Gagal mengekspor PNG. Coba lagi atau gunakan Export SVG.");
+    } finally {
+      setExportingPng(false);
+    }
+  }
+
+  async function handleExportPdf() {
+    if (exportingPng) return;
+    setExportingPng(true);
+    try {
+      await exportDocumentAsPdf(currentDocument, 300);
+    } catch (error) {
+      console.error("Export PDF gagal:", error);
+      alert("Gagal mengekspor PDF. Coba lagi atau gunakan Export SVG.");
     } finally {
       setExportingPng(false);
     }
@@ -6352,13 +6449,14 @@ export default function Workspace({ document, onBack }: Props) {
           <span>{width} × {height} mm</span>
         </div>
 
-        <div className="ws-status">
+        <div className={`ws-status ${!isOnline ? "ws-status-offline" : ""}`}>
           <span className="ws-status-dot" />
           <span>
             {objects.length} {pick("objek", "objects")} · {
               saveStatus === "saving" ? pick("Menyimpan...", "Saving...") :
-              saveStatus === "saved" ? pick("Tersimpan lokal", "Saved locally") :
-              pick("Gagal menyimpan", "Save failed")
+              saveStatus === "saved"
+                ? (isOnline ? pick("Tersimpan lokal", "Saved locally") : pick("Offline · Tersimpan aman", "Offline · Saved safely"))
+                : pick("Gagal menyimpan", "Save failed")
             }
           </span>
           <button
@@ -6393,7 +6491,19 @@ export default function Workspace({ document, onBack }: Props) {
                   }}
                 >
                   <ImageDown size={15} />
-                  <span>{pick("Unduh PNG (Siap Cetak)", "Download PNG (Print-Ready)")}</span>
+                  <span>{pick("Unduh PNG 300 DPI (Siap Cetak)", "Download PNG 300 DPI (Print-Ready)")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportPdf();
+                  }}
+                >
+                  <Download size={15} />
+                  <span>{pick("Unduh PDF 300 DPI (Skala 1:1 mm)", "Download Print-Ready PDF (1:1 mm)")}</span>
                 </button>
                 <button
                   type="button"
@@ -10005,6 +10115,44 @@ export default function Workspace({ document, onBack }: Props) {
                 </div>
 
                 <div className="ws-autogrid-box">
+                  <div className="ws-autogrid-header">
+                    <span>{pick("Preset Grid Siap Fill (1-Klik)", "1-Click Fill-Ready Presets")}</span>
+                  </div>
+                  <div className="ws-mirror-grid" style={{ marginBottom: 10 }}>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
+                      onClick={() => applyStarterAutoGridPreset("square4x4")}
+                    >
+                      ⊞ Kotak 4×4
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
+                      onClick={() => applyStarterAutoGridPreset("square6x6")}
+                    >
+                      ▦ Kotak 6×6
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
+                      onClick={() => applyStarterAutoGridPreset("diagonal4x4")}
+                    >
+                      ◩ Diagonal 45°
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-autogrid-preset-btn"
+                      disabled={!autoGridNewLayer && (!currentLayer || !currentLayer.visible || currentLayer.locked)}
+                      onClick={() => applyStarterAutoGridPreset("radial12")}
+                    >
+                      ✺ Radial 12
+                    </button>
+                  </div>
+
                   <div className="ws-autogrid-header">
                     <span>{pick("Auto Grid (Garis Nyata)", "Auto Grid (Vector Cells)")}</span>
                     <strong>{autoGridSize} mm</strong>

@@ -71,125 +71,21 @@ function getArcPath(
   return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArcFlag} ${sweepFlag} ${p2.x} ${p2.y}`;
 }
 
-/**
- * Pusat bounding box objek di ruang kanonik (sebelum rotasi).
- * Harus sama dengan fallback getPivot() di Workspace.tsx: kanvas memutar objek
- * yang belum punya pivotX/pivotY di sekitar pusat bounds-nya, bukan titik (0,0).
- */
-function getCanonicalCenter(obj: DocumentObject): PolygonPoint {
-  let minX: number;
-  let maxX: number;
-  let minY: number;
-  let maxY: number;
-
-  switch (obj.type) {
-    case "point":
-      minX = maxX = obj.x;
-      minY = maxY = obj.y;
-      break;
-    case "line":
-      minX = Math.min(obj.x1, obj.x2);
-      maxX = Math.max(obj.x1, obj.x2);
-      minY = Math.min(obj.y1, obj.y2);
-      maxY = Math.max(obj.y1, obj.y2);
-      break;
-    case "rectangle":
-      minX = obj.x;
-      maxX = obj.x + obj.width;
-      minY = obj.y;
-      maxY = obj.y + obj.height;
-      break;
-    case "circle":
-      minX = obj.cx - obj.radius;
-      maxX = obj.cx + obj.radius;
-      minY = obj.cy - obj.radius;
-      maxY = obj.cy + obj.radius;
-      break;
-    case "polygon":
-    case "brush": {
-      const xs = obj.points.map((p) => p.x);
-      const ys = obj.points.map((p) => p.y);
-      minX = Math.min(...xs);
-      maxX = Math.max(...xs);
-      minY = Math.min(...ys);
-      maxY = Math.max(...ys);
-      break;
-    }
-    case "text": {
-      const textWidth = obj.content.length * obj.fontSize * 0.6;
-      minX = obj.x;
-      maxX = obj.x + textWidth;
-      minY = obj.y - obj.fontSize;
-      maxY = obj.y;
-      break;
-    }
-    case "arc": {
-      const pts: PolygonPoint[] = [
-        { x: obj.x1, y: obj.y1 },
-        { x: obj.xm, y: obj.ym },
-        { x: obj.x2, y: obj.y2 },
-      ];
-      const p1 = pts[0];
-      const pm = pts[1];
-      const p2 = pts[2];
-      const d =
-        2 * (p1.x * (pm.y - p2.y) + pm.x * (p2.y - p1.y) + p2.x * (p1.y - pm.y));
-      if (Math.abs(d) >= 1e-6) {
-        const p1Sq = p1.x * p1.x + p1.y * p1.y;
-        const pmSq = pm.x * pm.x + pm.y * pm.y;
-        const p2Sq = p2.x * p2.x + p2.y * p2.y;
-        const cx =
-          (p1Sq * (pm.y - p2.y) + pmSq * (p2.y - p1.y) + p2Sq * (p1.y - pm.y)) / d;
-        const cy =
-          (p1Sq * (p2.x - pm.x) + pmSq * (p1.x - p2.x) + p2Sq * (pm.x - p1.x)) / d;
-        const r = Math.hypot(p1.x - cx, p1.y - cy);
-        if (Number.isFinite(r) && r >= 1e-6) {
-          const TAU = Math.PI * 2;
-          const pos = (a: number) => ((a % TAU) + TAU) % TAU;
-          const a1 = Math.atan2(p1.y - cy, p1.x - cx);
-          const am = Math.atan2(pm.y - cy, pm.x - cx);
-          const a2 = Math.atan2(p2.y - cy, p2.x - cx);
-          const sweepCw = pos(a2 - a1);
-          const positive = pos(am - a1) <= sweepCw;
-          const total = positive ? sweepCw : pos(a1 - a2);
-          const steps = 16;
-          for (let i = 0; i <= steps; i += 1) {
-            const angle = positive
-              ? a1 + (total * i) / steps
-              : a1 - (total * i) / steps;
-            pts.push({ x: cx + r * Math.cos(angle), y: cy + r * Math.sin(angle) });
-          }
-        }
-      }
-      const xs = pts.map((p) => p.x);
-      const ys = pts.map((p) => p.y);
-      minX = Math.min(...xs);
-      maxX = Math.max(...xs);
-      minY = Math.min(...ys);
-      maxY = Math.max(...ys);
-      break;
-    }
-  }
-
-  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-}
-
 function getTransformAttr(obj: DocumentObject): string {
   const rot =
     typeof obj.rotation === "number" && Number.isFinite(obj.rotation)
       ? obj.rotation
       : 0;
   if (rot === 0) return "";
-  const hasPivot =
-    typeof obj.pivotX === "number" &&
-    Number.isFinite(obj.pivotX) &&
-    typeof obj.pivotY === "number" &&
-    Number.isFinite(obj.pivotY);
-  // Pivot tersimpan dipakai apa adanya; bila kosong, pakai pusat bounds seperti di kanvas.
-  const pivot = hasPivot
-    ? { x: obj.pivotX as number, y: obj.pivotY as number }
-    : getCanonicalCenter(obj);
-  return ` transform="rotate(${rot} ${pivot.x} ${pivot.y})"`;
+  const px =
+    typeof obj.pivotX === "number" && Number.isFinite(obj.pivotX)
+      ? obj.pivotX
+      : 0;
+  const py =
+    typeof obj.pivotY === "number" && Number.isFinite(obj.pivotY)
+      ? obj.pivotY
+      : 0;
+  return ` transform="rotate(${rot} ${px} ${py})"`;
 }
 
 function resolveObjectFill(obj: DocumentObject, fallback = "none"): string {
@@ -496,8 +392,8 @@ export function exportDocumentAsSvg(doc: NirmanaDocument): void {
 
 export async function renderDocumentToPngBlob(
   doc: NirmanaDocument,
-  dpi = 200,
-  maxDim = 4096,
+  dpi = 300,
+  maxDim = 8192,
 ): Promise<Blob> {
   const svgString = buildCleanSvgString(doc);
   const { width, height } = doc.settings;
@@ -548,10 +444,120 @@ export async function renderDocumentToPngBlob(
 
 export async function exportDocumentAsPng(
   doc: NirmanaDocument,
-  dpi = 200,
+  dpi = 300,
 ): Promise<void> {
-  const pngBlob = await renderDocumentToPngBlob(doc, dpi, 4096);
+  const pngBlob = await renderDocumentToPngBlob(doc, dpi, 8192);
   triggerDownload(pngBlob, `${getSafeFilename(doc.settings.name)}.png`);
+}
+
+/**
+ * Mengekspor karya menjadi PDF 1.4 siap cetak dengan ukuran fisik milimeter persis (1:1).
+ */
+export async function exportDocumentAsPdf(
+  doc: NirmanaDocument,
+  dpi = 300,
+): Promise<void> {
+  const svgString = buildCleanSvgString(doc);
+  const { width, height } = doc.settings;
+
+  const pxPerMm = dpi / 25.4;
+  let pixelW = Math.max(1, Math.round(width * pxPerMm));
+  let pixelH = Math.max(1, Math.round(height * pxPerMm));
+  const maxDim = 6000;
+  if (pixelW > maxDim || pixelH > maxDim) {
+    const scale = maxDim / Math.max(pixelW, pixelH);
+    pixelW = Math.max(1, Math.round(pixelW * scale));
+    pixelH = Math.max(1, Math.round(pixelH * scale));
+  }
+
+  const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+  const svgUrl = URL.createObjectURL(svgBlob);
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Gagal merender SVG ke PDF."));
+      el.src = svgUrl;
+    });
+
+    const canvas = document.createElement("canvas");
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+
+    ctx.fillStyle = doc.settings.background || "#ffffff";
+    ctx.fillRect(0, 0, pixelW, pixelH);
+    ctx.drawImage(img, 0, 0, pixelW, pixelH);
+
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Gagal membuat stream PDF."))),
+        "image/jpeg",
+        0.96,
+      );
+    });
+    const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
+
+    const widthPt = ((width * 72) / 25.4).toFixed(2);
+    const heightPt = ((height * 72) / 25.4).toFixed(2);
+    const contentStream = `q\n${widthPt} 0 0 ${heightPt} 0 0 cm\n/Im0 Do\nQ\n`;
+
+    const enc = new TextEncoder();
+    const parts: Uint8Array[] = [];
+    const offsets: number[] = [0];
+    let byteLen = 0;
+    const pushStr = (s: string) => {
+      const b = enc.encode(s);
+      parts.push(b);
+      byteLen += b.length;
+    };
+    const pushBytes = (b: Uint8Array) => {
+      parts.push(b);
+      byteLen += b.length;
+    };
+
+    pushStr("%PDF-1.4\n%\xFF\xFF\xFF\xFF\n");
+    offsets.push(byteLen);
+    pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    offsets.push(byteLen);
+    pushStr("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+    offsets.push(byteLen);
+    pushStr(
+      `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${widthPt} ${heightPt}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
+    );
+    offsets.push(byteLen);
+    pushStr(
+      `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pixelW} /Height ${pixelH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`,
+    );
+    pushBytes(jpegBytes);
+    pushStr("\nendstream\nendobj\n");
+    offsets.push(byteLen);
+    pushStr(
+      `5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`,
+    );
+
+    const xrefStart = byteLen;
+    pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+    for (let i = 1; i < offsets.length; i++) {
+      pushStr(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+    }
+    pushStr(
+      `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`,
+    );
+
+    const pdfBytes = new Uint8Array(byteLen);
+    let pos = 0;
+    for (const p of parts) {
+      pdfBytes.set(p, pos);
+      pos += p.length;
+    }
+    const pdfBlob = new Blob([pdfBytes], { type: "application/pdf" });
+    triggerDownload(pdfBlob, `${getSafeFilename(doc.settings.name)}.pdf`);
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
 }
 
 /**
@@ -559,7 +565,7 @@ export async function exportDocumentAsPng(
  */
 export async function exportDocumentAsFramedPng(
   doc: NirmanaDocument,
-  dpi = 200,
+  dpi = 300,
 ): Promise<void> {
   const svgString = buildCleanSvgString(doc);
   const { width, height } = doc.settings;
@@ -568,7 +574,7 @@ export async function exportDocumentAsFramedPng(
   let artW = Math.max(1, Math.round(width * pxPerMm));
   let artH = Math.max(1, Math.round(height * pxPerMm));
 
-  const maxArtDim = 3400;
+  const maxArtDim = 6000;
   if (artW > maxArtDim || artH > maxArtDim) {
     const scale = maxArtDim / Math.max(artW, artH);
     artW = Math.max(1, Math.round(artW * scale));
