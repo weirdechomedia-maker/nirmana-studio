@@ -201,16 +201,81 @@ function hslToHex(h: number, s: number, l: number): string {
   return rgbToHex((rn + m) * 255, (gn + m) * 255, (bn + m) * 255);
 }
 
-function getHarmonies(baseHex: string): { label: string; hex: string }[] {
+export type HarmonyMode =
+  | "complementary"
+  | "analogous"
+  | "triadic"
+  | "split"
+  | "tetradic";
+
+const HARMONY_MODE_DEFS: readonly {
+  id: HarmonyMode;
+  labelId: string;
+  labelEn: string;
+  offsets: readonly number[];
+}[] = [
+  { id: "complementary", labelId: "Komplemen", labelEn: "Complement", offsets: [0, 6] },
+  { id: "analogous", labelId: "Analog", labelEn: "Analogous", offsets: [-1, 0, 1] },
+  { id: "triadic", labelId: "Triadik", labelEn: "Triadic", offsets: [0, 4, 8] },
+  { id: "split", labelId: "Split", labelEn: "Split", offsets: [0, 5, 7] },
+  { id: "tetradic", labelId: "Tetradik", labelEn: "Tetradic", offsets: [0, 3, 6, 9] },
+];
+
+function polarPoint(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: Number((cx + r * Math.cos(rad)).toFixed(2)),
+    y: Number((cy + r * Math.sin(rad)).toFixed(2)),
+  };
+}
+
+function describeDonutWedge(
+  cx: number,
+  cy: number,
+  rIn: number,
+  rOut: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const pOut0 = polarPoint(cx, cy, rOut, startDeg);
+  const pOut1 = polarPoint(cx, cy, rOut, endDeg);
+  const pIn1 = polarPoint(cx, cy, rIn, endDeg);
+  const pIn0 = polarPoint(cx, cy, rIn, startDeg);
+  return `M ${pOut0.x} ${pOut0.y} A ${rOut} ${rOut} 0 0 1 ${pOut1.x} ${pOut1.y} L ${pIn1.x} ${pIn1.y} A ${rIn} ${rIn} 0 0 0 ${pIn0.x} ${pIn0.y} Z`;
+}
+
+function getWheelHarmonyItems(
+  baseHex: string,
+  harmonyMode: HarmonyMode,
+): { hex: string; angleDeg: number; roleId: string; roleEn: string }[] {
+  const norm = baseHex.trim().toLowerCase();
+  const presetIdx = BASE_HUES.findIndex((h) => h.hex.toLowerCase() === norm);
+  const def = HARMONY_MODE_DEFS.find((d) => d.id === harmonyMode) ?? HARMONY_MODE_DEFS[2];
+
+  if (presetIdx >= 0) {
+    return def.offsets.map((offset, idx) => {
+      const targetIdx = ((presetIdx + offset) % 12 + 12) % 12;
+      const hueItem = BASE_HUES[targetIdx];
+      return {
+        hex: hueItem.hex,
+        angleDeg: targetIdx * 30,
+        roleId: offset === 0 ? "Utama" : `${def.labelId} ${idx}`,
+        roleEn: offset === 0 ? "Base" : `${def.labelEn} ${idx}`,
+      };
+    });
+  }
+
   const rgb = hexToRgb(baseHex) ?? { r: 30, g: 136, b: 229 };
   const { h, s, l } = rgbToHsl(rgb.r, rgb.g, rgb.b);
-  return [
-    { label: "Analog −", hex: hslToHex(h - 30, s, l) },
-    { label: "Analog +", hex: hslToHex(h + 30, s, l) },
-    { label: "Komplemen", hex: hslToHex(h + 180, s, l) },
-    { label: "Triadik 1", hex: hslToHex(h + 120, s, l) },
-    { label: "Triadik 2", hex: hslToHex(h + 240, s, l) },
-  ];
+  return def.offsets.map((offset, idx) => {
+    const deg = ((h + offset * 30) % 360 + 360) % 360;
+    return {
+      hex: offset === 0 ? baseHex : hslToHex(deg, s, l),
+      angleDeg: deg,
+      roleId: offset === 0 ? "Utama" : `${def.labelId} ${idx}`,
+      roleEn: offset === 0 ? "Base" : `${def.labelEn} ${idx}`,
+    };
+  });
 }
 
 function normalizeHex(value: string): string {
@@ -244,6 +309,7 @@ export default function ColorPalettePanel({
   const [mode, setMode] = useState<PaletteMode>("monochrome");
   const [target, setTarget] = useState<PaletteTarget>("fill");
   const [baseHue, setBaseHue] = useState<string>("#1e88e5");
+  const [harmonyMode, setHarmonyMode] = useState<HarmonyMode>("triadic");
   const [draftGradient, setDraftGradient] = useState<GradientFill>(
     () => (activeFillGradient ? normalizeGradientFill(activeFillGradient) : DEFAULT_GRADIENT),
   );
@@ -259,7 +325,10 @@ export default function ColorPalettePanel({
     [mode, baseHue],
   );
 
-  const harmonies = useMemo(() => getHarmonies(baseHue), [baseHue]);
+  const wheelHarmonies = useMemo(
+    () => getWheelHarmonyItems(baseHue, harmonyMode),
+    [baseHue, harmonyMode],
+  );
 
   const currentColor =
     target === "fill"
@@ -555,19 +624,206 @@ export default function ColorPalettePanel({
 
               <div className="ws-harmony-box">
                 <div className="ws-palette-subhead">
-                  <span>{pick("Harmoni (Analog · Komplemen · Triadik)", "Harmony (Analogous · Complement · Triadic)")}</span>
+                  <span>{pick("Roda Warna & Harmoni", "Color Wheel & Harmony")}</span>
+                  <span className="ws-palette-hex-readout">
+                    {pick(
+                      HARMONY_MODE_DEFS.find((d) => d.id === harmonyMode)?.labelId ?? "Triadik",
+                      HARMONY_MODE_DEFS.find((d) => d.id === harmonyMode)?.labelEn ?? "Triadic",
+                    )}
+                  </span>
                 </div>
-                <div className="ws-harmony-row">
-                  {harmonies.map((h) => (
+
+                {/* 5 Ikon Pola Harmoni */}
+                <div className="ws-harmony-modes" role="tablist" aria-label="Pola Harmoni Warna">
+                  {HARMONY_MODE_DEFS.map((m) => (
                     <button
-                      key={h.label}
+                      key={m.id}
                       type="button"
-                      className="ws-harmony-btn"
-                      title={`${h.label} (${h.hex.toUpperCase()})`}
+                      role="tab"
+                      aria-selected={harmonyMode === m.id}
+                      className={`ws-harmony-mode-btn ${harmonyMode === m.id ? "active" : ""}`}
+                      title={pick(m.labelId, m.labelEn)}
+                      onClick={() => setHarmonyMode(m.id)}
+                    >
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1" />
+                        {m.id === "complementary" && (
+                          <>
+                            <line x1="12" y1="4.5" x2="12" y2="19.5" stroke="currentColor" strokeWidth="1.6" />
+                            <circle cx="12" cy="4.5" r="1.8" fill="currentColor" />
+                            <circle cx="12" cy="19.5" r="1.8" fill="currentColor" />
+                          </>
+                        )}
+                        {m.id === "analogous" && (
+                          <>
+                            <path d="M 7.5 17.2 Q 12 20.5 16.5 17.2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                            <circle cx="7.5" cy="17.2" r="1.6" fill="currentColor" />
+                            <circle cx="12" cy="18.8" r="1.6" fill="currentColor" />
+                            <circle cx="16.5" cy="17.2" r="1.6" fill="currentColor" />
+                          </>
+                        )}
+                        {m.id === "triadic" && (
+                          <>
+                            <polygon points="12,4.5 5.5,16.5 18.5,16.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+                            <circle cx="12" cy="4.5" r="1.7" fill="currentColor" />
+                            <circle cx="5.5" cy="16.5" r="1.7" fill="currentColor" />
+                            <circle cx="18.5" cy="16.5" r="1.7" fill="currentColor" />
+                          </>
+                        )}
+                        {m.id === "split" && (
+                          <>
+                            <polyline points="8.5,5.5 12,19 15.5,5.5 8.5,5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                            <circle cx="8.5" cy="5.5" r="1.6" fill="currentColor" />
+                            <circle cx="15.5" cy="5.5" r="1.6" fill="currentColor" />
+                            <circle cx="12" cy="19" r="1.7" fill="currentColor" />
+                          </>
+                        )}
+                        {m.id === "tetradic" && (
+                          <>
+                            <polygon points="12,4.5 19.5,12 12,19.5 4.5,12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                            <circle cx="12" cy="4.5" r="1.5" fill="currentColor" />
+                            <circle cx="19.5" cy="12" r="1.5" fill="currentColor" />
+                            <circle cx="12" cy="19.5" r="1.5" fill="currentColor" />
+                            <circle cx="4.5" cy="12" r="1.5" fill="currentColor" />
+                          </>
+                        )}
+                      </svg>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Roda Warna Interaktif 12 Sektor */}
+                <div className="ws-color-wheel-wrap">
+                  <svg
+                    viewBox="0 0 168 168"
+                    className="ws-color-wheel-svg"
+                    role="img"
+                    aria-label={pick("Roda Warna Interaktif 12 Warna", "Interactive 12-Hue Color Wheel")}
+                  >
+                    {BASE_HUES.map((hue, idx) => {
+                      const startDeg = idx * 30 - 15;
+                      const endDeg = idx * 30 + 15;
+                      const isActive = normalizeHex(baseHue) === normalizeHex(hue.hex);
+                      return (
+                        <path
+                          key={hue.hex}
+                          d={describeDonutWedge(84, 84, 34, 76, startDeg, endDeg)}
+                          fill={hue.hex}
+                          stroke={isActive ? "#ffffff" : "rgba(15, 23, 42, 0.28)"}
+                          strokeWidth={isActive ? 2.2 : 0.9}
+                          className="ws-wheel-wedge"
+                          onClick={() => {
+                            setBaseHue(hue.hex);
+                            handleSelectSwatch(hue.hex);
+                          }}
+                        >
+                          <title>{`${hue.name} (${hue.hex.toUpperCase()})`}</title>
+                        </path>
+                      );
+                    })}
+
+                    {/* Garis & Simpul Geometri Harmoni */}
+                    {(() => {
+                      const pts = wheelHarmonies.map((item) => ({
+                        ...item,
+                        ...polarPoint(84, 84, 55, item.angleDeg),
+                      }));
+                      const polyStr = pts.map((p) => `${p.x},${p.y}`).join(" ");
+                      return (
+                        <g pointerEvents="none">
+                          {harmonyMode === "analogous" ? (
+                            <polyline
+                              points={polyStr}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.9)"
+                              strokeWidth="4.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          ) : harmonyMode === "complementary" ? (
+                            <line
+                              x1={pts[0].x}
+                              y1={pts[0].y}
+                              x2={pts[1].x}
+                              y2={pts[1].y}
+                              stroke="rgba(255,255,255,0.9)"
+                              strokeWidth="4.2"
+                              strokeLinecap="round"
+                            />
+                          ) : (
+                            <polygon
+                              points={polyStr}
+                              fill="none"
+                              stroke="rgba(255,255,255,0.9)"
+                              strokeWidth="4.2"
+                              strokeLinejoin="round"
+                            />
+                          )}
+
+                          {harmonyMode === "analogous" ? (
+                            <polyline
+                              points={polyStr}
+                              fill="none"
+                              stroke="#0f172a"
+                              strokeWidth="2.1"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          ) : harmonyMode === "complementary" ? (
+                            <line
+                              x1={pts[0].x}
+                              y1={pts[0].y}
+                              x2={pts[1].x}
+                              y2={pts[1].y}
+                              stroke="#0f172a"
+                              strokeWidth="2.1"
+                              strokeLinecap="round"
+                            />
+                          ) : (
+                            <polygon
+                              points={polyStr}
+                              fill="none"
+                              stroke="#0f172a"
+                              strokeWidth="2.1"
+                              strokeLinejoin="round"
+                            />
+                          )}
+
+                          {pts.map((p, i) => (
+                            <g key={`${p.hex}-${i}`}>
+                              <circle cx={p.x} cy={p.y} r="5.2" fill="#ffffff" />
+                              <circle
+                                cx={p.x}
+                                cy={p.y}
+                                r="3.6"
+                                fill={p.hex}
+                                stroke="#0f172a"
+                                strokeWidth="1.6"
+                              />
+                            </g>
+                          ))}
+                        </g>
+                      );
+                    })()}
+                  </svg>
+                </div>
+
+                {/* Hasil Bulatan Warna Harmoni (Klik untuk Pakai) */}
+                <div className="ws-harmony-result-row">
+                  {wheelHarmonies.map((h, idx) => (
+                    <button
+                      key={`${h.hex}-${idx}`}
+                      type="button"
+                      className={`ws-harmony-circle-btn ${
+                        !activeFillGradient && normalizedCurrent === normalizeHex(h.hex)
+                          ? "active"
+                          : ""
+                      }`}
+                      title={`${pick(h.roleId, h.roleEn)} (${h.hex.toUpperCase()})`}
                       onClick={() => handleSelectSwatch(h.hex)}
                     >
-                      <span className="ws-harmony-swatch" style={{ background: h.hex }} />
-                      <span>{h.label}</span>
+                      <span className="ws-harmony-circle-dot" style={{ background: h.hex }} />
+                      <span className="ws-harmony-circle-label">{pick(h.roleId, h.roleEn)}</span>
                     </button>
                   ))}
                 </div>
@@ -700,15 +956,15 @@ export default function ColorPalettePanel({
                   disabled={disabled || !onApplyFillGradient}
                   onClick={() => updateGradient(effectiveGradient, true)}
                 >
-                  {pick("Terapkan ke Isi", "Apply to Fill")}
+                  {pick("✓ Pakai Gradasi", "✓ Use Gradient")}
                 </button>
                 <button
                   type="button"
-                  className="ws-palette-width-btn"
+                  className={`ws-palette-width-btn ${!activeFillGradient ? "active" : ""}`}
                   disabled={disabled || !onApplyFillGradient || !activeFillGradient}
                   onClick={() => onApplyFillGradient?.(null)}
                 >
-                  {pick("Warna Solid", "Solid Color")}
+                  {pick("Matikan (Solid)", "Switch to Solid")}
                 </button>
               </div>
             </div>

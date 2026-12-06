@@ -680,3 +680,109 @@
   text-align: right;
   font-size: 9.5px;
 }
+
+/* Interactive 12-Sector Color Wheel (Roda Warna) */
+.ws-harmony-modes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.ws-harmony-mode-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #14161b;
+  color: #9ca3af;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.ws-harmony-mode-btn:hover {
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.ws-harmony-mode-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+:root[data-theme="light"] .ws-harmony-mode-btn {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+:root[data-theme="light"] .ws-harmony-mode-btn.active {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0284c7;
+}
+
+.ws-color-wheel-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+
+.ws-color-wheel-svg {
+  width: 158px;
+  height: 158px;
+  display: block;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+}
+
+.ws-wheel-wedge {
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.ws-wheel-wedge:hover {
+  opacity: 0.9;
+}
+
+.ws-harmony-result-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ws-harmony-circle-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+}
+
+.ws-harmony-circle-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ws-harmony-circle-btn:hover .ws-harmony-circle-dot,
+.ws-harmony-circle-btn.active .ws-harmony-circle-dot {
+  transform: scale(1.08);
+  border-color: #38bdf8;
+}
+
+.ws-harmony-circle-label {
+  font-size: 8.5px;
+  line-height: 1.1;
+}

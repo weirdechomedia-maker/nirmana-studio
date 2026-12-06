@@ -23,48 +23,48 @@ export const GRADIENT_DIRECTIONS: readonly {
   label: string;
   icon: string;
 }[] = [
-  { id: "diag-nw", label: "Cahaya ke Kiri Atas ↖", icon: "↖" },
-  { id: "linear-up", label: "Cahaya ke Atas ↑", icon: "↑" },
-  { id: "diag-135", label: "Cahaya ke Kanan Atas ↗", icon: "↗" },
-  { id: "linear-left", label: "Cahaya ke Kiri ←", icon: "←" },
-  { id: "radial", label: "Cahaya Pusat (Radial 3D) ◎", icon: "◎" },
-  { id: "linear-h", label: "Cahaya ke Kanan →", icon: "→" },
-  { id: "diag-sw", label: "Cahaya ke Kiri Bawah ↙", icon: "↙" },
-  { id: "linear-v", label: "Cahaya ke Bawah ↓", icon: "↓" },
-  { id: "diag-45", label: "Cahaya ke Kanan Bawah ↘", icon: "↘" },
+  { id: "diag-nw", label: "Sorot dari Kiri Atas ↖", icon: "↖" },
+  { id: "linear-up", label: "Sorot dari Atas ↑", icon: "↑" },
+  { id: "diag-135", label: "Sorot dari Kanan Atas ↗", icon: "↗" },
+  { id: "linear-left", label: "Sorot dari Kiri ←", icon: "←" },
+  { id: "radial", label: "Sorot Pusat (Radial 3D) ◎", icon: "◎" },
+  { id: "linear-h", label: "Sorot dari Kanan →", icon: "→" },
+  { id: "diag-sw", label: "Sorot dari Kiri Bawah ↙", icon: "↙" },
+  { id: "linear-v", label: "Sorot dari Bawah ↓", icon: "↓" },
+  { id: "diag-45", label: "Sorot dari Kanan Bawah ↘", icon: "↘" },
 ];
 
 export const GRADIENT_PRESETS: readonly { name: string; gradient: GradientFill }[] = [
   {
     name: "Sunset",
     gradient: {
-      direction: "diag-45",
+      direction: "diag-nw",
       stops: [
-        { offset: 0, color: "#ef4444" },
+        { offset: 0, color: "#fef08a" },
         { offset: 50, color: "#f59e0b" },
-        { offset: 100, color: "#fef08a" },
+        { offset: 100, color: "#dc2626" },
       ],
     },
   },
   {
     name: "Ocean",
     gradient: {
-      direction: "diag-135",
+      direction: "diag-nw",
       stops: [
-        { offset: 0, color: "#1e3a8a" },
+        { offset: 0, color: "#67e8f9" },
         { offset: 50, color: "#0ea5e9" },
-        { offset: 100, color: "#5eead4" },
+        { offset: 100, color: "#1e3a8a" },
       ],
     },
   },
   {
     name: "Spora Lime",
     gradient: {
-      direction: "linear-h",
+      direction: "diag-nw",
       stops: [
-        { offset: 0, color: "#14532d" },
-        { offset: 55, color: "#84cc16" },
-        { offset: 100, color: "#d8f36a" },
+        { offset: 0, color: "#d9f99d" },
+        { offset: 52, color: "#65a30d" },
+        { offset: 100, color: "#14532d" },
       ],
     },
   },
@@ -74,7 +74,8 @@ export const GRADIENT_PRESETS: readonly { name: string; gradient: GradientFill }
       direction: "radial",
       stops: [
         { offset: 0, color: "#ffffff" },
-        { offset: 55, color: "#71717a" },
+        { offset: 40, color: "#a1a1aa" },
+        { offset: 76, color: "#27272a" },
         { offset: 100, color: "#09090b" },
       ],
     },
@@ -233,24 +234,25 @@ export function getLinearGradientCoords(direction: Exclude<GradientDirection, "r
   x2: string;
   y2: string;
 } {
+  // 0% (x1,y1) = posisi sumber cahaya; 100% (x2,y2) = arah bayangan
   switch (direction) {
-    case "linear-left":
-      return { x1: "100%", y1: "0%", x2: "0%", y2: "0%" };
-    case "linear-v":
-      return { x1: "0%", y1: "0%", x2: "0%", y2: "100%" };
+    case "diag-nw":
+      return { x1: "0%", y1: "0%", x2: "100%", y2: "100%" };
     case "linear-up":
+      return { x1: "0%", y1: "0%", x2: "0%", y2: "100%" };
+    case "diag-135":
+      return { x1: "100%", y1: "0%", x2: "0%", y2: "100%" };
+    case "linear-left":
+      return { x1: "0%", y1: "0%", x2: "100%", y2: "0%" };
+    case "linear-h":
+      return { x1: "100%", y1: "0%", x2: "0%", y2: "0%" };
+    case "diag-sw":
+      return { x1: "0%", y1: "100%", x2: "100%", y2: "0%" };
+    case "linear-v":
       return { x1: "0%", y1: "100%", x2: "0%", y2: "0%" };
     case "diag-45":
-      return { x1: "0%", y1: "0%", x2: "100%", y2: "100%" };
-    case "diag-135":
-      return { x1: "0%", y1: "100%", x2: "100%", y2: "0%" };
-    case "diag-nw":
-      return { x1: "100%", y1: "100%", x2: "0%", y2: "0%" };
-    case "diag-sw":
-      return { x1: "100%", y1: "0%", x2: "0%", y2: "100%" };
-    case "linear-h":
     default:
-      return { x1: "0%", y1: "0%", x2: "100%", y2: "0%" };
+      return { x1: "100%", y1: "100%", x2: "0%", y2: "0%" };
   }
 }
 
@@ -260,15 +262,16 @@ export function gradientToCss(grad: GradientFill): string {
   if (norm.direction === "radial") {
     return `radial-gradient(ellipse 72% 72% at 50% 50%, ${stopList})`;
   }
+  // CSS linear-gradient angle: 0% berada di sisi berlawanan arah panah (sumber cahaya)
   const angleMap: Record<Exclude<GradientDirection, "radial">, string> = {
-    "linear-up": "0deg",
-    "diag-135": "45deg",
-    "linear-h": "90deg",
-    "diag-45": "135deg",
-    "linear-v": "180deg",
-    "diag-sw": "225deg",
-    "linear-left": "270deg",
-    "diag-nw": "315deg",
+    "diag-nw": "135deg",
+    "linear-up": "180deg",
+    "diag-135": "225deg",
+    "linear-left": "90deg",
+    "linear-h": "270deg",
+    "diag-sw": "45deg",
+    "linear-v": "0deg",
+    "diag-45": "315deg",
   };
   return `linear-gradient(${angleMap[norm.direction]}, ${stopList})`;
 }

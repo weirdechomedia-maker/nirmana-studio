@@ -1216,6 +1216,15 @@ export default function Workspace({ document, onBack }: Props) {
   const hasMountedAutosaveRef = useRef<boolean>(false);
   const [fillNotice, setFillNotice] = useState<string | null>(null);
   const fillNoticeTimerRef = useRef<number | null>(null);
+  const [textModal, setTextModal] = useState<{
+    mode: "create" | "edit";
+    id?: string;
+    x: number;
+    y: number;
+    content: string;
+    fontSize: number;
+    color: string;
+  } | null>(null);
   const [layers, setLayers] = useState<DocumentLayer[]>(() => {
     const initial = document.layers?.length
       ? document.layers.map((layer) => ({ ...layer }))
@@ -2358,9 +2367,39 @@ export default function Workspace({ document, onBack }: Props) {
     if (activeTool === "eyedropper") {
       const position = getRawCoordinate(event);
       const hit = findObjectAt(position, event.currentTarget);
-      if (hit) {
-        if (hit.fillGradient) {
-          const normGrad = normalizeGradientFill(hit.fillGradient);
+      // Jika ketukan mengenai garis grid tipis di atas bidang berwarna, prioritaskan objek berwarna di titik yang sama
+      let colorHit = hit;
+      if (hit && hit.type !== "text" && (!hit.fill || hit.fill === "none") && !hit.fillGradient) {
+        const filledUnder = [...objects].reverse().find((obj) => {
+          if (obj.id === hit.id || obj.type === "line" || obj.type === "arc") return false;
+          const layer = layers.find((l) => l.id === obj.layerId);
+          if (!layer || !layer.visible || layer.locked) return false;
+          const hasColor = Boolean(obj.fillGradient) || (obj.type === "text" ? Boolean(obj.color) : Boolean(obj.fill && obj.fill !== "none"));
+          if (!hasColor) return false;
+          if (obj.type === "rectangle") {
+            return position.x >= obj.x && position.x <= obj.x + obj.width && position.y >= obj.y && position.y <= obj.y + obj.height;
+          }
+          if (obj.type === "circle") {
+            return Math.hypot(position.x - obj.cx, position.y - obj.cy) <= obj.radius;
+          }
+          if (obj.type === "polygon" && obj.points.length >= 3) {
+            let inside = false;
+            for (let i = 0, j = obj.points.length - 1; i < obj.points.length; j = i++) {
+              const xi = obj.points[i].x, yi = obj.points[i].y;
+              const xj = obj.points[j].x, yj = obj.points[j].y;
+              const intersect = (yi > position.y) !== (yj > position.y) && position.x < ((xj - xi) * (position.y - yi)) / (yj - yi + 1e-9) + xi;
+              if (intersect) inside = !inside;
+            }
+            return inside;
+          }
+          return false;
+        });
+        if (filledUnder) colorHit = filledUnder;
+      }
+
+      if (colorHit) {
+        if (colorHit.fillGradient) {
+          const normGrad = normalizeGradientFill(colorHit.fillGradient);
           setActiveFillGradient(normGrad);
           const firstColor = normGrad.stops[0]?.color ?? "#1e88e5";
           setActiveFill(firstColor);
@@ -2368,29 +2407,31 @@ export default function Workspace({ document, onBack }: Props) {
             recordRecentColor(st.color);
           }
           setLastSampledColor(`grad:${normGrad.direction}`);
+          showFillNotice(pick("💧 Gradasi disalin! Ketuk area untuk Fill.", "💧 Gradient copied! Tap a region to Fill."));
         } else {
           const sampled =
-            hit.type === "text"
-              ? hit.color
-              : hit.fill && hit.fill !== "none"
-                ? hit.fill
-                : hit.stroke && hit.stroke !== "none"
-                  ? hit.stroke
+            colorHit.type === "text"
+              ? colorHit.color
+              : colorHit.fill && colorHit.fill !== "none"
+                ? colorHit.fill
+                : colorHit.stroke && colorHit.stroke !== "none"
+                  ? colorHit.stroke
                   : "#202820";
           setActiveFillGradient(null);
           setActiveFill(sampled);
-          setActiveStroke(sampled);
           setBrushColor(sampled);
           recordRecentColor(sampled);
           setLastSampledColor(sampled);
+          showFillNotice(pick(`💧 Warna ${sampled.toUpperCase()} disalin! Siap untuk Fill / Kuas.`, `💧 Color ${sampled.toUpperCase()} copied! Ready for Fill / Brush.`));
         }
       } else {
         setActiveFillGradient(null);
         setActiveFill(canvasBackground);
         recordRecentColor(canvasBackground);
         setLastSampledColor(canvasBackground);
+        showFillNotice(pick(`💧 Warna latar ${canvasBackground.toUpperCase()} disalin!`, `💧 Background ${canvasBackground.toUpperCase()} copied!`));
       }
-      setActiveTool("select");
+      setActiveTool("fill");
       return;
     }
 
@@ -2816,23 +2857,46 @@ export default function Workspace({ document, onBack }: Props) {
     if (activeTool === "text") {
       if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
 
-      const position = snapToGrid(getRawCoordinate(event));
+      const rawPos = getRawCoordinate(event);
+      const hitText = [...objects]
+        .reverse()
+        .find((obj) => {
+          if (obj.type !== "text") return false;
+          const layer = layers.find((l) => l.id === obj.layerId);
+          if (layer && (!layer.visible || layer.locked)) return false;
+          const approxW = Math.max(12, obj.content.length * obj.fontSize * 0.6);
+          const approxH = Math.max(8, obj.fontSize * 1.2);
+          return (
+            rawPos.x >= obj.x - 4 &&
+            rawPos.x <= obj.x + approxW + 4 &&
+            rawPos.y >= obj.y - approxH &&
+            rawPos.y <= obj.y + 6
+          );
+        });
 
-      const text: DocumentObject = {
-        id: generateUuid(),
-        type: "text",
-        layerId: activeLayerId,
+      if (hitText && hitText.type === "text") {
+        selectOnly(hitText.id);
+        setTextModal({
+          mode: "edit",
+          id: hitText.id,
+          x: hitText.x,
+          y: hitText.y,
+          content: hitText.content,
+          fontSize: hitText.fontSize,
+          color: hitText.color,
+        });
+        return;
+      }
+
+      const position = snapToGrid(rawPos);
+      setTextModal({
+        mode: "create",
         x: position.x,
         y: position.y,
-        content: "Teks",
+        content: "",
         fontSize: 10,
         color: activeFill !== "none" ? activeFill : (activeStroke !== "none" ? activeStroke : "#202820"),
-        opacity: activeOpacity,
-        blendMode: activeBlendMode,
-      };
-
-      commitObjects([...objects, text], "Teks dibuat");
-      selectOnly(text.id);
+      });
       return;
     }
 
@@ -5397,6 +5461,49 @@ export default function Workspace({ document, onBack }: Props) {
     }
   }
 
+  function saveTextModal() {
+    if (!textModal) return;
+    const trimmed = textModal.content.trim();
+    if (!trimmed) {
+      setTextModal(null);
+      return;
+    }
+    const safeSize = clamp(Math.round(Number(textModal.fontSize) || 10), 4, 200);
+    if (textModal.mode === "create") {
+      if (!currentLayer || !currentLayer.visible || currentLayer.locked) {
+        setTextModal(null);
+        return;
+      }
+      const newText: DocumentObject = {
+        id: generateUuid(),
+        type: "text",
+        layerId: activeLayerId,
+        x: textModal.x,
+        y: textModal.y,
+        content: trimmed,
+        fontSize: safeSize,
+        color: textModal.color || "#202820",
+        opacity: activeOpacity,
+        blendMode: activeBlendMode,
+      };
+      commitObjects([...objects, newText], "Teks dibuat");
+      selectOnly(newText.id);
+    } else if (textModal.id) {
+      const next = objects.map((obj) =>
+        obj.id === textModal.id && obj.type === "text"
+          ? {
+              ...obj,
+              content: trimmed,
+              fontSize: safeSize,
+              color: textModal.color || obj.color,
+            }
+          : obj,
+      );
+      commitObjects(next, "Teks diubah");
+    }
+    setTextModal(null);
+  }
+
   function updateSelectedText(field: string, raw: string) {
     if (!selectedId || selectedLayer?.locked) return;
 
@@ -6461,8 +6568,8 @@ export default function Workspace({ document, onBack }: Props) {
           </span>
           <button
             type="button"
-            className="ws-save"
-            title={pick("Ganti bahasa ke English", "Switch language to Bahasa Indonesia")}
+            className="ws-save ws-lang-btn"
+            title={pick("Ganti bahasa (ID / EN)", "Switch language (ID / EN)")}
             onClick={toggleLang}
           >
             {lang.toUpperCase()}
@@ -6982,26 +7089,59 @@ export default function Workspace({ document, onBack }: Props) {
               <button
                 type="button"
                 className={`ws-fp-swatch ${activeTool === "eyedropper" ? "active" : ""}`}
-                title="Pipet Warna (Eyedropper)"
-                onClick={() => setActiveTool((t) => (t === "eyedropper" ? "select" : "eyedropper"))}
+                title="Pipet Warna: aktifkan lalu tap warna di kanvas"
+                onClick={() => {
+                  const nextTool = activeTool === "eyedropper" ? "select" : "eyedropper";
+                  setActiveTool(nextTool);
+                  if (nextTool === "eyedropper") {
+                    showFillNotice(pick("💧 Mode Pipet aktif — tap warna/bidang di kanvas.", "💧 Eyedropper active — tap any color on canvas."));
+                  }
+                }}
               >
                 💧
               </button>
               <button
                 type="button"
                 className={`ws-fp-swatch ${!activeFillGradient && activeFill === "none" ? "active" : ""}`}
-                title="Tanpa Isi"
+                title="Tanpa Isi (Transparan)"
                 onClick={() => applyFillColor("none")}
               >
                 ∅
               </button>
-              {recentColors.slice(0, 6).map((hex) => (
+
+              <span className="ws-fp-divider" aria-hidden="true" />
+              <span className="ws-fp-tag">{pick("Riwayat", "Recent")}</span>
+              {recentColors.length === 0 ? (
+                <span className="ws-fp-empty-tag">{pick("Belum ada", "None yet")}</span>
+              ) : (
+                recentColors.slice(0, 8).map((hex) => (
+                  <button
+                    key={`recent-${hex}`}
+                    type="button"
+                    className={`ws-fp-swatch ws-fp-recent ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
+                    style={{ background: hex }}
+                    title={`Riwayat: ${hex.toUpperCase()}`}
+                    onClick={() => {
+                      if (activeTool === "brush") {
+                        setBrushColor(hex);
+                        recordRecentColor(hex);
+                      } else {
+                        applyFillColor(hex);
+                      }
+                    }}
+                  />
+                ))
+              )}
+
+              <span className="ws-fp-divider" aria-hidden="true" />
+              <span className="ws-fp-tag">{pick("Dasar", "Basic")}</span>
+              {["#111827", "#ffffff", "#ef4444", "#f59e0b", "#22c55e", "#3b82f6"].map((hex) => (
                 <button
-                  key={`recent-${hex}`}
+                  key={hex}
                   type="button"
-                  className={`ws-fp-swatch ws-fp-recent ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
+                  className={`ws-fp-swatch ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
                   style={{ background: hex }}
-                  title={`Riwayat: ${hex.toUpperCase()}`}
+                  title={`Warna Dasar: ${hex.toUpperCase()}`}
                   onClick={() => {
                     if (activeTool === "brush") {
                       setBrushColor(hex);
@@ -7009,23 +7149,6 @@ export default function Workspace({ document, onBack }: Props) {
                     } else {
                       applyFillColor(hex);
                     }
-                  }}
-                />
-              ))}
-              {[
-                "#111827", "#ffffff", "#ef4444", "#f97316", "#f59e0b", "#eab308",
-                "#84cc16", "#22c55e", "#14b8a6", "#06b6d4", "#3b82f6", "#6366f1",
-                "#8b5cf6", "#ec4899", "#92400e", "#64748b",
-              ].map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  className={`ws-fp-swatch ${(activeTool === "brush" ? brushColor : activeFill).toLowerCase() === hex ? "active" : ""}`}
-                  style={{ background: hex }}
-                  title={hex}
-                  onClick={() => {
-                    if (activeTool === "brush") setBrushColor(hex);
-                    else applyFillColor(hex);
                   }}
                 />
               ))}
@@ -10555,6 +10678,24 @@ export default function Workspace({ document, onBack }: Props) {
                   </>
                 ) : selectedObject.type === "text" ? (
                   <>
+                    <button
+                      type="button"
+                      className="ws-autogrid-btn"
+                      style={{ marginBottom: 8 }}
+                      onClick={() =>
+                        setTextModal({
+                          mode: "edit",
+                          id: selectedObject.id,
+                          x: selectedObject.x,
+                          y: selectedObject.y,
+                          content: selectedObject.content,
+                          fontSize: selectedObject.fontSize,
+                          color: selectedObject.color,
+                        })
+                      }
+                    >
+                      ✏️ {pick("Ubah Teks", "Edit Text")}
+                    </button>
                     <label className="ws-property ws-property-edit">
                       <span>Konten</span>
                       <textarea
@@ -10844,6 +10985,111 @@ export default function Workspace({ document, onBack }: Props) {
           </div>
         </aside>
       </section>
+
+      {textModal && createPortal(
+        <div
+          className="ws-longpress-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setTextModal(null)}
+        >
+          <div
+            className="ws-longpress-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <strong style={{ fontSize: 14 }}>
+                {textModal.mode === "create" ? pick("Tambah Teks", "Add Text") : pick("Ubah Teks", "Edit Text")}
+              </strong>
+              <span style={{ fontSize: 11, opacity: 0.7 }}>
+                {Math.round(textModal.x)} × {Math.round(textModal.y)} mm
+              </span>
+            </div>
+            <textarea
+              autoFocus
+              rows={3}
+              value={textModal.content}
+              placeholder={pick("Ketik teks di sini...", "Type your text here...")}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                setTextModal((prev) => (prev ? { ...prev, content: val } : prev));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setTextModal(null);
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  saveTextModal();
+                }
+              }}
+              style={{
+                width: "100%",
+                padding: "10px 12px",
+                borderRadius: 10,
+                border: "1px solid rgba(148,163,184,0.35)",
+                background: "rgba(15,23,42,0.35)",
+                color: "inherit",
+                fontSize: 14,
+                marginBottom: 10,
+                resize: "vertical",
+                boxSizing: "border-box",
+              }}
+            />
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 12 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                <span>{pick("Ukuran (mm)", "Size (mm)")}</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={200}
+                  value={textModal.fontSize}
+                  onChange={(e) => {
+                    const val = Number(e.currentTarget.value);
+                    setTextModal((prev) => (prev ? { ...prev, fontSize: val } : prev));
+                  }}
+                  style={{
+                    padding: "6px 8px",
+                    borderRadius: 8,
+                    border: "1px solid rgba(148,163,184,0.35)",
+                    background: "rgba(15,23,42,0.35)",
+                    color: "inherit",
+                  }}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 11 }}>
+                <span>{pick("Warna", "Color")}</span>
+                <input
+                  type="color"
+                  value={textModal.color}
+                  onChange={(e) => {
+                    const val = e.currentTarget.value;
+                    setTextModal((prev) => (prev ? { ...prev, color: val } : prev));
+                  }}
+                  style={{ width: "100%", height: 32, borderRadius: 8, border: "none", background: "transparent", cursor: "pointer" }}
+                />
+              </label>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                className="ws-brush-pill"
+                onClick={() => setTextModal(null)}
+              >
+                {pick("Batal", "Cancel")}
+              </button>
+              <button
+                type="button"
+                className="ws-autogrid-btn"
+                style={{ width: "auto", padding: "8px 16px", marginTop: 0 }}
+                onClick={saveTextModal}
+              >
+                {pick("Simpan Teks", "Save Text")}
+              </button>
+            </div>
+          </div>
+        </div>,
+        window.document.body,
+      )}
 
       {longPressHelp && createPortal(
         <div

@@ -1198,7 +1198,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.55{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1403,7 +1403,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.55{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1507,7 +1507,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.55{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 
@@ -1778,7 +1778,7 @@ function App() {
               <a href="/terms">{pick("Ketentuan Layanan", "Terms of Service")}</a>
             </nav>
             <div className="pro-mobile-version">
-              NIRMANA STUDIO · v46.55{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
+              NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
             </div>
           </footer>
         </div>
