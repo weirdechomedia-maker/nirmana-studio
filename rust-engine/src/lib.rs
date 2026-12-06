@@ -8,7 +8,7 @@ const SNAP_SCALE: f64 = 20.0;
 
 #[no_mangle]
 pub extern "C" fn engine_version() -> u32 {
-    3
+    4
 }
 
 #[no_mangle]
@@ -175,29 +175,57 @@ fn point_to_seg_dist(px: f64, py: f64, s: &Seg) -> f64 {
 
 fn heal_micro_gaps(segs: &mut [Seg]) {
     let n = segs.len();
+    if n < 2 {
+        return;
+    }
+    // Precompute AABBs and sort indices by min_x for O(N log N) sweep
+    let mut order: Vec<(f64, f64, f64, f64, usize)> = Vec::with_capacity(n);
+    for (idx, s) in segs.iter().enumerate() {
+        order.push((
+            s.x1.min(s.x2) - GAP_CLOSE_MM,
+            s.x1.max(s.x2) + GAP_CLOSE_MM,
+            s.y1.min(s.y2) - GAP_CLOSE_MM,
+            s.y1.max(s.y2) + GAP_CLOSE_MM,
+            idx,
+        ));
+    }
+    order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
     for i in 0..n {
         let ends = [(segs[i].x1, segs[i].y1), (segs[i].x2, segs[i].y2)];
         for (ea, &(px, py)) in ends.iter().enumerate() {
             let mut best_dist = GAP_CLOSE_MM;
+            let mut best_dist_sq = best_dist * best_dist;
             let mut snap_x = px;
             let mut snap_y = py;
             let mut snapped = false;
 
-            for j in 0..n {
-                if i == j {
+            // Binary search first segment whose max_x >= px - GAP_CLOSE_MM isn't monotonic,
+            // so scan only segments with min_x <= px + GAP_CLOSE_MM
+            for &(min_x, max_x, min_y, max_y, j) in &order {
+                if min_x > px + best_dist {
+                    break;
+                }
+                if j == i || max_x < px - best_dist || max_y < py - best_dist || min_y > py + best_dist {
                     continue;
                 }
                 let b = segs[j];
-                let d1 = (px - b.x1).hypot(py - b.y1);
-                if d1 > 1e-6 && d1 < best_dist {
-                    best_dist = d1;
+                let dx1 = px - b.x1;
+                let dy1 = py - b.y1;
+                let d1_sq = dx1 * dx1 + dy1 * dy1;
+                if d1_sq > 1e-12 && d1_sq < best_dist_sq {
+                    best_dist_sq = d1_sq;
+                    best_dist = d1_sq.sqrt();
                     snap_x = b.x1;
                     snap_y = b.y1;
                     snapped = true;
                 }
-                let d2 = (px - b.x2).hypot(py - b.y2);
-                if d2 > 1e-6 && d2 < best_dist {
-                    best_dist = d2;
+                let dx2 = px - b.x2;
+                let dy2 = py - b.y2;
+                let d2_sq = dx2 * dx2 + dy2 * dy2;
+                if d2_sq > 1e-12 && d2_sq < best_dist_sq {
+                    best_dist_sq = d2_sq;
+                    best_dist = d2_sq.sqrt();
                     snap_x = b.x2;
                     snap_y = b.y2;
                     snapped = true;
@@ -205,17 +233,23 @@ fn heal_micro_gaps(segs: &mut [Seg]) {
             }
 
             if !snapped {
-                for j in 0..n {
-                    if i == j {
+                for &(min_x, max_x, min_y, max_y, j) in &order {
+                    if min_x > px + best_dist {
+                        break;
+                    }
+                    if j == i || max_x < px - best_dist || max_y < py - best_dist || min_y > py + best_dist {
                         continue;
                     }
                     let b = segs[j];
                     let t = project_param(px, py, &b).clamp(0.0, 1.0);
                     let qx = b.x1 + t * (b.x2 - b.x1);
                     let qy = b.y1 + t * (b.y2 - b.y1);
-                    let d = (px - qx).hypot(py - qy);
-                    if d > 1e-6 && d < best_dist {
-                        best_dist = d;
+                    let dx = px - qx;
+                    let dy = py - qy;
+                    let d_sq = dx * dx + dy * dy;
+                    if d_sq > 1e-12 && d_sq < best_dist_sq {
+                        best_dist_sq = d_sq;
+                        best_dist = d_sq.sqrt();
                         snap_x = qx;
                         snap_y = qy;
                         snapped = true;
@@ -332,6 +366,12 @@ pub extern "C" fn find_enclosed_region_wasm(
 
     heal_micro_gaps(&mut segs);
 
+    segs.sort_by(|a, b| {
+        let min_a = a.x1.min(a.x2);
+        let min_b = b.x1.min(b.x2);
+        min_a.partial_cmp(&min_b).unwrap_or(std::cmp::Ordering::Equal)
+    });
+
     let n = segs.len();
     let mut boxes: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(n);
     for s in &segs {
@@ -353,7 +393,10 @@ pub extern "C" fn find_enclosed_region_wasm(
 
         for j in (i + 1)..n {
             let bb = boxes[j];
-            if ba.1 < bb.0 || bb.1 < ba.0 || ba.3 < bb.2 || bb.3 < ba.2 {
+            if bb.0 > ba.1 {
+                break;
+            }
+            if ba.3 < bb.2 || bb.3 < ba.2 {
                 continue;
             }
             let b = segs[j];
@@ -521,6 +564,161 @@ pub extern "C" fn find_enclosed_region_wasm(
             out[i * 2 + 1] = y;
         }
         face.len()
+    } else {
+        0
+    }
+}
+
+/// Stage 4: Fast O(N^2) with AABB early-out nearest structural vertex finder for Auto-Hatch Fan
+/// seg_ptr layout: [x1, y1, x2, y2, ...] (seg_count * 4 f64s)
+/// out_ptr layout: [vx, vy] (2 f64s)
+/// Returns: 1 if found, 0 if empty
+#[no_mangle]
+pub extern "C" fn nearest_structural_vertex_wasm(
+    seg_ptr: *const f64,
+    seg_count: usize,
+    tap_x: f64,
+    tap_y: f64,
+    out_ptr: *mut f64,
+) -> u32 {
+    if seg_ptr.is_null() || out_ptr.is_null() || seg_count == 0 {
+        return 0;
+    }
+    let raw = unsafe { slice::from_raw_parts(seg_ptr, seg_count * 4) };
+    let mut best_dist_sq = f64::INFINITY;
+    let mut best_x = 0.0;
+    let mut best_y = 0.0;
+    let mut found = false;
+
+    let mut check_pt = |px: f64, py: f64| {
+        let dx = px - tap_x;
+        let dy = py - tap_y;
+        let d2 = dx * dx + dy * dy;
+        if d2 < best_dist_sq {
+            best_dist_sq = d2;
+            best_x = px;
+            best_y = py;
+            found = true;
+        }
+    };
+
+    for i in 0..seg_count {
+        let b1 = i * 4;
+        let ax1 = raw[b1];
+        let ay1 = raw[b1 + 1];
+        let bx1 = raw[b1 + 2];
+        let by1 = raw[b1 + 3];
+        check_pt(ax1, ay1);
+        check_pt(bx1, by1);
+
+        let min_x1 = ax1.min(bx1) - 0.1;
+        let max_x1 = ax1.max(bx1) + 0.1;
+        let min_y1 = ay1.min(by1) - 0.1;
+        let max_y1 = ay1.max(by1) + 0.1;
+        let a1 = by1 - ay1;
+        let b_1 = ax1 - bx1;
+        let c1 = a1 * ax1 + b_1 * ay1;
+
+        for j in (i + 1)..seg_count {
+            let b2 = j * 4;
+            let ax2 = raw[b2];
+            let ay2 = raw[b2 + 1];
+            let bx2 = raw[b2 + 2];
+            let by2 = raw[b2 + 3];
+
+            if max_x1 < ax2.min(bx2) - 0.1
+                || ax2.max(bx2) + 0.1 < min_x1
+                || max_y1 < ay2.min(by2) - 0.1
+                || ay2.max(by2) + 0.1 < min_y1
+            {
+                continue;
+            }
+
+            let a2 = by2 - ay2;
+            let b_2 = ax2 - bx2;
+            let c2 = a2 * ax2 + b_2 * ay2;
+            let det = a1 * b_2 - a2 * b_1;
+            if det.abs() < 1e-5 {
+                continue;
+            }
+            let ix = (b_2 * c1 - b_1 * c2) / det;
+            let iy = (a1 * c2 - a2 * c1) / det;
+            if ix >= min_x1
+                && ix <= max_x1
+                && iy >= min_y1
+                && iy <= max_y1
+                && ix >= ax2.min(bx2) - 0.1
+                && ix <= ax2.max(bx2) + 0.1
+                && iy >= ay2.min(by2) - 0.1
+                && iy <= ay2.max(by2) + 0.1
+            {
+                check_pt(ix, iy);
+            }
+        }
+    }
+
+    if found {
+        let out = unsafe { slice::from_raw_parts_mut(out_ptr, 2) };
+        out[0] = best_x;
+        out[1] = best_y;
+        1
+    } else {
+        0
+    }
+}
+
+/// Stage 4: Fast Raycasting for Auto-Curve & Auto-Hatch
+/// seg_ptr layout: [x1, y1, x2, y2, ...] (seg_count * 4 f64s)
+/// out_ptr layout: [best_t, hit_x, hit_y, seg_index as f64] (4 f64s)
+/// Returns: 1 if hit, 0 if no hit
+#[no_mangle]
+pub extern "C" fn cast_ray_nearest_wasm(
+    seg_ptr: *const f64,
+    seg_count: usize,
+    origin_x: f64,
+    origin_y: f64,
+    ux: f64,
+    uy: f64,
+    out_ptr: *mut f64,
+) -> u32 {
+    if seg_ptr.is_null() || out_ptr.is_null() || seg_count == 0 {
+        return 0;
+    }
+    let raw = unsafe { slice::from_raw_parts(seg_ptr, seg_count * 4) };
+    let mut best_t = f64::INFINITY;
+    let mut best_idx = 0usize;
+    let mut hit = false;
+
+    for i in 0..seg_count {
+        let base = i * 4;
+        let ax = raw[base];
+        let ay = raw[base + 1];
+        let bx = raw[base + 2];
+        let by = raw[base + 3];
+        let sx = bx - ax;
+        let sy = by - ay;
+        let denom = ux * sy - uy * sx;
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        let qx = ax - origin_x;
+        let qy = ay - origin_y;
+        let t = (qx * sy - qy * sx) / denom;
+        let u = (qx * uy - qy * ux) / denom;
+        if t > 0.4 && u >= -0.002 && u <= 1.002 && t < best_t {
+            best_t = t;
+            best_idx = i;
+            hit = true;
+        }
+    }
+
+    if hit {
+        let out = unsafe { slice::from_raw_parts_mut(out_ptr, 4) };
+        out[0] = best_t;
+        out[1] = origin_x + ux * best_t;
+        out[2] = origin_y + uy * best_t;
+        out[3] = best_idx as f64;
+        1
     } else {
         0
     }

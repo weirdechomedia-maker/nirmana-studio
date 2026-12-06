@@ -131,6 +131,7 @@ import ColorPalettePanel from "../components/ColorPalettePanel";
 import { useLang } from "../lib/i18n";
 import NumericInput from "../components/NumericInput";
 import { findEnclosedRegionAt, pointInPolygon, polygonArea } from "../lib/regionFill";
+import { castRayNearestWithWasm, nearestStructuralVertexWithWasm } from "../lib/wasmEngine";
 import {
   computeGridNumberLabels,
   type GridNumberLayout,
@@ -828,6 +829,7 @@ export default function Workspace({ document, onBack }: Props) {
   const [autoExtendArcDir, setAutoExtendArcDir] = useState<"auto" | "h" | "v" | "d1" | "d2">("auto");
   const [autoExtendArcFlip, setAutoExtendArcFlip] = useState<boolean>(false);
   const [autoExtendArcSpacingMm, setAutoExtendArcSpacingMm] = useState<number>(2);
+  const [autoExtendArcFillAll, setAutoExtendArcFillAll] = useState<boolean>(false);
   const [autoHatchLine, setAutoHatchLine] = useState<boolean>(false);
   const [autoHatchLineMode, setAutoHatchLineMode] = useState<"parallel" | "fan">("fan");
   const [autoHatchLineDir, setAutoHatchLineDir] = useState<"auto" | "h" | "v" | "d1" | "d2">("auto");
@@ -4252,6 +4254,10 @@ export default function Workspace({ document, onBack }: Props) {
     uy: number,
     segs: AutoCurveSeg[],
   ): { t: number; pt: Coordinate; seg: AutoCurveSeg } | null {
+    const wasmHit = castRayNearestWithWasm(origin, ux, uy, segs);
+    if (wasmHit !== undefined) {
+      return wasmHit ? { t: wasmHit.t, pt: wasmHit.pt, seg: segs[wasmHit.segIndex] } : null;
+    }
     let bestT = Infinity;
     let bestHit: { t: number; pt: Coordinate; seg: AutoCurveSeg } | null = null;
     for (const s of segs) {
@@ -4275,6 +4281,9 @@ export default function Workspace({ document, onBack }: Props) {
     p1: Coordinate;
     p2: Coordinate;
     outwardDir: Coordinate;
+    cornerCenter?: Coordinate;
+    seg1?: AutoCurveSeg;
+    seg2?: AutoCurveSeg;
   } | null {
     type Seg = AutoCurveSeg;
     const segs = getAutoCurveBoundarySegs();
@@ -4320,7 +4329,7 @@ export default function Workspace({ document, onBack }: Props) {
       const hitNeg = castRay(-ux, -uy);
       if (!hitPos || !hitNeg) continue;
       const totalLen = hitPos.t + hitNeg.t;
-      if (totalLen < 2) continue;
+      if (totalLen < 0.8) continue;
 
       if (hitPos.seg.isObj && hitNeg.seg.isObj) {
         if (!bestObjPair || totalLen < bestObjPair.len) {
@@ -4346,6 +4355,7 @@ export default function Workspace({ document, onBack }: Props) {
     const mx = (p1.x + p2.x) / 2;
     const my = (p1.y + p2.y) / 2;
 
+    let cornerCenter: Coordinate | undefined;
     if (autoExtendArcDir !== "auto") {
       // Mode arah terkunci (↔, ↕, ╲, ╱): gunakan orientasi normal yang 100% konsisten
       // agar arah cembung TIDAK pernah berganti haluan saat berpindah sudut/segitiga!
@@ -4383,6 +4393,9 @@ export default function Workspace({ document, onBack }: Props) {
           nx = -nx;
           ny = -ny;
         }
+        if (!autoExtendArcFlip && Number.isFinite(vx) && Number.isFinite(vy)) {
+          cornerCenter = { x: vx, y: vy };
+        }
       } else {
         const awayX = mx - width / 2;
         const awayY = my - height / 2;
@@ -4403,10 +4416,77 @@ export default function Workspace({ document, onBack }: Props) {
       ny = -ny;
     }
 
-    return { p1, p2, outwardDir: { x: nx, y: ny } };
+    return { p1, p2, outwardDir: { x: nx, y: ny }, cornerCenter, seg1: chosen.neg.seg, seg2: chosen.pos.seg };
   }
 
-  function quantizeTapWithSpacing(tapPt: Coordinate): Coordinate {
+  function tryBuildCornerCircleArc(
+    tapPt: Coordinate,
+    chord: { p1: Coordinate; p2: Coordinate; outwardDir: Coordinate; cornerCenter?: Coordinate },
+  ): { p1: Coordinate; mid: Coordinate; p2: Coordinate } | null | undefined {
+    const V = chord.cornerCenter;
+    if (!V) return undefined;
+    const d1 = Math.hypot(chord.p1.x - V.x, chord.p1.y - V.y);
+    const d2 = Math.hypot(chord.p2.x - V.x, chord.p2.y - V.y);
+    if (d1 < 0.4 || d2 < 0.4 || d1 > 220 || d2 > 220) return undefined;
+    const u1 = { x: (chord.p1.x - V.x) / d1, y: (chord.p1.y - V.y) / d1 };
+    const u2 = { x: (chord.p2.x - V.x) / d2, y: (chord.p2.y - V.y) / d2 };
+    const dot = clamp(u1.x * u2.x + u1.y * u2.y, -1, 1);
+    const theta = Math.acos(dot);
+    if (theta < 0.25 || theta > Math.PI * 0.92) return undefined;
+
+    const bxRaw = u1.x + u2.x;
+    const byRaw = u1.y + u2.y;
+    const bLen = Math.hypot(bxRaw, byRaw);
+    if (bLen < 1e-4) return undefined;
+    const bisector = { x: bxRaw / bLen, y: byRaw / bLen };
+    if (bisector.x * chord.outwardDir.x + bisector.y * chord.outwardDir.y <= 0.15) return undefined;
+
+    const segs = getAutoCurveBoundarySegs();
+    const probe = { x: V.x + bisector.x * 0.4, y: V.y + bisector.y * 0.4 };
+    const hit1 = castAutoCurveRay(probe, u1.x, u1.y, segs);
+    const hit2 = castAutoCurveRay(probe, u2.x, u2.y, segs);
+    const projOffset = 0.4 * (bisector.x * u1.x + bisector.y * u1.y);
+    const maxR1 = hit1 ? hit1.t + projOffset : Math.max(d1, d2) * 1.4;
+    const maxR2 = hit2 ? hit2.t + projOffset : Math.max(d1, d2) * 1.4;
+    const maxR = Math.min(maxR1, maxR2);
+    const tapR = Math.hypot(tapPt.x - V.x, tapPt.y - V.y);
+    if (tapR > maxR + 0.5) return undefined;
+
+    const sp = autoExtendArcSpacingMm;
+    const buildAtR = (r: number) => ({
+      p1: { x: Math.round((V.x + u1.x * r) * 100) / 100, y: Math.round((V.y + u1.y * r) * 100) / 100 },
+      mid: { x: Math.round((V.x + bisector.x * r) * 100) / 100, y: Math.round((V.y + bisector.y * r) * 100) / 100 },
+      p2: { x: Math.round((V.x + u2.x * r) * 100) / 100, y: Math.round((V.y + u2.y * r) * 100) / 100 },
+    });
+
+    if (!(sp > 0) || !Number.isFinite(sp)) {
+      const r = clamp(tapR, 0.6, Math.max(0.6, maxR - 0.15));
+      return buildAtR(r);
+    }
+
+    const kMin = 1;
+    const kMax = Math.floor((maxR - Math.min(0.4, sp * 0.15)) / sp);
+    if (kMax < kMin) return null;
+
+    const startK = clamp(Math.round(tapR / sp), kMin, kMax);
+    const stepOrder: number[] = [];
+    for (let k = startK; k <= kMax; k++) stepOrder.push(k);
+    for (let k = startK - 1; k >= kMin; k--) stepOrder.push(k);
+
+    const apexTol = Math.max(sp * 0.72, 0.8);
+    for (const k of stepOrder) {
+      const r = k * sp;
+      const arcPts = buildAtR(r);
+      const occupied = objects.some((o) => {
+        if (o.type !== "arc") return false;
+        return Math.hypot(arcPts.mid.x - o.xm, arcPts.mid.y - o.ym) < apexTol;
+      });
+      if (!occupied) return arcPts;
+    }
+    return null;
+  }
+
+  function quantizeTapWithSpacing(tapPt: Coordinate): Coordinate | null {
     const sp = autoExtendArcSpacingMm;
     if (!(sp > 0) || !Number.isFinite(sp)) return tapPt;
     const firstChord = findAutoCurveChordAtPoint(tapPt);
@@ -4423,57 +4503,599 @@ export default function Workspace({ document, onBack }: Props) {
     const maxT = tPos - margin;
     if (maxT <= minT) return tapPt;
 
-    const totalSpan = tNeg + tPos;
-    const maxSteps = Math.floor((totalSpan - margin) / sp);
-    if (maxSteps < 1) return tapPt;
+    const baseProj = tapPt.x * outwardDir.x + tapPt.y * outwardDir.y;
+    const kMin = Math.ceil((baseProj + minT) / sp);
+    const kMax = Math.floor((baseProj + maxT) / sp);
+    if (kMax < kMin) return null;
 
-    const startStep = clamp(Math.round(tNeg / sp), 1, maxSteps);
+    const startK = clamp(Math.round(baseProj / sp), kMin, kMax);
     const stepOrder: number[] = [];
-    for (let k = startStep; k <= maxSteps; k++) stepOrder.push(k);
-    for (let k = startStep - 1; k >= 1; k--) stepOrder.push(k);
+    for (let k = startK; k <= kMax; k++) stepOrder.push(k);
+    for (let k = startK - 1; k >= kMin; k--) stepOrder.push(k);
 
-    const occTol = Math.max(sp * 0.65, 1.0);
+    const occTol = Math.max(sp * 0.82, 0.85);
+    const minChordLen = Math.max(1.0, sp * 0.9);
+    const apexTol = Math.max(sp * 0.82, 0.85);
     for (const k of stepOrder) {
-      const t = k * sp - tNeg;
+      const targetApex = k * sp;
+      let t = targetApex - baseProj;
       if (t < minT || t > maxT) continue;
-      const candidate: Coordinate = {
-        x: clamp(tapPt.x + outwardDir.x * t, 0.1, width - 0.1),
-        y: clamp(tapPt.y + outwardDir.y * t, 0.1, height - 0.1),
-      };
-      const candChord = findAutoCurveChordAtPoint(candidate);
-      if (!candChord) continue;
-      const cmx = (candChord.p1.x + candChord.p2.x) / 2;
-      const cmy = (candChord.p1.y + candChord.p2.y) / 2;
+
+      let bestCandidate: Coordinate | null = null;
+      let bestCmx = 0;
+      let bestCmy = 0;
+      let bestCxm = 0;
+      let bestCym = 0;
+
+      // Converge t so the curve APEX (not just chord midpoint) lands on targetApex = k * sp
+      for (let iter = 0; iter < 4; iter++) {
+        const candidate: Coordinate = {
+          x: clamp(tapPt.x + outwardDir.x * t, 0.1, width - 0.1),
+          y: clamp(tapPt.y + outwardDir.y * t, 0.1, height - 0.1),
+        };
+        const candChord = findAutoCurveChordAtPoint(candidate);
+        if (!candChord) {
+          bestCandidate = null;
+          break;
+        }
+        const candLen = Math.hypot(candChord.p2.x - candChord.p1.x, candChord.p2.y - candChord.p1.y);
+        if (candLen < minChordLen) {
+          bestCandidate = null;
+          break;
+        }
+        const cmx = (candChord.p1.x + candChord.p2.x) / 2;
+        const cmy = (candChord.p1.y + candChord.p2.y) / 2;
+        const candBulge = Math.max(
+          0.12,
+          Math.min(candLen * 0.42, Math.min(26, Math.round(candLen * 0.2071 * 100) / 100)),
+        );
+        const cxm = cmx + candChord.outwardDir.x * candBulge;
+        const cym = cmy + candChord.outwardDir.y * candBulge;
+        const apexProj = cxm * outwardDir.x + cym * outwardDir.y;
+
+        bestCandidate = candidate;
+        bestCmx = cmx;
+        bestCmy = cmy;
+        bestCxm = cxm;
+        bestCym = cym;
+
+        const err = targetApex - apexProj;
+        if (Math.abs(err) < 0.05) break;
+        const nextT = clamp(t + err, minT, maxT);
+        if (Math.abs(nextT - t) < 0.01) break;
+        t = nextT;
+      }
+
+      if (!bestCandidate) continue;
       const occupied = objects.some((o) => {
         if (o.type !== "arc") return false;
         const omx = (o.x1 + o.x2) / 2;
         const omy = (o.y1 + o.y2) / 2;
-        return Math.hypot(cmx - omx, cmy - omy) < occTol;
+        if (Math.hypot(bestCmx - omx, bestCmy - omy) < occTol) return true;
+        return Math.hypot(bestCxm - o.xm, bestCym - o.ym) < apexTol;
       });
       if (!occupied) {
-        return candidate;
+        return bestCandidate;
       }
     }
 
-    return tapPt;
+    return null;
   }
 
   function createAutoExtendArcAtTap(rawTapPt: Coordinate) {
     if (!currentLayer || !currentLayer.visible || currentLayer.locked) return;
-    const tapPt = quantizeTapWithSpacing(rawTapPt);
-    const chord = findAutoCurveChordAtPoint(tapPt);
-    if (!chord) return;
-    const { p1, p2, outwardDir } = chord;
-    const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    if (len < 1) return;
-    const mx = (p1.x + p2.x) / 2;
-    const my = (p1.y + p2.y) / 2;
-    const bulge = Math.max(4, Math.min(26, Math.round(len * 0.22 * 10) / 10));
-    let xm = clamp(Math.round((mx + outwardDir.x * bulge) * 100) / 100, 0, width);
-    let ym = clamp(Math.round((my + outwardDir.y * bulge) * 100) / 100, 0, height);
-    if (Math.hypot(xm - mx, ym - my) < 0.6) {
-      xm = clamp(Math.round((mx - outwardDir.x * bulge) * 100) / 100, 0, width);
-      ym = clamp(Math.round((my - outwardDir.y * bulge) * 100) / 100, 0, height);
+
+    if (autoExtendArcFillAll && autoExtendArcSpacingMm > 0) {
+      const sp = autoExtendArcSpacingMm;
+      const apexTol = Math.max(sp * 0.65, 0.7);
+      const addedArcs: DocumentObject[] = [];
+      const existingMidPts: Coordinate[] = objects
+        .filter((o): o is Extract<DocumentObject, { type: "arc" }> => o.type === "arc")
+        .map((o) => ({ x: o.xm, y: o.ym }));
+
+      const isPtInCell = (pt: Coordinate, segsList: AutoCurveSeg[]) => {
+        if (pt.x < -0.1 || pt.x > width + 0.1 || pt.y < -0.1 || pt.y > height + 0.1) return false;
+        const dx = pt.x - rawTapPt.x;
+        const dy = pt.y - rawTapPt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.25) return true;
+        const hit = castAutoCurveRay(rawTapPt, dx / dist, dy / dist, segsList);
+        return !hit || hit.t >= dist - 0.22;
+      };
+
+      const pushArcIfValid = (p1: Coordinate, mid: Coordinate, p2: Coordinate) => {
+        if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 0.7) return false;
+        const xm = clamp(mid.x, 0, width);
+        const ym = clamp(mid.y, 0, height);
+        if (existingMidPts.some((m) => Math.hypot(xm - m.x, ym - m.y) < apexTol)) return false;
+        const g = getArcGeometry(p1, { x: xm, y: ym }, p2);
+        if (!g) return false;
+        const allSegs = getAutoCurveBoundarySegs();
+        if (!isPtInCell(p1, allSegs) || !isPtInCell({ x: xm, y: ym }, allSegs) || !isPtInCell(p2, allSegs)) {
+          return false;
+        }
+        // Also check 25% and 75% points on the arc so curved belly never pokes outside cell
+        const pAng = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const span = g.sweep === 1 ? pAng(g.endAngle - g.startAngle) : -pAng(g.startAngle - g.endAngle);
+        const q1 = { x: g.cx + Math.cos(g.startAngle + span * 0.25) * g.radius, y: g.cy + Math.sin(g.startAngle + span * 0.25) * g.radius };
+        const q2 = { x: g.cx + Math.cos(g.startAngle + span * 0.75) * g.radius, y: g.cy + Math.sin(g.startAngle + span * 0.75) * g.radius };
+        if (!isPtInCell(q1, allSegs) || !isPtInCell(q2, allSegs)) return false;
+        const arc: DocumentObject = {
+          id: generateUuid(),
+          type: "arc",
+          layerId: activeLayerId,
+          x1: Math.round(p1.x * 100) / 100,
+          y1: Math.round(p1.y * 100) / 100,
+          xm: Math.round(xm * 100) / 100,
+          ym: Math.round(ym * 100) / 100,
+          x2: Math.round(p2.x * 100) / 100,
+          y2: Math.round(p2.y * 100) / 100,
+          fill: "none",
+          stroke: activeStroke === "none" ? "#202820" : activeStroke,
+          strokeWidth: activeStrokeWidth,
+          opacity: activeOpacity,
+          blendMode: activeBlendMode,
+        };
+        const mirrored = expandObjectWithMirror(arc, mirrorMode, width, height, generateUuid);
+        addedArcs.push(...mirrored);
+        for (const m of mirrored) {
+          if (m.type === "arc") existingMidPts.push({ x: m.xm, y: m.ym });
+        }
+        return true;
+      };
+
+      const rawChord = findAutoCurveChordAtPoint(rawTapPt);
+      if (!rawChord) return;
+      const segs = getAutoCurveBoundarySegs();
+
+      const intersectCircleSeg = (V: Coordinate, r: number, seg: AutoCurveSeg, nearPt: Coordinate): Coordinate | null => {
+        const dx = seg.b.x - seg.a.x;
+        const dy = seg.b.y - seg.a.y;
+        const l = Math.hypot(dx, dy);
+        if (l < 1e-6) return null;
+        const ux = dx / l;
+        const uy = dy / l;
+        const t0 = (V.x - seg.a.x) * ux + (V.y - seg.a.y) * uy;
+        const dSq = (seg.a.x + t0 * ux - V.x) ** 2 + (seg.a.y + t0 * uy - V.y) ** 2;
+        if (dSq >= r * r - 0.04) return null;
+        const dt = Math.sqrt(r * r - dSq);
+        const cands = [t0 - dt, t0 + dt]
+          .filter((tv) => tv >= -0.25 && tv <= l + 0.25)
+          .map((tv) => ({
+            x: seg.a.x + clamp(tv, 0, l) * ux,
+            y: seg.a.y + clamp(tv, 0, l) * uy,
+          }));
+        if (cands.length === 0) return null;
+        if (cands.length === 1) return cands[0];
+        return Math.hypot(cands[0].x - nearPt.x, cands[0].y - nearPt.y) <=
+          Math.hypot(cands[1].x - nearPt.x, cands[1].y - nearPt.y)
+          ? cands[0]
+          : cands[1];
+      };
+
+      // Case A: Corner-Circle Full Mode (locked to THIS single corner V — never switches corners!)
+      let handled = false;
+      if (rawChord.cornerCenter) {
+        const V = rawChord.cornerCenter;
+        const d1 = Math.hypot(rawChord.p1.x - V.x, rawChord.p1.y - V.y);
+        const d2 = Math.hypot(rawChord.p2.x - V.x, rawChord.p2.y - V.y);
+        if (d1 >= 0.4 && d2 >= 0.4 && d1 <= 220 && d2 <= 220) {
+          const u1 = { x: (rawChord.p1.x - V.x) / d1, y: (rawChord.p1.y - V.y) / d1 };
+          const u2 = { x: (rawChord.p2.x - V.x) / d2, y: (rawChord.p2.y - V.y) / d2 };
+          const theta = Math.acos(clamp(u1.x * u2.x + u1.y * u2.y, -1, 1));
+          const bx = u1.x + u2.x;
+          const by = u1.y + u2.y;
+          const bLen = Math.hypot(bx, by);
+          if (theta >= 0.25 && theta <= Math.PI * 0.92 && bLen > 1e-4) {
+            const bisector = { x: bx / bLen, y: by / bLen };
+            if (bisector.x * rawChord.outwardDir.x + bisector.y * rawChord.outwardDir.y > 0.15) {
+              const probe = { x: V.x + bisector.x * 0.4, y: V.y + bisector.y * 0.4 };
+              const hit1 = castAutoCurveRay(probe, u1.x, u1.y, segs);
+              const hit2 = castAutoCurveRay(probe, u2.x, u2.y, segs);
+              const hitDiag = castAutoCurveRay(probe, bisector.x, bisector.y, segs);
+              const projOff = 0.4 * (bisector.x * u1.x + bisector.y * u1.y);
+              const maxR1 = hit1 ? hit1.t + projOff : Math.max(d1, d2) * 1.4;
+              const maxR2 = hit2 ? hit2.t + projOff : Math.max(d1, d2) * 1.4;
+              const maxR = Math.min(maxR1, maxR2);
+              const maxDiagR = hitDiag ? hitDiag.t + 0.4 : maxR * 1.5;
+
+              // Inner rings (R <= maxR)
+              const kInnerMax = Math.floor((maxR - Math.min(0.35, sp * 0.12)) / sp);
+              for (let k = 1; k <= kInnerMax; k++) {
+                const r = k * sp;
+                pushArcIfValid(
+                  { x: V.x + u1.x * r, y: V.y + u1.y * r },
+                  { x: V.x + bisector.x * r, y: V.y + bisector.y * r },
+                  { x: V.x + u2.x * r, y: V.y + u2.y * r },
+                );
+              }
+
+              // Outer corner rings (R > maxR up to diagonal tip) intersecting far walls s3 & s4
+              if (hit1 && hit2) {
+                const farCorner1 = hit1.pt;
+                const farCorner2 = hit2.pt;
+                const kOuterMax = Math.floor((maxDiagR - 0.25) / sp);
+                for (let k = kInnerMax + 1; k <= kOuterMax; k++) {
+                  const r = k * sp;
+                  const cp1 = intersectCircleSeg(V, r, hit1.seg, farCorner1);
+                  const cp2 = intersectCircleSeg(V, r, hit2.seg, farCorner2);
+                  if (!cp1 || !cp2) break;
+                  const mx = (cp1.x + cp2.x) / 2 - V.x;
+                  const my = (cp1.y + cp2.y) / 2 - V.y;
+                  const mLen = Math.hypot(mx, my);
+                  if (mLen < 1e-4) break;
+                  const mid = { x: V.x + (mx / mLen) * r, y: V.y + (my / mLen) * r };
+                  // Ensure mid does not cross far walls
+                  const dirMid = { x: mx / mLen, y: my / mLen };
+                  const rayMid = castAutoCurveRay(probe, dirMid.x, dirMid.y, segs);
+                  if (rayMid && rayMid.t + 0.4 < r - 0.15) break;
+                  pushArcIfValid(cp1, mid, cp2);
+                }
+              }
+              handled = true;
+            }
+          }
+        }
+      }
+
+      // Case B: Parallel / Dome Full Mode (locked direction, clips dome cleanly at top & bottom walls!)
+      if (!handled) {
+        const dir = rawChord.outwardDir;
+        const chordVec = { x: rawChord.p2.x - rawChord.p1.x, y: rawChord.p2.y - rawChord.p1.y };
+        const chordVecLen = Math.hypot(chordVec.x, chordVec.y);
+        if (chordVecLen >= 0.8) {
+          const perp = { x: chordVec.x / chordVecLen, y: chordVec.y / chordVecLen };
+          const hitPos = castAutoCurveRay(rawTapPt, dir.x, dir.y, segs);
+          const hitNeg = castAutoCurveRay(rawTapPt, -dir.x, -dir.y, segs);
+          const tMin = -(hitNeg ? hitNeg.t : 0);
+          const tMax = hitPos ? hitPos.t : 0;
+
+          const baseProj = rawTapPt.x * dir.x + rawTapPt.y * dir.y;
+          const minProj = baseProj + tMin;
+          const maxProj = baseProj + tMax;
+
+          // Detect converging diagonal corners (e.g. ╲ or ╱ on square grid)
+          const probeNearMin = {
+            x: clamp(rawTapPt.x + dir.x * (tMin + 0.6), 0.1, width - 0.1),
+            y: clamp(rawTapPt.y + dir.y * (tMin + 0.6), 0.1, height - 0.1),
+          };
+          const probeNearMax = {
+            x: clamp(rawTapPt.x + dir.x * (tMax - 0.6), 0.1, width - 0.1),
+            y: clamp(rawTapPt.y + dir.y * (tMax - 0.6), 0.1, height - 0.1),
+          };
+          const hLMin = castAutoCurveRay(probeNearMin, -perp.x, -perp.y, segs);
+          const hRMin = castAutoCurveRay(probeNearMin, perp.x, perp.y, segs);
+          const hLMax = castAutoCurveRay(probeNearMax, -perp.x, -perp.y, segs);
+          const hRMax = castAutoCurveRay(probeNearMax, perp.x, perp.y, segs);
+          const lenNearMin = hLMin && hRMin ? hLMin.t + hRMin.t : chordVecLen;
+          const lenNearMax = hLMax && hRMax ? hLMax.t + hRMax.t : chordVecLen;
+          const isConvergingCorner =
+            autoExtendArcDir === "d1" ||
+            autoExtendArcDir === "d2" ||
+            (lenNearMin < chordVecLen * 0.45 && lenNearMax < chordVecLen * 0.45);
+
+          if (isConvergingCorner) {
+            const kApexStart = Math.ceil((minProj + 0.2) / sp);
+            const kApexEnd = Math.floor((maxProj - 0.2) / sp);
+            for (let k = kApexStart; k <= kApexEnd; k++) {
+              const targetApex = k * sp;
+              let t = clamp(targetApex - baseProj, tMin + 0.25, tMax - 0.25);
+              let bestArc: { p1: Coordinate; mid: Coordinate; p2: Coordinate } | null = null;
+              for (let iter = 0; iter < 5; iter++) {
+                const probeOrigin = {
+                  x: clamp(rawTapPt.x + dir.x * t, 0.1, width - 0.1),
+                  y: clamp(rawTapPt.y + dir.y * t, 0.1, height - 0.1),
+                };
+                const hL = castAutoCurveRay(probeOrigin, -perp.x, -perp.y, segs);
+                const hR = castAutoCurveRay(probeOrigin, perp.x, perp.y, segs);
+                if (!hL || !hR) {
+                  bestArc = null;
+                  break;
+                }
+                const len = hL.t + hR.t;
+                if (len < Math.max(1.0, sp * 0.8)) {
+                  bestArc = null;
+                  break;
+                }
+                const bulge = Math.max(0.12, Math.min(len * 0.42, Math.min(26, Math.round(len * 0.2071 * 100) / 100)));
+                const cmx = (hL.pt.x + hR.pt.x) / 2;
+                const cmy = (hL.pt.y + hR.pt.y) / 2;
+                const mid = { x: cmx + dir.x * bulge, y: cmy + dir.y * bulge };
+                const apexProj = mid.x * dir.x + mid.y * dir.y;
+                bestArc = { p1: hL.pt, mid, p2: hR.pt };
+                const err = targetApex - apexProj;
+                if (Math.abs(err) < 0.05) break;
+                const nextT = clamp(t + err, tMin + 0.25, tMax - 0.25);
+                if (Math.abs(nextT - t) < 0.01) break;
+                t = nextT;
+              }
+              if (bestArc) {
+                const mProj = bestArc.mid.x * dir.x + bestArc.mid.y * dir.y;
+                if (mProj <= maxProj - 0.1) {
+                  pushArcIfValid(bestArc.p1, bestArc.mid, bestArc.p2);
+                }
+              }
+            }
+          } else {
+          // Sweep from below minProj (for bottom crescent) up to maxProj - 0.2
+          const maxPossibleBulge = chordVecLen * 0.25;
+          const kStart = Math.ceil((minProj - maxPossibleBulge) / sp);
+          const kEnd = Math.floor((maxProj - 0.2) / sp);
+
+          for (let k = kStart; k <= kEnd; k++) {
+            const targetMidProj = k * sp;
+            const tChord = targetMidProj - baseProj;
+            // Probe chord within [tMin + 0.25, tMax - 0.25]; if below tMin, use chord near tMin + 0.25 to project
+            const clampedT = clamp(tChord, tMin + 0.25, tMax - 0.25);
+            const probeOrigin = {
+              x: clamp(rawTapPt.x + dir.x * clampedT, 0.1, width - 0.1),
+              y: clamp(rawTapPt.y + dir.y * clampedT, 0.1, height - 0.1),
+            };
+            const hL = castAutoCurveRay(probeOrigin, -perp.x, -perp.y, segs);
+            const hR = castAutoCurveRay(probeOrigin, perp.x, perp.y, segs);
+            if (!hL || !hR) continue;
+            const len = hL.t + hR.t;
+            if (len < 0.8) continue;
+
+            const bulge = Math.max(0.12, Math.min(len * 0.42, Math.min(26, Math.round(len * 0.2071 * 100) / 100)));
+            const chordCenter = {
+              x: (hL.pt.x + hR.pt.x) / 2 + dir.x * (tChord - clampedT),
+              y: (hL.pt.y + hR.pt.y) / 2 + dir.y * (tChord - clampedT),
+            };
+            const p1 = { x: hL.pt.x + dir.x * (tChord - clampedT), y: hL.pt.y + dir.y * (tChord - clampedT) };
+            const p2 = { x: hR.pt.x + dir.x * (tChord - clampedT), y: hR.pt.y + dir.y * (tChord - clampedT) };
+            const mid = { x: chordCenter.x + dir.x * bulge, y: chordCenter.y + dir.y * bulge };
+
+            const p1Proj = p1.x * dir.x + p1.y * dir.y;
+            const midProj = mid.x * dir.x + mid.y * dir.y;
+
+            if (p1Proj >= minProj - 0.05 && midProj <= maxProj + 0.05) {
+              pushArcIfValid(p1, mid, p2);
+            } else {
+              // Clip the circular arc against topWall (hitPos) or botWall (hitNeg) so corners & bottom fill cleanly!
+              const geom = getArcGeometry(p1, mid, p2);
+              if (!geom) continue;
+              const C = { x: geom.cx, y: geom.cy };
+              const R = geom.radius;
+
+              const posAngle = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+              const arcSpan =
+                geom.sweep === 1
+                  ? posAngle(geom.endAngle - geom.startAngle)
+                  : -posAngle(geom.startAngle - geom.endAngle);
+
+              const relOnArc = (pt: Coordinate): number | null => {
+                const a = Math.atan2(pt.y - C.y, pt.x - C.x);
+                if (arcSpan >= 0) {
+                  const rel = posAngle(a - geom.startAngle);
+                  return rel > 0.01 && rel < arcSpan - 0.01 ? rel : null;
+                } else {
+                  const rel = -posAngle(geom.startAngle - a);
+                  return rel < -0.01 && rel > arcSpan + 0.01 ? rel : null;
+                }
+              };
+
+              const onArc = (pt: Coordinate) => relOnArc(pt) !== null;
+
+              const midOnArc = (aPt: Coordinate, bPt: Coordinate): Coordinate | null => {
+                const r1 = aPt === p1 ? 0 : (relOnArc(aPt) ?? null);
+                const r2 = bPt === p2 ? arcSpan : (relOnArc(bPt) ?? null);
+                if (r1 === null || r2 === null) return null;
+                const da = r2 - r1;
+                if (Math.abs(da) < 0.02 || Math.abs(da) > Math.abs(arcSpan) + 0.02) return null;
+                const am = geom.startAngle + (r1 + r2) * 0.5;
+                return { x: C.x + Math.cos(am) * R, y: C.y + Math.sin(am) * R };
+              };
+
+              const intersectWallSegArc = (wallSeg: AutoCurveSeg) => {
+                const wx = wallSeg.b.x - wallSeg.a.x;
+                const wy = wallSeg.b.y - wallSeg.a.y;
+                const wl = Math.hypot(wx, wy);
+                if (wl < 1e-6) return [];
+                const ux = wx / wl;
+                const uy = wy / wl;
+                const t0 = (C.x - wallSeg.a.x) * ux + (C.y - wallSeg.a.y) * uy;
+                const projX = wallSeg.a.x + t0 * ux;
+                const projY = wallSeg.a.y + t0 * uy;
+                const dSq = (projX - C.x) ** 2 + (projY - C.y) ** 2;
+                if (dSq >= R * R - 0.04) return [];
+                const dt = Math.sqrt(R * R - dSq);
+                return [t0 - dt, t0 + dt]
+                  .filter((tv) => tv >= -0.25 && tv <= wl + 0.25)
+                  .map((tv) => ({
+                    x: wallSeg.a.x + clamp(tv, 0, wl) * ux,
+                    y: wallSeg.a.y + clamp(tv, 0, wl) * uy,
+                  }))
+                  .filter(onArc)
+                  .sort((a, b) => (a.x - b.x) * perp.x + (a.y - b.y) * perp.y);
+              };
+
+              if (midProj > maxProj + 0.05 && p1Proj < maxProj - 0.25 && hitPos) {
+                const hits = intersectWallSegArc(hitPos.seg);
+                if (hits.length === 2) {
+                  const mL = midOnArc(p1, hits[0]);
+                  const mR = midOnArc(hits[1], p2);
+                  if (mL) pushArcIfValid(p1, mL, hits[0]);
+                  if (mR) pushArcIfValid(hits[1], mR, p2);
+                } else if (hits.length === 1) {
+                  const mL = midOnArc(p1, hits[0]);
+                  const mR = midOnArc(hits[0], p2);
+                  if (mL) pushArcIfValid(p1, mL, hits[0]);
+                  if (mR) pushArcIfValid(hits[0], mR, p2);
+                }
+              } else if (p1Proj < minProj - 0.05 && midProj > minProj + 0.15 && hitNeg) {
+                const hits = intersectWallSegArc(hitNeg.seg);
+                if (hits.length === 2) {
+                  const mC = midOnArc(hits[0], hits[1]);
+                  if (mC) pushArcIfValid(hits[0], mC, hits[1]);
+                }
+              }
+            }
+          }
+          }
+        }
+      }
+
+      if (addedArcs.length > 0) {
+        commitObjects([...objects, ...addedArcs], `Kurva Penuh Sel (${addedArcs.length}×)`);
+        clearSelection();
+        setArcStart(null);
+        setArcEnd(null);
+        setArcPreview(null);
+      }
+      return;
+    }
+
+    const rawChord = findAutoCurveChordAtPoint(rawTapPt);
+    if (!rawChord) return;
+
+    let p1: Coordinate;
+    let p2: Coordinate;
+    let xm: number;
+    let ym: number;
+
+    const tryBuildOuterCornerCircleArc = (): { p1: Coordinate; mid: Coordinate; p2: Coordinate } | null | undefined => {
+      if (!rawChord.seg1 || !rawChord.seg2) return undefined;
+      const segs = getAutoCurveBoundarySegs();
+      const bx = -rawChord.outwardDir.x;
+      const by = -rawChord.outwardDir.y;
+      const cosA = Math.cos(0.38); // ~22 deg
+      const sinA = Math.sin(0.38);
+      const hitL = castAutoCurveRay(rawTapPt, bx * cosA - by * sinA, bx * sinA + by * cosA, segs);
+      const hitR = castAutoCurveRay(rawTapPt, bx * cosA + by * sinA, -bx * sinA + by * cosA, segs);
+      if (!hitL || !hitR) return undefined;
+
+      const sL = hitL.seg;
+      const sR = hitR.seg;
+      const a1 = sL.b.y - sL.a.y;
+      const b1 = sL.a.x - sL.b.x;
+      const c1 = a1 * sL.a.x + b1 * sL.a.y;
+      const a2 = sR.b.y - sR.a.y;
+      const b2 = sR.a.x - sR.b.x;
+      const c2 = a2 * sR.a.x + b2 * sR.a.y;
+      const det = a1 * b2 - a2 * b1;
+      if (Math.abs(det) <= 1e-4) return undefined;
+
+      const vx = (b2 * c1 - b1 * c2) / det;
+      const vy = (a1 * c2 - a2 * c1) / det;
+      if (!Number.isFinite(vx) || !Number.isFinite(vy)) return undefined;
+      const V = { x: vx, y: vy };
+      const tapR = Math.hypot(rawTapPt.x - vx, rawTapPt.y - vy);
+      if (tapR < 2.0 || tapR > 220) return undefined;
+      if ((rawTapPt.x - vx) * rawChord.outwardDir.x + (rawTapPt.y - vy) * rawChord.outwardDir.y <= 1.0) {
+        return undefined;
+      }
+
+      const intersectCircleSeg = (r: number, seg: AutoCurveSeg, nearPt: Coordinate): Coordinate | null => {
+        const dx = seg.b.x - seg.a.x;
+        const dy = seg.b.y - seg.a.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-6) return null;
+        const ux = dx / len;
+        const uy = dy / len;
+        const fx = V.x - seg.a.x;
+        const fy = V.y - seg.a.y;
+        const t0 = fx * ux + fy * uy;
+        const px = seg.a.x + t0 * ux;
+        const py = seg.a.y + t0 * uy;
+        const dPerpSq = (px - V.x) ** 2 + (py - V.y) ** 2;
+        const rSq = r * r;
+        if (dPerpSq >= rSq - 0.04) return null;
+        const dt = Math.sqrt(rSq - dPerpSq);
+        const cands = [t0 - dt, t0 + dt]
+          .filter((t) => t >= -0.25 && t <= len + 0.25)
+          .map((t) => ({
+            x: Math.round((seg.a.x + clamp(t, 0, len) * ux) * 100) / 100,
+            y: Math.round((seg.a.y + clamp(t, 0, len) * uy) * 100) / 100,
+          }));
+        if (cands.length === 0) return null;
+        if (cands.length === 1) return cands[0];
+        return Math.hypot(cands[0].x - nearPt.x, cands[0].y - nearPt.y) <=
+          Math.hypot(cands[1].x - nearPt.x, cands[1].y - nearPt.y)
+          ? cands[0]
+          : cands[1];
+      };
+
+      const sp = autoExtendArcSpacingMm;
+      const buildAtR = (r: number): { p1: Coordinate; mid: Coordinate; p2: Coordinate } | null => {
+        const cp1 = intersectCircleSeg(r, rawChord.seg1!, rawChord.p1);
+        const cp2 = intersectCircleSeg(r, rawChord.seg2!, rawChord.p2);
+        if (!cp1 || !cp2) return null;
+        if (Math.hypot(cp2.x - cp1.x, cp2.y - cp1.y) < Math.max(0.8, sp > 0 ? sp * 0.65 : 0.8)) return null;
+        const mx = (cp1.x + cp2.x) / 2 - V.x;
+        const my = (cp1.y + cp2.y) / 2 - V.y;
+        const mLen = Math.hypot(mx, my);
+        if (mLen < 1e-4) return null;
+        const mid = {
+          x: Math.round((V.x + (mx / mLen) * r) * 100) / 100,
+          y: Math.round((V.y + (my / mLen) * r) * 100) / 100,
+        };
+        if ((mid.x - V.x) * rawChord.outwardDir.x + (mid.y - V.y) * rawChord.outwardDir.y <= 0) return null;
+        return { p1: cp1, mid, p2: cp2 };
+      };
+
+      if (!(sp > 0) || !Number.isFinite(sp)) {
+        return buildAtR(tapR) ?? undefined;
+      }
+
+      const startK = Math.max(1, Math.round(tapR / sp));
+      const maxSearchK = startK + 40;
+      const minSearchK = Math.max(1, startK - 40);
+      const stepOrder: number[] = [];
+      for (let k = startK; k <= maxSearchK; k++) stepOrder.push(k);
+      for (let k = startK - 1; k >= minSearchK; k--) stepOrder.push(k);
+
+      let anyValid = false;
+      const apexTol = Math.max(sp * 0.72, 0.8);
+      for (const k of stepOrder) {
+        const arcPts = buildAtR(k * sp);
+        if (!arcPts) {
+          if (k > startK && anyValid) continue;
+          continue;
+        }
+        anyValid = true;
+        const occupied = objects.some((o) => {
+          if (o.type !== "arc") return false;
+          return Math.hypot(arcPts.mid.x - o.xm, arcPts.mid.y - o.ym) < apexTol;
+        });
+        if (!occupied) return arcPts;
+      }
+      return anyValid ? null : undefined;
+    };
+
+    let cornerArc = tryBuildCornerCircleArc(rawTapPt, rawChord);
+    if (cornerArc === null) return;
+    if (cornerArc === undefined) {
+      cornerArc = tryBuildOuterCornerCircleArc();
+    }
+    if (cornerArc === null) return;
+    if (cornerArc !== undefined) {
+      p1 = cornerArc.p1;
+      p2 = cornerArc.p2;
+      xm = clamp(cornerArc.mid.x, 0, width);
+      ym = clamp(cornerArc.mid.y, 0, height);
+    } else {
+      const tapPt = quantizeTapWithSpacing(rawTapPt);
+      if (!tapPt) return;
+      const chord = findAutoCurveChordAtPoint(tapPt);
+      if (!chord) return;
+      p1 = chord.p1;
+      p2 = chord.p2;
+      const { outwardDir } = chord;
+      const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (len < 0.8) return;
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+      const bulge = Math.max(
+        0.12,
+        Math.min(len * 0.42, Math.min(26, Math.round(len * 0.2071 * 100) / 100)),
+      );
+      xm = clamp(Math.round((mx + outwardDir.x * bulge) * 100) / 100, 0, width);
+      ym = clamp(Math.round((my + outwardDir.y * bulge) * 100) / 100, 0, height);
+      if (Math.hypot(xm - mx, ym - my) < 0.1) {
+        xm = clamp(Math.round((mx - outwardDir.x * bulge) * 100) / 100, 0, width);
+        ym = clamp(Math.round((my - outwardDir.y * bulge) * 100) / 100, 0, height);
+      }
     }
     if (!getArcGeometry(p1, { x: xm, y: ym }, p2)) return;
 
@@ -4500,7 +5122,7 @@ export default function Workspace({ document, onBack }: Props) {
         ? `Kurva Auto-Tepi (${mirroredArcs.length}× Mirror)`
         : "Kurva Auto-Tepi dibuat",
     );
-    selectOnly(arc.id);
+    clearSelection();
     setArcStart(null);
     setArcEnd(null);
     setArcPreview(null);
@@ -4536,15 +5158,34 @@ export default function Workspace({ document, onBack }: Props) {
     };
 
     if (autoHatchLineMode === "fan") {
+      const localSegsForVerts = segs.filter(
+        (s) =>
+          Math.max(s.a.x, s.b.x) >= rawTapPt.x - 30 &&
+          Math.min(s.a.x, s.b.x) <= rawTapPt.x + 30 &&
+          Math.max(s.a.y, s.b.y) >= rawTapPt.y - 30 &&
+          Math.min(s.a.y, s.b.y) <= rawTapPt.y + 30,
+      );
+      const vertSearchSegs = localSegsForVerts.length > 0 ? localSegsForVerts : segs;
+      const wasmNearest = nearestStructuralVertexWithWasm(rawTapPt, vertSearchSegs);
+      if (wasmNearest !== undefined) {
+        if (!autoHatchPivot) {
+          if (wasmNearest) setAutoHatchPivot(wasmNearest);
+          return;
+        }
+        if (wasmNearest && Math.hypot(wasmNearest.x - rawTapPt.x, wasmNearest.y - rawTapPt.y) < 2.5 && Math.hypot(wasmNearest.x - autoHatchPivot.x, wasmNearest.y - autoHatchPivot.y) > 4) {
+          setAutoHatchPivot(wasmNearest);
+          return;
+        }
+      } else {
       // Kumpulkan titik sudut struktural (bukan garis arsir) di sekitar area ketukan
       const rawVerts: Coordinate[] = [];
-      for (const s of segs) {
+      for (const s of vertSearchSegs) {
         rawVerts.push(s.a, s.b);
       }
-      for (let i = 0; i < segs.length; i++) {
-        const s1 = segs[i];
-        for (let j = i + 1; j < segs.length; j++) {
-          const s2 = segs[j];
+      for (let i = 0; i < vertSearchSegs.length; i++) {
+        const s1 = vertSearchSegs[i];
+        for (let j = i + 1; j < vertSearchSegs.length; j++) {
+          const s2 = vertSearchSegs[j];
           const a1 = s1.b.y - s1.a.y;
           const b1 = s1.a.x - s1.b.x;
           const c1 = a1 * s1.a.x + b1 * s1.a.y;
@@ -4586,10 +5227,41 @@ export default function Workspace({ document, onBack }: Props) {
         setAutoHatchPivot(nearest);
         return;
       }
+      }
 
       const pivot = autoHatchPivot;
       const dTap = Math.hypot(rawTapPt.x - pivot.x, rawTapPt.y - pivot.y);
       if (dTap < 0.8) return;
+
+      const isOnExistingWall = (p1: Coordinate, p2: Coordinate) => {
+        const samples = [0.25, 0.5, 0.75];
+        return samples.every((frac) => {
+          const mx = p1.x + (p2.x - p1.x) * frac;
+          const my = p1.y + (p2.y - p1.y) * frac;
+          return segs.some((s) => {
+            const slx = s.b.x - s.a.x;
+            const sly = s.b.y - s.a.y;
+            const slen2 = slx * slx + sly * sly;
+            if (slen2 < 1e-4) return false;
+            const t = clamp(((mx - s.a.x) * slx + (my - s.a.y) * sly) / slen2, 0, 1);
+            const px = s.a.x + t * slx;
+            const py = s.a.y + t * sly;
+            return Math.hypot(mx - px, my - py) < 0.55;
+          });
+        });
+      };
+
+      const pTol = 0.8;
+      const eTol = Math.max(sp * 0.45, 0.35);
+      const isOccupied = (candPt: Coordinate) =>
+        objects.some((o) => {
+          if (o.type !== "line") return false;
+          const matchA = Math.hypot(o.x1 - pivot.x, o.y1 - pivot.y) < pTol && Math.hypot(o.x2 - candPt.x, o.y2 - candPt.y) < eTol;
+          const matchB = Math.hypot(o.x2 - pivot.x, o.y2 - pivot.y) < pTol && Math.hypot(o.x1 - candPt.x, o.y1 - candPt.y) < eTol;
+          return matchA || matchB;
+        });
+
+      // Raycast cepat ke sisi seberang & mulai mengisi urut dari pinggir (0 -> maxSteps) dengan jarak rata
       const dirX = (rawTapPt.x - pivot.x) / dTap;
       const dirY = (rawTapPt.y - pivot.y) / dTap;
       const oppHit = castAutoCurveRay(pivot, dirX, dirY, segs);
@@ -4614,43 +5286,15 @@ export default function Workspace({ document, onBack }: Props) {
       if (cellEdgeLen < 0.8) return;
       const maxSteps = Math.max(1, Math.round(cellEdgeLen / sp));
 
-      const startStep = clamp(Math.round((projHit - minS) / sp), 0, maxSteps);
-      const order: number[] = [];
-      for (let k = startStep; k <= maxSteps; k++) order.push(k);
-      for (let k = startStep - 1; k >= 0; k--) order.push(k);
-
-      const isOnExistingWall = (p1: Coordinate, p2: Coordinate) => {
-        const mx = (p1.x + p2.x) * 0.5;
-        const my = (p1.y + p2.y) * 0.5;
-        return segs.some((s) => {
-          const slx = s.b.x - s.a.x;
-          const sly = s.b.y - s.a.y;
-          const slen2 = slx * slx + sly * sly;
-          if (slen2 < 1e-4) return false;
-          const t = clamp(((mx - s.a.x) * slx + (my - s.a.y) * sly) / slen2, 0, 1);
-          const px = s.a.x + t * slx;
-          const py = s.a.y + t * sly;
-          return Math.hypot(mx - px, my - py) < 0.35;
-        });
-      };
-
-      const pTol = 0.8;
-      const eTol = Math.max(sp * 0.45, 0.35);
-      for (const k of order) {
-        const sDist = clamp(minS + k * sp, minS, maxS);
+      for (let k = 0; k <= maxSteps; k++) {
+        const sDist = minS + (k / maxSteps) * cellEdgeLen;
         const candPt: Coordinate = {
           x: targetSeg.a.x + uxSeg * sDist,
           y: targetSeg.a.y + uySeg * sDist,
         };
         if (Math.hypot(candPt.x - pivot.x, candPt.y - pivot.y) < 1.2) continue;
         if (isOnExistingWall(pivot, candPt)) continue;
-        const occupied = objects.some((o) => {
-          if (o.type !== "line") return false;
-          const matchA = Math.hypot(o.x1 - pivot.x, o.y1 - pivot.y) < pTol && Math.hypot(o.x2 - candPt.x, o.y2 - candPt.y) < eTol;
-          const matchB = Math.hypot(o.x2 - pivot.x, o.y2 - pivot.y) < pTol && Math.hypot(o.x1 - candPt.x, o.y1 - candPt.y) < eTol;
-          return matchA || matchB;
-        });
-        if (!occupied) {
+        if (!isOccupied(candPt)) {
           commitLineSeg(pivot, candPt, "Garis Kipas");
           return;
         }
@@ -6066,16 +6710,12 @@ export default function Workspace({ document, onBack }: Props) {
                       ))}
                       <label className="ws-curve-spacing-input" title={pick("Jarak antar garis otomatis (mm)", "Auto-line spacing (mm)")}>
                         <span>{pick("Jarak", "Gap")}</span>
-                        <input
-                          type="number"
+                        <NumericInput
                           min={0.5}
                           max={25}
-                          step={0.5}
+                          fallback={2}
                           value={autoHatchLineSpacingMm}
-                          onChange={(e) => {
-                            const val = Number.parseFloat(e.currentTarget.value);
-                            setAutoHatchLineSpacingMm(Number.isFinite(val) ? clamp(val, 0.5, 25) : 1);
-                          }}
+                          onCommit={(val) => setAutoHatchLineSpacingMm(clamp(val, 0.5, 25))}
                         />
                         <span>mm</span>
                       </label>
@@ -6100,6 +6740,15 @@ export default function Workspace({ document, onBack }: Props) {
                   </button>
                   {autoExtendArc && (
                     <div className="ws-curve-dir-group" role="group" aria-label={pick("Arah Auto-Tepi", "Auto-Edge Direction")}>
+                      <button
+                        type="button"
+                        className={`ws-glass-btn ws-curve-dir-btn ${autoExtendArcFillAll ? "active" : ""}`}
+                        title={pick("Isi seluruh sel sekaligus dengan 1 tap", "Fill entire cell in 1 tap")}
+                        onClick={() => setAutoExtendArcFillAll((v) => !v)}
+                        style={{ width: "auto", padding: "0 8px", fontSize: "11px", flexShrink: 0 }}
+                      >
+                        {pick("Penuh", "Full")}
+                      </button>
                       {([
                         { id: "auto", label: "Auto", title: pick("Otomatis semua sudut", "Auto all angles") },
                         { id: "h", label: "↔", title: pick("Horizontal", "Horizontal") },
@@ -6127,16 +6776,12 @@ export default function Workspace({ document, onBack }: Props) {
                       </button>
                       <label className="ws-curve-spacing-input" title={pick("Jarak antar kurva otomatis (0 = bebas)", "Auto-curve spacing in mm (0 = free)")}>
                         <span>{pick("Jarak", "Gap")}</span>
-                        <input
-                          type="number"
+                        <NumericInput
                           min={0}
                           max={25}
-                          step={0.5}
+                          fallback={0}
                           value={autoExtendArcSpacingMm}
-                          onChange={(e) => {
-                            const val = Number.parseFloat(e.currentTarget.value);
-                            setAutoExtendArcSpacingMm(Number.isFinite(val) ? clamp(val, 0, 25) : 0);
-                          }}
+                          onCommit={(val) => setAutoExtendArcSpacingMm(clamp(val, 0, 25))}
                         />
                         <span>mm</span>
                       </label>
@@ -6144,7 +6789,7 @@ export default function Workspace({ document, onBack }: Props) {
                   )}
                 </>
               )}
-              {selectedObject?.type === "arc" && (
+              {selectedObject?.type === "arc" && !(activeTool === "arc" && autoExtendArc) && (
                 <>
                   {activeTool === "arc" && <span className="ws-zoom-sep" aria-hidden="true" />}
                   <label className="ws-curve-bulge-inline">

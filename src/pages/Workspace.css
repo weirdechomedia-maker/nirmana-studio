@@ -2085,8 +2085,15 @@
 
 .ws-curve-dir-group {
   display: inline-flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+.ws-curve-dir-group::-webkit-scrollbar {
+  display: none;
 }
 
 .ws-curve-dir-btn {

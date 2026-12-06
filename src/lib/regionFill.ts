@@ -190,11 +190,13 @@ function extractBoundarySegments(
       }
       pushPoly(pts, true);
     } else if (obj.type === "arc") {
+      const chordLen = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
+      const steps = Math.max(10, Math.min(20, Math.ceil(chordLen / 1.5)));
       const pts = getArcPolyline(
         { x: obj.x1, y: obj.y1 },
         { x: obj.xm, y: obj.ym },
         { x: obj.x2, y: obj.y2 },
-        36,
+        steps,
       ).map(xform);
       pushPoly(pts, false);
     } else if (obj.type === "brush" && obj.points.length >= 2) {
@@ -283,7 +285,16 @@ function pointToSegmentDist(p: PolygonPoint, s: Segment): number {
 function healMicroGaps(segments: Segment[]): Segment[] {
   const healed = segments.map((s) => ({ ...s }));
   const n = healed.length;
-  // Pass 1: Snap ujung segmen yang hampir bertemu dengan ujung segmen lain
+  if (n < 2) return healed;
+
+  const order = healed.map((s, idx) => ({
+    minX: Math.min(s.x1, s.x2) - GAP_CLOSE_MM,
+    maxX: Math.max(s.x1, s.x2) + GAP_CLOSE_MM,
+    minY: Math.min(s.y1, s.y2) - GAP_CLOSE_MM,
+    maxY: Math.max(s.y1, s.y2) + GAP_CLOSE_MM,
+    idx,
+  })).sort((a, b) => a.minX - b.minX);
+
   for (let i = 0; i < n; i++) {
     const a = healed[i];
     const endsA: [number, number][] = [
@@ -291,43 +302,57 @@ function healMicroGaps(segments: Segment[]): Segment[] {
       [a.x2, a.y2],
     ];
     for (let ea = 0; ea < 2; ea++) {
-      let [px, py] = endsA[ea];
+      const [px, py] = endsA[ea];
       let bestDist = GAP_CLOSE_MM;
+      let bestDistSq = bestDist * bestDist;
       let snapX = px;
       let snapY = py;
       let snapped = false;
 
-      // Cek ke ujung segmen lain dulu
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
+      for (let oi = 0; oi < n; oi++) {
+        const box = order[oi];
+        if (box.minX > px + bestDist) break;
+        const j = box.idx;
+        if (j === i || box.maxX < px - bestDist || box.maxY < py - bestDist || box.minY > py + bestDist) continue;
         const b = healed[j];
-        const d1 = Math.hypot(px - b.x1, py - b.y1);
-        if (d1 > 1e-6 && d1 < bestDist) {
-          bestDist = d1;
+        const dx1 = px - b.x1;
+        const dy1 = py - b.y1;
+        const d1Sq = dx1 * dx1 + dy1 * dy1;
+        if (d1Sq > 1e-12 && d1Sq < bestDistSq) {
+          bestDistSq = d1Sq;
+          bestDist = Math.sqrt(d1Sq);
           snapX = b.x1;
           snapY = b.y1;
           snapped = true;
         }
-        const d2 = Math.hypot(px - b.x2, py - b.y2);
-        if (d2 > 1e-6 && d2 < bestDist) {
-          bestDist = d2;
+        const dx2 = px - b.x2;
+        const dy2 = py - b.y2;
+        const d2Sq = dx2 * dx2 + dy2 * dy2;
+        if (d2Sq > 1e-12 && d2Sq < bestDistSq) {
+          bestDistSq = d2Sq;
+          bestDist = Math.sqrt(d2Sq);
           snapX = b.x2;
           snapY = b.y2;
           snapped = true;
         }
       }
 
-      // Jika belum menempel ke ujung lain, cek ke badan segmen lain (T-junction)
       if (!snapped) {
-        for (let j = 0; j < n; j++) {
-          if (i === j) continue;
+        for (let oi = 0; oi < n; oi++) {
+          const box = order[oi];
+          if (box.minX > px + bestDist) break;
+          const j = box.idx;
+          if (j === i || box.maxX < px - bestDist || box.maxY < py - bestDist || box.minY > py + bestDist) continue;
           const b = healed[j];
           const t = Math.max(0, Math.min(1, projectParam({ x: px, y: py }, b)));
           const qx = b.x1 + t * (b.x2 - b.x1);
           const qy = b.y1 + t * (b.y2 - b.y1);
-          const d = Math.hypot(px - qx, py - qy);
-          if (d > 1e-6 && d < bestDist) {
-            bestDist = d;
+          const dx = px - qx;
+          const dy = py - qy;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 1e-12 && dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestDist = Math.sqrt(dSq);
             snapX = qx;
             snapY = qy;
             snapped = true;
@@ -360,7 +385,9 @@ export function findEnclosedRegionAt(
   if (wasmResult !== undefined) {
     return wasmResult;
   }
-  const rawSegments = healMicroGaps(extracted);
+  const rawSegments = healMicroGaps(extracted).sort(
+    (a, b) => Math.min(a.x1, a.x2) - Math.min(b.x1, b.x2),
+  );
 
   // 1. Precompute bounding boxes
   const boxes = rawSegments.map((s) => ({
@@ -381,12 +408,8 @@ export function findEnclosedRegionAt(
 
     for (let j = i + 1; j < rawSegments.length; j++) {
       const bb = boxes[j];
-      if (
-        ba.maxX < bb.minX ||
-        bb.maxX < ba.minX ||
-        ba.maxY < bb.minY ||
-        bb.maxY < ba.minY
-      ) {
+      if (bb.minX > ba.maxX) break;
+      if (ba.maxY < bb.minY || bb.maxY < ba.minY) {
         continue;
       }
 

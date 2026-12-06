@@ -29,6 +29,22 @@ interface NirmanaWasmExports {
     outPtr: number,
     maxOutPts: number,
   ) => number;
+  nearest_structural_vertex_wasm?: (
+    segPtr: number,
+    segCount: number,
+    tapX: number,
+    tapY: number,
+    outPtr: number,
+  ) => number;
+  cast_ray_nearest_wasm?: (
+    segPtr: number,
+    segCount: number,
+    originX: number,
+    originY: number,
+    ux: number,
+    uy: number,
+    outPtr: number,
+  ) => number;
 }
 
 let wasmExports: NirmanaWasmExports | null = null;
@@ -226,5 +242,97 @@ export function findEnclosedRegionWithWasm(
   } finally {
     exp.free_f64(segPtr, segF64Len);
     exp.free_f64(outPtr, outF64Len);
+  }
+}
+
+export function nearestStructuralVertexWithWasm(
+  tapPoint: { x: number; y: number },
+  segs: ReadonlyArray<{ a: { x: number; y: number }; b: { x: number; y: number } }>,
+): { x: number; y: number } | null | undefined {
+  if (
+    !wasmExports ||
+    typeof wasmExports.nearest_structural_vertex_wasm !== "function" ||
+    segs.length === 0
+  ) {
+    return undefined;
+  }
+  const exp = wasmExports;
+  const segCount = segs.length;
+  const segF64Len = segCount * 4;
+  const segPtr = exp.alloc_f64(segF64Len);
+  const outPtr = exp.alloc_f64(2);
+  if (!segPtr || !outPtr) {
+    if (segPtr) exp.free_f64(segPtr, segF64Len);
+    if (outPtr) exp.free_f64(outPtr, 2);
+    return undefined;
+  }
+  try {
+    const segView = new Float64Array(exp.memory.buffer, segPtr, segF64Len);
+    for (let i = 0; i < segCount; i++) {
+      const s = segs[i];
+      const base = i * 4;
+      segView[base] = s.a.x;
+      segView[base + 1] = s.a.y;
+      segView[base + 2] = s.b.x;
+      segView[base + 3] = s.b.y;
+    }
+    const ok = exp.nearest_structural_vertex_wasm!(segPtr, segCount, tapPoint.x, tapPoint.y, outPtr);
+    if (!ok) return null;
+    const outView = new Float64Array(exp.memory.buffer, outPtr, 2);
+    return { x: outView[0], y: outView[1] };
+  } catch {
+    return undefined;
+  } finally {
+    exp.free_f64(segPtr, segF64Len);
+    exp.free_f64(outPtr, 2);
+  }
+}
+
+export function castRayNearestWithWasm(
+  origin: { x: number; y: number },
+  ux: number,
+  uy: number,
+  segs: ReadonlyArray<{ a: { x: number; y: number }; b: { x: number; y: number } }>,
+): { t: number; pt: { x: number; y: number }; segIndex: number } | null | undefined {
+  if (
+    !wasmExports ||
+    typeof wasmExports.cast_ray_nearest_wasm !== "function" ||
+    segs.length === 0
+  ) {
+    return undefined;
+  }
+  const exp = wasmExports;
+  const segCount = segs.length;
+  const segF64Len = segCount * 4;
+  const segPtr = exp.alloc_f64(segF64Len);
+  const outPtr = exp.alloc_f64(4);
+  if (!segPtr || !outPtr) {
+    if (segPtr) exp.free_f64(segPtr, segF64Len);
+    if (outPtr) exp.free_f64(outPtr, 4);
+    return undefined;
+  }
+  try {
+    const segView = new Float64Array(exp.memory.buffer, segPtr, segF64Len);
+    for (let i = 0; i < segCount; i++) {
+      const s = segs[i];
+      const base = i * 4;
+      segView[base] = s.a.x;
+      segView[base + 1] = s.a.y;
+      segView[base + 2] = s.b.x;
+      segView[base + 3] = s.b.y;
+    }
+    const ok = exp.cast_ray_nearest_wasm!(segPtr, segCount, origin.x, origin.y, ux, uy, outPtr);
+    if (!ok) return null;
+    const outView = new Float64Array(exp.memory.buffer, outPtr, 4);
+    return {
+      t: outView[0],
+      pt: { x: outView[1], y: outView[2] },
+      segIndex: Math.round(outView[3]),
+    };
+  } catch {
+    return undefined;
+  } finally {
+    exp.free_f64(segPtr, segF64Len);
+    exp.free_f64(outPtr, 4);
   }
 }
