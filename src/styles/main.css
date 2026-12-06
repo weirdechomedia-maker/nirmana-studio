@@ -3288,3 +3288,26 @@ body {
   border-color: rgba(217, 119, 6, 0.35) !important;
   color: #92400e !important;
 }
+
+/* === v46.32: Mobile Home Version Badge === */
+.pro-mobile-version {
+  display: none;
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: #94a3b8;
+  width: 100%;
+  text-align: center;
+  padding-top: 8px;
+}
+
+@media (max-width: 900px) {
+  .pro-mobile-version {
+    display: block;
+  }
+}
+
+:root[data-theme="light"] .pro-mobile-version {
+  color: #475569;
+}

@@ -21,6 +21,14 @@ interface NirmanaWasmExports {
     canvasW: number,
     canvasH: number,
   ) => void;
+  find_enclosed_region_wasm?: (
+    segPtr: number,
+    segCount: number,
+    clickX: number,
+    clickY: number,
+    outPtr: number,
+    maxOutPts: number,
+  ) => number;
 }
 
 let wasmExports: NirmanaWasmExports | null = null;
@@ -151,5 +159,72 @@ export function opticalDeformPointsWithWasm(
     return null;
   } finally {
     exp.free_f64(ptr, f64Len);
+  }
+}
+
+export function findEnclosedRegionWithWasm(
+  clickPoint: { x: number; y: number },
+  segments: ReadonlyArray<{ x1: number; y1: number; x2: number; y2: number }>,
+): Array<{ x: number; y: number }> | null | undefined {
+  if (
+    !wasmExports ||
+    typeof wasmExports.find_enclosed_region_wasm !== "function" ||
+    segments.length < 3
+  ) {
+    return undefined;
+  }
+
+  const exp = wasmExports;
+  const segCount = segments.length;
+  const segF64Len = segCount * 4;
+  const maxOutPts = 2048;
+  const outF64Len = maxOutPts * 2;
+
+  const segPtr = exp.alloc_f64(segF64Len);
+  const outPtr = exp.alloc_f64(outF64Len);
+  if (!segPtr || !outPtr) {
+    if (segPtr) exp.free_f64(segPtr, segF64Len);
+    if (outPtr) exp.free_f64(outPtr, outF64Len);
+    return undefined;
+  }
+
+  try {
+    const segView = new Float64Array(exp.memory.buffer, segPtr, segF64Len);
+    for (let i = 0; i < segCount; i++) {
+      const s = segments[i];
+      const base = i * 4;
+      segView[base] = s.x1;
+      segView[base + 1] = s.y1;
+      segView[base + 2] = s.x2;
+      segView[base + 3] = s.y2;
+    }
+
+    const ptCount = exp.find_enclosed_region_wasm!(
+      segPtr,
+      segCount,
+      clickPoint.x,
+      clickPoint.y,
+      outPtr,
+      maxOutPts,
+    );
+
+    if (ptCount === 0xffffffff) {
+      return undefined;
+    }
+    if (ptCount === 0) {
+      return null;
+    }
+
+    const outView = new Float64Array(exp.memory.buffer, outPtr, ptCount * 2);
+    const poly: Array<{ x: number; y: number }> = new Array(ptCount);
+    for (let i = 0; i < ptCount; i++) {
+      poly[i] = { x: outView[i * 2], y: outView[i * 2 + 1] };
+    }
+    return poly;
+  } catch {
+    return undefined;
+  } finally {
+    exp.free_f64(segPtr, segF64Len);
+    exp.free_f64(outPtr, outF64Len);
   }
 }

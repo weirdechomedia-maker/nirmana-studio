@@ -7620,6 +7620,7 @@ export default function Workspace({ document, onBack }: Props) {
 
           <footer className="ws-bottom-bar">
             <span className="ws-tool-hint">
+              <span className="ws-tool-hint-track">
               {activeTool === "select"
                 ? "Pilih & geser objek (garis bantu sejajar muncul otomatis)"
                 : activeTool === "hand"
@@ -7657,12 +7658,13 @@ export default function Workspace({ document, onBack }: Props) {
                             : activeTool === "fill"
                               ? fillNotice ?? "Ketuk ruang tertutup untuk mengisi warna otomatis"
                               : `${width} × ${height} mm · ${objects.length} objek`}
+              </span>
             </span>
             <div className="ws-bottom-meta">
               <span className="ws-longpress-hint">
                 {pick("Tahan menu/alat: info", "Hold menu/tool: info")}
               </span>
-              <span>{objects.length} obj · {activeTool.toUpperCase()} · v46.29</span>
+              <span>{objects.length} obj · {activeTool.toUpperCase()}</span>
             </div>
           </footer>
         </section>

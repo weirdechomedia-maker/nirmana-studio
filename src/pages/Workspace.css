@@ -3135,8 +3135,109 @@ details:not([open]) > summary .ws-collapse-icon {
     padding-right: 2px;
   }
 
-  .ws-history-controls button {
+  .ws-history-controls > button:not(.ws-grid-toggle) {
     width: 28px !important;
     height: 28px !important;
+    flex-shrink: 0 !important;
   }
+
+  .ws-history-controls > button.ws-grid-toggle {
+    width: auto !important;
+    height: 28px !important;
+    padding: 0 9px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    gap: 5px !important;
+    font-size: 10px !important;
+    line-height: 1 !important;
+  }
+}
+
+/* === v46.32: Swipeable & Auto-Scrolling Bottom Hint Bar === */
+.ws-tool-hint {
+  flex: 1;
+  min-width: 0;
+  max-width: none !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  white-space: nowrap;
+  text-overflow: clip !important;
+  touch-action: pan-x;
+  container-type: inline-size;
+}
+
+.ws-tool-hint::-webkit-scrollbar {
+  display: none;
+}
+
+.ws-tool-hint-track {
+  display: inline-block;
+  padding-right: 24px;
+}
+
+@keyframes wsHintAutoScroll {
+  0%, 16% {
+    transform: translateX(0);
+  }
+  58%, 74% {
+    transform: translateX(min(0px, calc(100cqw - 100%)));
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 760px) {
+  .ws-tool-hint-track {
+    animation: wsHintAutoScroll 11s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .ws-tool-hint:hover .ws-tool-hint-track,
+  .ws-tool-hint:active .ws-tool-hint-track,
+  .ws-tool-hint:focus-within .ws-tool-hint-track {
+    animation-play-state: paused;
+  }
+}
+
+/* === v46.33: Mobile Bottom Bar 50/50 Split (Hint Left / Meta Right) === */
+@media (max-width: 760px) {
+  .ws-bottom-bar {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    align-items: center !important;
+    gap: 10px !important;
+    padding: 0 12px !important;
+  }
+
+  .ws-bottom-meta {
+    margin-left: 0 !important;
+    min-width: 0;
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+    gap: 8px;
+    border-left: 1px solid rgba(255, 255, 255, 0.1);
+    padding-left: 10px;
+  }
+
+  .ws-bottom-meta::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ws-longpress-hint {
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+}
+
+:root[data-theme="light"] .ws-bottom-meta {
+  border-left-color: rgba(15, 23, 42, 0.12);
 }
