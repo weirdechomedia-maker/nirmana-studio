@@ -10,10 +10,10 @@ export const SUPPORT_CONFIG = {
   paypalUrl: "https://paypal.me/bimsaljianshah",
   ecosystemName: "Aispora",
   ecosystemUrl: "https://aispora.my.id",
-  appDomain: "nirmana.aispora.my.id",
+  appDomain: "nirmanastudy.my.id",
   qrisImageUrl: "/qris-aispora-nirmana.png",
-  qrisDisplayName: "NIRMANA BY AISPORA",
-  qrisRegisteredName: "NIRMANA BY AISPORA, DIGIT",
+  qrisDisplayName: "AISPORA NIRMANA",
+  qrisRegisteredName: "M.NURDIN",
   qrisNmid: "ID1026646108211",
   googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) ?? "1042387947818-nm2msolnuqa1h7qv4gla939j9j9l4va7.apps.googleusercontent.com",
 } as const;

@@ -558,6 +558,13 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (
+      (request.method === "GET" || request.method === "HEAD") &&
+      (url.hostname === "nirmana.aispora.my.id" || url.hostname === "www.nirmanastudy.my.id")
+    ) {
+      return Response.redirect(`https://nirmanastudy.my.id${url.pathname}${url.search}`, 301);
+    }
+
     if (url.pathname === "/api/gallery" || url.pathname.startsWith("/api/gallery/")) {
       return handleGalleryRoutes(request, env, url);
     }

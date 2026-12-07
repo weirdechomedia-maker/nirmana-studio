@@ -128,7 +128,7 @@ export async function exportDocumentAsTimelapse(
     ctx.fillStyle = "#a3e635";
     ctx.font = "600 12px ui-monospace, Menlo, monospace";
     ctx.textAlign = "right";
-    ctx.fillText("nirmana.aispora.my.id", totalW - padSide, textY);
+    ctx.fillText("nirmanastudy.my.id", totalW - padSide, textY);
   };
 
   // Tentukan jumlah frame agar durasi video ~5-8 detik (sangat pas untuk TikTok/Reels).

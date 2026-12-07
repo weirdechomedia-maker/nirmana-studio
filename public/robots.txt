@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://nirmana.aispora.my.id/sitemap.xml
+Sitemap: https://nirmanastudy.my.id/sitemap.xml

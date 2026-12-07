@@ -9,3 +9,6 @@
 /nirmana_engine.wasm
   Content-Type: application/wasm
   Cache-Control: public, max-age=86400
+
+/sitemap.xml
+  X-Robots-Tag: noindex

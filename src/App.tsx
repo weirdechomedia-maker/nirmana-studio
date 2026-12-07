@@ -1198,7 +1198,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1403,7 +1403,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1507,7 +1507,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 
@@ -1760,25 +1760,25 @@ function App() {
           <footer className="pro-legal-footer">
             <span>
               {pick(
-                "© 2026 Nirmana Studio · nirmana.aispora.my.id · Bagian dari ekosistem Aispora",
-                "© 2026 Nirmana Studio · nirmana.aispora.my.id · Part of the Aispora ecosystem",
+                "© 2026 Nirmana Studio · nirmanastudy.my.id · Bagian dari ekosistem Aispora",
+                "© 2026 Nirmana Studio · nirmanastudy.my.id · Part of the Aispora ecosystem",
               )}
             </span>
             <nav className="pro-guide-links" aria-label={pick("Panduan Nirmana", "Nirmana Guides")}>
               <span className="pro-guide-label">{pick("Panduan Nirmana:", "Nirmana Guides:")}</span>
-              <a href="/nirmana-generator">{pick("Generator", "Generator")}</a>
-              <a href="/nirmana-garis">{pick("Garis", "Line")}</a>
-              <a href="/nirmana-bidang">{pick("Bidang", "Plane")}</a>
-              <a href="/nirmana-titik">{pick("Titik", "Point")}</a>
-              <a href="/nirmana-warna">{pick("Warna", "Color")}</a>
-              <a href="/contoh-gambar-nirmana">{pick("Contoh Gambar", "Examples")}</a>
+              <a href="/nirmana-generator.html">{pick("Generator", "Generator")}</a>
+              <a href="/nirmana-garis.html">{pick("Garis", "Line")}</a>
+              <a href="/nirmana-bidang.html">{pick("Bidang", "Plane")}</a>
+              <a href="/nirmana-titik.html">{pick("Titik", "Point")}</a>
+              <a href="/nirmana-warna.html">{pick("Warna", "Color")}</a>
+              <a href="/contoh-gambar-nirmana.html">{pick("Contoh Gambar", "Examples")}</a>
             </nav>
             <nav className="pro-legal-links">
               <a href="/privacy">{pick("Kebijakan Privasi", "Privacy Policy")}</a>
               <a href="/terms">{pick("Ketentuan Layanan", "Terms of Service")}</a>
             </nav>
             <div className="pro-mobile-version">
-              NIRMANA STUDIO · v46.59{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
+              NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
             </div>
           </footer>
         </div>

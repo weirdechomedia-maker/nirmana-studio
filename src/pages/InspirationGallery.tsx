@@ -329,8 +329,8 @@ async function parseApiJson(res: Response) {
       if (err instanceof Error && err.message === "API_OFFLINE_PREVIEW") {
         setErrorMsg(
           pick(
-            "Galeri komunitas hanya aktif di versi online (nirmana.aispora.my.id). Di preview lokal, gunakan tab Resep Studio.",
-            "Community gallery requires the live deployment (nirmana.aispora.my.id). In local preview, use Studio Recipes.",
+            "Galeri komunitas hanya aktif di versi online (nirmanastudy.my.id). Di preview lokal, gunakan tab Resep Studio.",
+            "Community gallery requires the live deployment (nirmanastudy.my.id). In local preview, use Studio Recipes.",
           ),
         );
       } else {
