@@ -1254,6 +1254,10 @@ export default function Workspace({ document, onBack }: Props) {
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [pendingTap, setPendingTap] = useState<PendingTap | null>(null);
   const tapTimerRef = useRef<number | null>(null);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const spacePanPrevToolRef = useRef<Tool | null>(null);
+  const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  const keyUpHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
   const pointerDownRef = useRef(false);
   const [rotationPreview, setRotationPreview] = useState<RotationPreview[] | null>(null);
   const [rotationSnap, setRotationSnap] = useState(false);
@@ -1983,10 +1987,17 @@ export default function Workspace({ document, onBack }: Props) {
     cancelInteraction();
   }
 
-  // Shortcut keyboard.
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && (polygonPoints.length > 0 || arcStart || arcEnd)) {
+  // Shortcut keyboard PC lengkap (tool, edit, zoom, Space pan, dan modal bantuan ?).
+  keyDownHandlerRef.current = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    const isTyping =
+      target?.tagName === "INPUT" ||
+      target?.tagName === "TEXTAREA" ||
+      target?.tagName === "SELECT" ||
+      target?.isContentEditable;
+
+    if (event.key === "Escape") {
+      if (polygonPoints.length > 0 || arcStart || arcEnd) {
         event.preventDefault();
         setPolygonPoints([]);
         setPolygonPreview(null);
@@ -1995,34 +2006,177 @@ export default function Workspace({ document, onBack }: Props) {
         setArcPreview(null);
         return;
       }
-
-      const target = event.target as HTMLElement | null;
-      const isTyping =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.isContentEditable;
-
-      if (isTyping || !(event.ctrlKey || event.metaKey)) return;
-
-      if (event.key.toLowerCase() === "z") {
+      if (showShortcutsModal) {
         event.preventDefault();
+        setShowShortcutsModal(false);
+        return;
+      }
+      if (!isTyping && selectedIds.length > 0) {
+        event.preventDefault();
+        clearSelection();
+        return;
+      }
+    }
 
+    if (isTyping) return;
+
+    const hasMod = event.ctrlKey || event.metaKey;
+    const lowerKey = event.key.toLowerCase();
+
+    // Tahan Space untuk pan (Hand) sementara.
+    if ((event.code === "Space" || event.key === " ") && !hasMod && !event.altKey) {
+      event.preventDefault();
+      if (!event.repeat && spacePanPrevToolRef.current === null && activeTool !== "hand") {
+        spacePanPrevToolRef.current = activeTool;
+        setActiveTool("hand");
+      }
+      return;
+    }
+
+    // Undo / Redo / Duplicate / Reset Zoom / Zoom In-Out dengan modifier.
+    if (hasMod && !event.altKey) {
+      if (lowerKey === "z") {
+        event.preventDefault();
         if (event.shiftKey) {
           redo();
         } else {
           undo();
         }
+        return;
       }
-
-      if (event.key.toLowerCase() === "y") {
+      if (lowerKey === "y") {
         event.preventDefault();
         redo();
+        return;
+      }
+      if (lowerKey === "d") {
+        event.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if (event.key === "0") {
+        event.preventDefault();
+        handleZoomFit();
+        return;
+      }
+      if (event.key === "=" || event.key === "+") {
+        event.preventDefault();
+        handleZoomStep(0.25);
+        return;
+      }
+      if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        handleZoomStep(-0.25);
+        return;
+      }
+      return;
+    }
+
+    if (event.altKey) return;
+
+    // Bantuan daftar shortcut (?).
+    if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
+      event.preventDefault();
+      setShowShortcutsModal((prev) => !prev);
+      return;
+    }
+
+    // Zoom cepat (+ / -).
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      handleZoomStep(0.25);
+      return;
+    }
+    if (event.key === "-") {
+      event.preventDefault();
+      handleZoomStep(-0.25);
+      return;
+    }
+
+    // Hapus objek terpilih.
+    if ((event.key === "Delete" || event.key === "Backspace") && selectedObjects.length > 0) {
+      event.preventDefault();
+      deleteSelected();
+      return;
+    }
+
+    // Nudge objek terpilih (1mm, atau 5mm dengan Shift).
+    if (selectedObjects.length > 0) {
+      const step = event.shiftKey ? 5 : 1;
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        nudgeSelected(0, -step);
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        nudgeSelected(0, step);
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        nudgeSelected(-step, 0);
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        nudgeSelected(step, 0);
+        return;
       }
     }
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [history, historyIndex, polygonPoints, arcStart, arcEnd]);
+    // Semua 13 tool (tanpa modifier).
+    if (!event.shiftKey) {
+      const toolShortcutMap: Record<string, Tool> = {
+        v: "select",
+        h: "hand",
+        d: "point",
+        l: "line",
+        r: "rectangle",
+        o: "circle",
+        a: "arc",
+        p: "polygon",
+        b: "brush",
+        t: "text",
+        g: "fill",
+        i: "eyedropper",
+        e: "eraser",
+      };
+      const nextTool = toolShortcutMap[lowerKey];
+      if (nextTool) {
+        event.preventDefault();
+        spacePanPrevToolRef.current = null;
+        setActiveTool(nextTool);
+      }
+    }
+  };
+
+  keyUpHandlerRef.current = (event: KeyboardEvent) => {
+    if ((event.code === "Space" || event.key === " ") && spacePanPrevToolRef.current !== null) {
+      setActiveTool(spacePanPrevToolRef.current);
+      spacePanPrevToolRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => keyDownHandlerRef.current(event);
+    const onKeyUp = (event: KeyboardEvent) => keyUpHandlerRef.current(event);
+    const onBlur = () => {
+      if (spacePanPrevToolRef.current !== null) {
+        setActiveTool(spacePanPrevToolRef.current);
+        spacePanPrevToolRef.current = null;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   // --- Navigasi canvas: ukur viewport (ResizeObserver + fallback). ---
   useLayoutEffect(() => {
@@ -5650,6 +5804,20 @@ export default function Workspace({ document, onBack }: Props) {
     clearSelection();
   }
 
+  function nudgeSelected(dx: number, dy: number) {
+    if (selectedObjects.length === 0) return;
+    const locked = selectedObjects.some((object) => {
+      const layer = layers.find((item) => item.id === object.layerId);
+      return !layer || layer.locked;
+    });
+    if (locked) return;
+    const selectedSet = new Set(selectedIds);
+    const nextObjects = objects.map((object) =>
+      selectedSet.has(object.id) ? translateObject(object, dx, dy) : object,
+    );
+    commitObjects(nextObjects, "Geser objek");
+  }
+
   async function handleWorkspaceBack() {
     try {
       saveStatusRef.current = "saving";
@@ -7056,6 +7224,15 @@ export default function Workspace({ document, onBack }: Props) {
               onClick={() => setAndSaveCanvasBackdrop(canvasBackdrop === "dark" ? "light" : "dark")}
             >
               {canvasBackdrop === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
+            <button
+              type="button"
+              title={pick("Pintasan Keyboard (?)", "Keyboard Shortcuts (?)")}
+              aria-label={pick("Pintasan Keyboard", "Keyboard Shortcuts")}
+              onClick={() => setShowShortcutsModal((prev) => !prev)}
+              style={{ fontWeight: 700, fontSize: 12 }}
+            >
+              ?
             </button>
             <span className="ws-zoom-sep" aria-hidden="true" />
             <button
@@ -11202,6 +11379,98 @@ export default function Workspace({ document, onBack }: Props) {
               >
                 {pick("Tutup", "Close")}
               </button>
+            </div>
+          </div>
+        </div>,
+        window.document.body,
+      )}
+
+      {showShortcutsModal && createPortal(
+        <div
+          className="ws-longpress-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={pick("Pintasan Keyboard", "Keyboard Shortcuts")}
+          onClick={() => setShowShortcutsModal(false)}
+        >
+          <div
+            className="ws-longpress-card"
+            style={{ maxWidth: 520, width: "min(92vw, 520px)", maxHeight: "84vh", overflowY: "auto" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ws-longpress-header" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <strong style={{ fontSize: 15 }}>{pick("Pintasan Keyboard (PC)", "Keyboard Shortcuts (PC)")}</strong>
+              <button
+                type="button"
+                className="ws-brush-pill"
+                style={{ padding: "4px 10px" }}
+                onClick={() => setShowShortcutsModal(false)}
+                aria-label={pick("Tutup", "Close")}
+              >
+                ×
+              </button>
+            </div>
+            <div style={{ display: "grid", gap: 14, fontSize: 12 }}>
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: 6, opacity: 0.75 }}>{pick("Alat Gambar (Tools)", "Drawing Tools")}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px" }}>
+                  {[
+                    ["V", "Select"],
+                    ["H / Space", pick("Hand / Pan sementara", "Hand / Hold Space to pan")],
+                    ["D", "Point"],
+                    ["L", "Line"],
+                    ["R", "Rectangle"],
+                    ["O", "Circle"],
+                    ["A", "Arc"],
+                    ["P", "Polygon"],
+                    ["B", "Brush"],
+                    ["T", "Text"],
+                    ["G", "Fill"],
+                    ["I", "Eyedropper"],
+                    ["E", "Eraser"],
+                  ].map(([k, desc]) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(148,163,184,0.14)" }}>
+                      <span style={{ opacity: 0.85 }}>{desc}</span>
+                      <kbd style={{ fontFamily: "monospace", fontWeight: 700, padding: "1px 6px", borderRadius: 5, background: "rgba(148,163,184,0.18)" }}>{k}</kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: 6, opacity: 0.75 }}>{pick("Edit & Kanvas", "Edit & Canvas")}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px" }}>
+                  {[
+                    ["Ctrl/Cmd + Z", "Undo"],
+                    ["Ctrl/Cmd + Shift + Z / Y", "Redo"],
+                    ["Ctrl/Cmd + D", pick("Duplikat objek", "Duplicate")],
+                    ["Del / Backspace", pick("Hapus objek", "Delete")],
+                    ["← ↑ → ↓", pick("Geser 1 mm", "Nudge 1 mm")],
+                    ["Shift + ← ↑ → ↓", pick("Geser 5 mm", "Nudge 5 mm")],
+                    ["Esc", pick("Batal / Lepas seleksi", "Cancel / Deselect")],
+                  ].map(([k, desc]) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(148,163,184,0.14)" }}>
+                      <span style={{ opacity: 0.85 }}>{desc}</span>
+                      <kbd style={{ fontFamily: "monospace", fontWeight: 700, padding: "1px 6px", borderRadius: 5, background: "rgba(148,163,184,0.18)", whiteSpace: "nowrap" }}>{k}</kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, marginBottom: 6, opacity: 0.75 }}>{pick("Zoom & Bantuan", "Zoom & Help")}</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 14px" }}>
+                  {[
+                    ["+ / Ctrl + =", "Zoom In"],
+                    ["- / Ctrl + -", "Zoom Out"],
+                    ["Ctrl/Cmd + 0", pick("Reset Zoom (Fit)", "Reset Zoom (Fit)")],
+                    ["?", pick("Buka/tutup bantuan ini", "Toggle this modal")],
+                  ].map(([k, desc]) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "4px 0", borderBottom: "1px solid rgba(148,163,184,0.14)" }}>
+                      <span style={{ opacity: 0.85 }}>{desc}</span>
+                      <kbd style={{ fontFamily: "monospace", fontWeight: 700, padding: "1px 6px", borderRadius: 5, background: "rgba(148,163,184,0.18)", whiteSpace: "nowrap" }}>{k}</kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>,
