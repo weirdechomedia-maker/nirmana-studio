@@ -1198,7 +1198,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.62{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1403,7 +1403,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.62{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
         </aside>
 
@@ -1507,7 +1507,7 @@ function App() {
               <strong>{pick("Butuh bantuan?", "Need help?")}</strong>
               <p>{pick("Panduan cepat gestur, Auto Grid, Mirror & Export.", "Quick guide for gestures, Auto Grid, Mirror & Export.")}</p>
             </div>
-            <div className="version">NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
+            <div className="version">NIRMANA STUDIO · v46.62{wasmReady || isWasmEngineActive() ? " · WASM" : ""}</div>
           </div>
       </aside>
 
@@ -1582,12 +1582,16 @@ function App() {
                   <rect width="360" height="240" fill="#181a1f" />
                   <rect width="360" height="240" fill="url(#hero-micro-grid)" />
                   {/* Concentric Bauhaus / Nirmana Radial Composition */}
-                  <circle cx="132" cy="120" r="88" fill="url(#hero-grad-cobalt)" opacity="0.92" />
-                  <path d="M 132 32 A 88 88 0 0 1 220 120 L 132 120 Z" fill="url(#hero-grad-amber)" />
-                  <path d="M 132 120 L 220 120 A 88 88 0 0 1 132 208 Z" fill="url(#hero-grad-coral)" />
+                  <g className="hero-ring-outer">
+                    <circle cx="132" cy="120" r="88" fill="url(#hero-grad-cobalt)" opacity="0.92" />
+                    <path d="M 132 32 A 88 88 0 0 1 220 120 L 132 120 Z" fill="url(#hero-grad-amber)" />
+                    <path d="M 132 120 L 220 120 A 88 88 0 0 1 132 208 Z" fill="url(#hero-grad-coral)" />
+                  </g>
                   <circle cx="132" cy="120" r="56" fill="#181a1f" />
-                  <circle cx="132" cy="120" r="42" fill="url(#hero-grad-emerald)" />
-                  <path d="M 132 78 A 42 42 0 0 0 90 120 L 132 120 Z" fill="#f4f5f7" />
+                  <g className="hero-ring-inner">
+                    <circle cx="132" cy="120" r="42" fill="url(#hero-grad-emerald)" />
+                    <path d="M 132 78 A 42 42 0 0 0 90 120 L 132 120 Z" fill="#f4f5f7" />
+                  </g>
                   <circle cx="132" cy="120" r="16" fill="#181a1f" />
                   {/* Overlapping Geometric Grid & Op-Art Accents */}
                   <rect x="216" y="34" width="108" height="108" fill="url(#hero-grad-coral)" opacity="0.92" />
@@ -1596,10 +1600,10 @@ function App() {
                   <polygon points="216,208 270,142 324,208" fill="url(#hero-grad-emerald)" />
                   <circle cx="270" cy="88" r="7" fill="#ffffff" />
                   <path d="M 216 88 L 324 88 M 270 34 L 270 142" stroke="#181a1f" strokeWidth="2" />
-                  <line x1="32" y1="208" x2="328" y2="32" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" strokeDasharray="4 4" />
+                  <line className="hero-guide-line" x1="32" y1="208" x2="328" y2="32" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" strokeDasharray="4 4" />
                   {/* Illusion 4-point star accents */}
-                  <path d="M 60 44 Q 63 51 70 54 Q 63 57 60 64 Q 57 57 50 54 Q 57 51 60 44 Z" fill="#fbbf24" />
-                  <path d="M 304 170 Q 307 177 314 180 Q 307 183 304 190 Q 301 183 294 180 Q 301 177 304 170 Z" fill="#ffffff" />
+                  <path className="hero-sparkle" d="M 60 44 Q 63 51 70 54 Q 63 57 60 64 Q 57 57 50 54 Q 57 51 60 44 Z" fill="#fbbf24" />
+                  <path className="hero-sparkle" d="M 304 170 Q 307 177 314 180 Q 307 183 304 190 Q 301 183 294 180 Q 301 177 304 170 Z" fill="#ffffff" />
                 </svg>
               </div>
               <div className="pro-showcase-bar">
@@ -1778,7 +1782,7 @@ function App() {
               <a href="/terms">{pick("Ketentuan Layanan", "Terms of Service")}</a>
             </nav>
             <div className="pro-mobile-version">
-              NIRMANA STUDIO · v46.61{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
+              NIRMANA STUDIO · v46.62{wasmReady || isWasmEngineActive() ? " · WASM" : ""}
             </div>
           </footer>
         </div>

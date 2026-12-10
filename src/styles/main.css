@@ -906,6 +906,78 @@ footer { display: flex; justify-content: space-between; color: #696a62; font-siz
   height: auto;
 }
 
+.hero-ring-outer {
+  transform-origin: 132px 120px;
+  animation: hero-spin-cw 38s linear infinite;
+}
+
+.hero-ring-inner {
+  transform-origin: 132px 120px;
+  animation: hero-spin-ccw 24s linear infinite;
+}
+
+.hero-guide-line {
+  animation: hero-guide-flow 3.6s linear infinite;
+}
+
+.hero-sparkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hero-sparkle-twinkle 3.2s ease-in-out infinite;
+}
+
+.hero-sparkle + .hero-sparkle {
+  animation-delay: -1.6s;
+}
+
+@keyframes hero-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hero-spin-ccw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes hero-guide-flow {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+
+@keyframes hero-sparkle-twinkle {
+  0%,
+  100% {
+    transform: scale(0.88) rotate(-8deg);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scale(1.14) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-ring-outer,
+  .hero-ring-inner,
+  .hero-guide-line,
+  .hero-sparkle {
+    animation: none;
+  }
+}
+
 .studio-art-tag {
   position: absolute;
   left: 12px;
