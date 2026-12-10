@@ -161,7 +161,13 @@ import {
   safeRunRegionFill,
   shouldWarnBeforeUnload,
 } from "../lib/recoveryGuardrails";
-import { exportDocumentAsFramedPng, exportDocumentAsPdf, exportDocumentAsPng, exportDocumentAsSvg } from "../lib/exportArtwork";
+import {
+  exportDocumentAsFramedPng,
+  exportDocumentAsPdf,
+  exportDocumentAsPng,
+  exportDocumentAsSvg,
+  type FramedPngStyle,
+} from "../lib/exportArtwork";
 import {
   expandObjectWithMirror,
   generatePatternRepeat,
@@ -6245,11 +6251,11 @@ export default function Workspace({ document, onBack }: Props) {
     }
   }
 
-  async function handleExportFramedPng() {
+  async function handleExportFramedPng(frameStyle: FramedPngStyle = "gallery") {
     if (exportingPng) return;
     setExportingPng(true);
     try {
-      await exportDocumentAsFramedPng(currentDocument, 300);
+      await exportDocumentAsFramedPng(currentDocument, 300, frameStyle);
     } catch (error) {
       console.error("Export PNG Bingkai gagal:", error);
       alert("Gagal mengekspor PNG Bingkai.");
@@ -6797,11 +6803,47 @@ export default function Workspace({ document, onBack }: Props) {
                   disabled={exportingPng}
                   onClick={() => {
                     setDownloadMenuOpen(false);
-                    void handleExportFramedPng();
+                    void handleExportFramedPng("gallery");
                   }}
                 >
                   <ImageDown size={15} />
-                  <span>{pick("Simpan Poster / Bingkai Pameran", "Save Poster / Exhibition Frame")}</span>
+                  <span>{pick("Bingkai Paspartu Pameran (300 DPI)", "Exhibition Passe-Partout Frame (300 DPI)")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportFramedPng("spiral");
+                  }}
+                >
+                  <ImageDown size={15} />
+                  <span>{pick("Buku Gambar Spiral (300 DPI)", "Spiral Sketchbook (300 DPI)")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportFramedPng("taped");
+                  }}
+                >
+                  <ImageDown size={15} />
+                  <span>{pick("Kertas + Masking Tape (300 DPI)", "Paper + Masking Tape (300 DPI)")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={exportingPng}
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void handleExportFramedPng("drafting");
+                  }}
+                >
+                  <ImageDown size={15} />
+                  <span>{pick("Kertas Etiket Tugas (300 DPI)", "Drafting Title-Block Sheet (300 DPI)")}</span>
                 </button>
                 <button
                   type="button"

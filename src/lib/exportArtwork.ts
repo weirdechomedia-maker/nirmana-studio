@@ -560,12 +560,195 @@ export async function exportDocumentAsPdf(
   }
 }
 
+export type FramedPngStyle = "gallery" | "spiral" | "taped" | "drafting";
+
+function createPaperTexturePattern(
+  ctx: CanvasRenderingContext2D,
+  warm = false,
+): CanvasPattern | null {
+  const tile = document.createElement("canvas");
+  tile.width = 256;
+  tile.height = 256;
+  const tctx = tile.getContext("2d");
+  if (!tctx) return null;
+
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const size = 0.8 + rand() * 1.4;
+    const dark = rand() > 0.45;
+    tctx.fillStyle = dark
+      ? warm
+        ? "rgba(115, 95, 70, 0.035)"
+        : "rgba(100, 105, 115, 0.032)"
+      : "rgba(255, 255, 255, 0.05)";
+    tctx.fillRect(x, y, size, size);
+  }
+
+  for (let i = 0; i < 45; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const len = 8 + rand() * 22;
+    const angle = rand() * Math.PI;
+    tctx.strokeStyle = warm
+      ? "rgba(120, 98, 72, 0.028)"
+      : "rgba(95, 100, 110, 0.025)";
+    tctx.lineWidth = 0.7;
+    tctx.beginPath();
+    tctx.moveTo(x, y);
+    tctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+    tctx.stroke();
+  }
+
+  return ctx.createPattern(tile, "repeat");
+}
+
+function drawTexturedPaper(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fillColor: string,
+  warm = false,
+): void {
+  ctx.fillStyle = fillColor;
+  ctx.fillRect(x, y, w, h);
+  const pattern = createPaperTexturePattern(ctx, warm);
+  if (pattern) {
+    ctx.save();
+    ctx.fillStyle = pattern;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+}
+
+function drawStudioDeskBackground(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+): void {
+  const grad = ctx.createRadialGradient(
+    w * 0.5,
+    h * 0.42,
+    Math.min(w, h) * 0.1,
+    w * 0.5,
+    h * 0.5,
+    Math.max(w, h) * 0.78,
+  );
+  grad.addColorStop(0, "#3a3f47");
+  grad.addColorStop(1, "#23262c");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function drawMaskingTapeStrip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  length: number,
+  width: number,
+  angleRad: number,
+  seedOffset: number,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+
+  const halfL = length / 2;
+  const halfW = width / 2;
+  const teeth = 7;
+  const toothDepth = Math.max(3, width * 0.09);
+
+  const buildTornPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-halfL, -halfW);
+    ctx.lineTo(halfL, -halfW);
+
+    for (let i = 0; i <= teeth; i++) {
+      const y = -halfW + (width * i) / teeth;
+      const jag =
+        Math.sin((i + seedOffset) * 2.7) * toothDepth * 0.55 +
+        (i % 2 === 0 ? toothDepth * 0.45 : -toothDepth * 0.35);
+      ctx.lineTo(halfL + jag, y);
+    }
+
+    ctx.lineTo(-halfL, halfW);
+
+    for (let i = teeth; i >= 0; i--) {
+      const y = -halfW + (width * i) / teeth;
+      const jag =
+        Math.cos((i + seedOffset) * 3.1) * toothDepth * 0.55 +
+        (i % 2 === 0 ? -toothDepth * 0.45 : toothDepth * 0.35);
+      ctx.lineTo(-halfL + jag, y);
+    }
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.shadowColor = "rgba(55, 40, 20, 0.22)";
+  ctx.shadowBlur = Math.max(4, width * 0.14);
+  ctx.shadowOffsetX = Math.max(1, width * 0.04);
+  ctx.shadowOffsetY = Math.max(2, width * 0.06);
+  buildTornPath();
+  ctx.fillStyle = "rgba(241, 229, 196, 0.78)";
+  ctx.fill();
+  ctx.restore();
+
+  buildTornPath();
+  ctx.strokeStyle = "rgba(210, 192, 152, 0.55)";
+  ctx.lineWidth = Math.max(1, width * 0.025);
+  ctx.stroke();
+
+  ctx.save();
+  buildTornPath();
+  ctx.clip();
+  const tapeGrad = ctx.createLinearGradient(0, -halfW, 0, halfW);
+  tapeGrad.addColorStop(0, "rgba(255, 252, 240, 0.22)");
+  tapeGrad.addColorStop(0.5, "rgba(241, 229, 196, 0.05)");
+  tapeGrad.addColorStop(1, "rgba(196, 176, 132, 0.16)");
+  ctx.fillStyle = tapeGrad;
+  ctx.fillRect(-halfL - toothDepth, -halfW, length + toothDepth * 2, width);
+  ctx.restore();
+
+  ctx.restore();
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 /**
- * Mengekspor karya ke PNG dengan bingkai paspartu pameran + judul karya & kredit Nirmana Studio.
+ * Mengekspor karya ke PNG berbingkai dengan 4 pilihan gaya studio/pameran pada DPI tertentu.
  */
 export async function exportDocumentAsFramedPng(
   doc: NirmanaDocument,
   dpi = 300,
+  frameStyle: FramedPngStyle = "gallery",
 ): Promise<void> {
   const svgString = buildCleanSvgString(doc);
   const { width, height } = doc.settings;
@@ -581,12 +764,6 @@ export async function exportDocumentAsFramedPng(
     artH = Math.max(1, Math.round(artH * scale));
   }
 
-  const padSide = Math.round(Math.min(artW, artH) * 0.085);
-  const padTop = padSide;
-  const padBottom = Math.round(padSide * 1.45);
-  const totalW = artW + padSide * 2;
-  const totalH = artH + padTop + padBottom;
-
   const svgBlob = new Blob([svgString], {
     type: "image/svg+xml;charset=utf-8",
   });
@@ -601,50 +778,439 @@ export async function exportDocumentAsFramedPng(
     });
 
     const canvas = document.createElement("canvas");
-    canvas.width = totalW;
-    canvas.height = totalH;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+    const minArt = Math.min(artW, artH);
 
-    ctx.fillStyle = "#f2f2ef";
-    ctx.fillRect(0, 0, totalW, totalH);
+    if (frameStyle === "gallery") {
+      const padSide = Math.round(minArt * 0.085);
+      const padTop = padSide;
+      const padBottom = Math.round(padSide * 1.45);
+      const totalW = artW + padSide * 2;
+      const totalH = artH + padTop + padBottom;
 
-    ctx.strokeStyle = "#d4d4ce";
-    ctx.lineWidth = Math.max(2, Math.round(totalW * 0.002));
-    ctx.strokeRect(
-      Math.round(padSide * 0.32),
-      Math.round(padSide * 0.32),
-      totalW - Math.round(padSide * 0.64),
-      totalH - Math.round(padSide * 0.64),
-    );
+      canvas.width = totalW;
+      canvas.height = totalH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
 
-    ctx.save();
-    ctx.shadowColor = "rgba(17, 24, 39, 0.16)";
-    ctx.shadowBlur = Math.round(padSide * 0.35);
-    ctx.shadowOffsetY = Math.round(padSide * 0.12);
-    ctx.fillStyle = doc.settings.background || "#ffffff";
-    ctx.fillRect(padSide, padTop, artW, artH);
-    ctx.restore();
+      ctx.fillStyle = "#f2f2ef";
+      ctx.fillRect(0, 0, totalW, totalH);
 
-    ctx.drawImage(img, padSide, padTop, artW, artH);
+      ctx.strokeStyle = "#d4d4ce";
+      ctx.lineWidth = Math.max(2, Math.round(totalW * 0.002));
+      ctx.strokeRect(
+        Math.round(padSide * 0.32),
+        Math.round(padSide * 0.32),
+        totalW - Math.round(padSide * 0.64),
+        totalH - Math.round(padSide * 0.64),
+      );
 
-    const titleSize = Math.max(18, Math.round(totalW * 0.018));
-    const metaSize = Math.max(13, Math.round(totalW * 0.011));
-    const footerY = padTop + artH + Math.round(padBottom * 0.56);
+      ctx.save();
+      ctx.shadowColor = "rgba(17, 24, 39, 0.16)";
+      ctx.shadowBlur = Math.round(padSide * 0.35);
+      ctx.shadowOffsetY = Math.round(padSide * 0.12);
+      ctx.fillStyle = doc.settings.background || "#ffffff";
+      ctx.fillRect(padSide, padTop, artW, artH);
+      ctx.restore();
 
-    ctx.fillStyle = "#18181b";
-    ctx.font = `600 ${titleSize}px 'DM Sans', system-ui, sans-serif`;
-    ctx.textAlign = "left";
-    ctx.fillText(doc.settings.name || "Untitled Nirmana", padSide, footerY);
+      ctx.drawImage(img, padSide, padTop, artW, artH);
 
-    ctx.fillStyle = "#52525b";
-    ctx.font = `500 ${metaSize}px ui-monospace, Menlo, monospace`;
-    ctx.textAlign = "right";
-    ctx.fillText(
-      `NIRMANA STUDIO · BY AISPORA  (${width}×${height} MM)`,
-      totalW - padSide,
-      footerY,
-    );
+      const titleSize = Math.max(18, Math.round(totalW * 0.018));
+      const metaSize = Math.max(13, Math.round(totalW * 0.011));
+      const footerY = padTop + artH + Math.round(padBottom * 0.56);
+
+      ctx.fillStyle = "#18181b";
+      ctx.font = `600 ${titleSize}px 'DM Sans', system-ui, sans-serif`;
+      ctx.textAlign = "left";
+      ctx.fillText(doc.settings.name || "Untitled Nirmana", padSide, footerY);
+
+      ctx.fillStyle = "#52525b";
+      ctx.font = `500 ${metaSize}px ui-monospace, Menlo, monospace`;
+      ctx.textAlign = "right";
+      ctx.fillText(
+        `NIRMANA STUDIO · BY AISPORA  (${width}×${height} MM)`,
+        totalW - padSide,
+        footerY,
+      );
+    } else if (frameStyle === "spiral") {
+      const deskPadX = Math.round(minArt * 0.07);
+      const deskPadTop = Math.round(minArt * 0.085);
+      const deskPadBottom = Math.round(minArt * 0.07);
+      const paperPadX = Math.round(minArt * 0.065);
+      const paperPadTop = Math.round(minArt * 0.115);
+      const paperPadBottom = Math.round(minArt * 0.065);
+
+      const paperW = artW + paperPadX * 2;
+      const paperH = artH + paperPadTop + paperPadBottom;
+      const kraftOffset = Math.max(6, Math.round(minArt * 0.012));
+      const totalW = paperW + deskPadX * 2;
+      const totalH = paperH + deskPadTop + deskPadBottom;
+
+      canvas.width = totalW;
+      canvas.height = totalH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+
+      drawStudioDeskBackground(ctx, totalW, totalH);
+
+      const paperX = deskPadX;
+      const paperY = deskPadTop;
+
+      // Alas karton kraft tipis di belakang
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = Math.round(minArt * 0.045);
+      ctx.shadowOffsetX = Math.round(minArt * 0.008);
+      ctx.shadowOffsetY = Math.round(minArt * 0.018);
+      ctx.fillStyle = "#b8996e";
+      ctx.fillRect(
+        paperX + kraftOffset,
+        paperY + kraftOffset * 0.6,
+        paperW + kraftOffset * 0.4,
+        paperH + kraftOffset * 0.7,
+      );
+      ctx.restore();
+      ctx.strokeStyle = "#967850";
+      ctx.lineWidth = Math.max(1, Math.round(minArt * 0.0015));
+      ctx.strokeRect(
+        paperX + kraftOffset,
+        paperY + kraftOffset * 0.6,
+        paperW + kraftOffset * 0.4,
+        paperH + kraftOffset * 0.7,
+      );
+
+      // Kertas gambar putih bertekstur halus (#fcfcfa)
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.25)";
+      ctx.shadowBlur = Math.round(minArt * 0.022);
+      ctx.shadowOffsetY = Math.round(minArt * 0.007);
+      drawTexturedPaper(ctx, paperX, paperY, paperW, paperH, "#fcfcfa", false);
+      ctx.restore();
+
+      const artX = paperX + paperPadX;
+      const artY = paperY + paperPadTop;
+
+      // Karya
+      ctx.fillStyle = doc.settings.background || "#ffffff";
+      ctx.fillRect(artX, artY, artW, artH);
+      ctx.drawImage(img, artX, artY, artW, artH);
+
+      // Garis margin tipis pensil di sekeliling karya
+      const pencilPad = Math.max(4, Math.round(minArt * 0.012));
+      ctx.save();
+      ctx.strokeStyle = "rgba(71, 85, 105, 0.42)";
+      ctx.lineWidth = Math.max(1.2, Math.round(minArt * 0.0014));
+      ctx.strokeRect(
+        artX - pencilPad,
+        artY - pencilPad,
+        artW + pencilPad * 2,
+        artH + pencilPad * 2,
+      );
+      ctx.restore();
+
+      // Deretan lubang punch + ring spiral kawat hitam ganda (twin-loop wire) di tepi atas
+      const holeY = paperY + Math.round(paperPadTop * 0.34);
+      const holeW = Math.max(8, Math.round(minArt * 0.018));
+      const holeH = Math.max(7, Math.round(minArt * 0.015));
+      const holeRadius = Math.max(2, Math.round(holeH * 0.28));
+      const marginHoleX = paperX + Math.round(paperPadX * 0.75);
+      const spanW = paperW - Math.round(paperPadX * 1.5);
+      const loopCount = Math.max(10, Math.min(26, Math.round(paperW / (minArt * 0.075))));
+      const wireTopY = paperY - Math.round(deskPadTop * 0.42);
+      const wireThickness = Math.max(2.5, Math.round(minArt * 0.0045));
+      const wireGap = Math.max(4, Math.round(holeW * 0.42));
+
+      for (let i = 0; i < loopCount; i++) {
+        const cx =
+          loopCount === 1
+            ? paperX + paperW / 2
+            : marginHoleX + (spanW * i) / (loopCount - 1);
+        const hx = cx - holeW / 2;
+        const hy = holeY - holeH / 2;
+
+        // Lubang punch
+        ctx.save();
+        drawRoundedRectPath(ctx, hx, hy, holeW, holeH, holeRadius);
+        ctx.fillStyle = "#262930";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.lineWidth = Math.max(1, wireThickness * 0.25);
+        ctx.stroke();
+        ctx.restore();
+
+        // Twin-loop wire (2 kawat paralel per lubang)
+        for (const offset of [-wireGap / 2, wireGap / 2]) {
+          const wx = cx + offset;
+          const topX = wx - wireThickness * 0.35;
+
+          // Bayangan jatuh kawat pada kertas
+          ctx.save();
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.28)";
+          ctx.lineWidth = wireThickness;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(topX + wireThickness * 0.9, wireTopY + wireThickness * 0.8);
+          ctx.bezierCurveTo(
+            topX + wireThickness * 1.5,
+            paperY - wireThickness,
+            wx + wireThickness * 1.1,
+            holeY - holeH * 0.4,
+            wx + wireThickness * 0.7,
+            holeY + holeH * 0.15,
+          );
+          ctx.stroke();
+          ctx.restore();
+
+          // Badan kawat hitam metalik
+          const wireGrad = ctx.createLinearGradient(
+            wx - wireThickness,
+            wireTopY,
+            wx + wireThickness,
+            holeY,
+          );
+          wireGrad.addColorStop(0, "#111317");
+          wireGrad.addColorStop(0.45, "#4b5260");
+          wireGrad.addColorStop(1, "#16191e");
+
+          ctx.save();
+          ctx.strokeStyle = wireGrad;
+          ctx.lineWidth = wireThickness;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(topX, wireTopY);
+          ctx.bezierCurveTo(
+            topX + wireThickness * 0.6,
+            paperY - wireThickness * 1.2,
+            wx + wireThickness * 0.3,
+            holeY - holeH * 0.4,
+            wx,
+            holeY + holeH * 0.1,
+          );
+          ctx.stroke();
+
+          // Highlight metalik tipis
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+          ctx.lineWidth = Math.max(1, wireThickness * 0.24);
+          ctx.beginPath();
+          ctx.moveTo(topX - wireThickness * 0.18, wireTopY + wireThickness * 0.2);
+          ctx.bezierCurveTo(
+            topX + wireThickness * 0.3,
+            paperY - wireThickness * 1.2,
+            wx + wireThickness * 0.05,
+            holeY - holeH * 0.45,
+            wx - wireThickness * 0.15,
+            holeY - holeH * 0.05,
+          );
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    } else if (frameStyle === "taped") {
+      const boardPad = Math.round(minArt * 0.08);
+      const paperPad = Math.round(minArt * 0.065);
+      const paperW = artW + paperPad * 2;
+      const paperH = artH + paperPad * 2;
+      const totalW = paperW + boardPad * 2;
+      const totalH = paperH + boardPad * 2;
+
+      canvas.width = totalW;
+      canvas.height = totalH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+
+      // Papan gambar kraft/kayu hangat (#c9b18f)
+      const boardGrad = ctx.createRadialGradient(
+        totalW * 0.5,
+        totalH * 0.45,
+        minArt * 0.15,
+        totalW * 0.5,
+        totalH * 0.5,
+        Math.max(totalW, totalH) * 0.8,
+      );
+      boardGrad.addColorStop(0, "#d2bc9c");
+      boardGrad.addColorStop(1, "#b89d79");
+      ctx.fillStyle = boardGrad;
+      ctx.fillRect(0, 0, totalW, totalH);
+
+      const boardPattern = createPaperTexturePattern(ctx, true);
+      if (boardPattern) {
+        ctx.save();
+        ctx.fillStyle = boardPattern;
+        ctx.fillRect(0, 0, totalW, totalH);
+        ctx.restore();
+      }
+
+      const paperX = boardPad;
+      const paperY = boardPad;
+
+      // Kertas gambar putih (#fcfcfa) dengan bayangan jatuh ke papan
+      ctx.save();
+      ctx.shadowColor = "rgba(65, 48, 25, 0.28)";
+      ctx.shadowBlur = Math.round(minArt * 0.032);
+      ctx.shadowOffsetX = Math.round(minArt * 0.005);
+      ctx.shadowOffsetY = Math.round(minArt * 0.012);
+      drawTexturedPaper(ctx, paperX, paperY, paperW, paperH, "#fcfcfa", false);
+      ctx.restore();
+
+      const artX = paperX + paperPad;
+      const artY = paperY + paperPad;
+      ctx.fillStyle = doc.settings.background || "#ffffff";
+      ctx.fillRect(artX, artY, artW, artH);
+      ctx.drawImage(img, artX, artY, artW, artH);
+
+      // Masking tape krem semi-transparan bertepi bergerigi di keempat sudut
+      const tapeLen = Math.max(48, Math.round(minArt * 0.16));
+      const tapeWidth = Math.max(18, Math.round(minArt * 0.042));
+
+      drawMaskingTapeStrip(
+        ctx,
+        paperX + paperPad * 0.15,
+        paperY + paperPad * 0.15,
+        tapeLen,
+        tapeWidth,
+        -Math.PI / 4 + 0.05,
+        1,
+      );
+      drawMaskingTapeStrip(
+        ctx,
+        paperX + paperW - paperPad * 0.15,
+        paperY + paperPad * 0.15,
+        tapeLen,
+        tapeWidth,
+        Math.PI / 4 - 0.04,
+        2,
+      );
+      drawMaskingTapeStrip(
+        ctx,
+        paperX + paperPad * 0.15,
+        paperY + paperH - paperPad * 0.15,
+        tapeLen,
+        tapeWidth,
+        Math.PI / 4 + 0.03,
+        3,
+      );
+      drawMaskingTapeStrip(
+        ctx,
+        paperX + paperW - paperPad * 0.15,
+        paperY + paperH - paperPad * 0.15,
+        tapeLen,
+        tapeWidth,
+        -Math.PI / 4 - 0.05,
+        4,
+      );
+    } else {
+      // "drafting": Kertas Etiket Tugas
+      const deskPad = Math.round(minArt * 0.065);
+      const sheetPadSide = Math.round(minArt * 0.075);
+      const sheetPadTop = Math.round(minArt * 0.075);
+      const etiketH = Math.max(68, Math.round(minArt * 0.11));
+      const sheetPadBottom = Math.round(minArt * 0.065) + etiketH;
+
+      const sheetW = artW + sheetPadSide * 2;
+      const sheetH = artH + sheetPadTop + sheetPadBottom;
+      const totalW = sheetW + deskPad * 2;
+      const totalH = sheetH + deskPad * 2;
+
+      canvas.width = totalW;
+      canvas.height = totalH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("Canvas 2D tidak tersedia.");
+
+      drawStudioDeskBackground(ctx, totalW, totalH);
+
+      const sheetX = deskPad;
+      const sheetY = deskPad;
+
+      // Lembar kertas gambar putih bertekstur di atas meja studio
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
+      ctx.shadowBlur = Math.round(minArt * 0.04);
+      ctx.shadowOffsetY = Math.round(minArt * 0.015);
+      drawTexturedPaper(ctx, sheetX, sheetY, sheetW, sheetH, "#fcfcfa", false);
+      ctx.restore();
+
+      const artX = sheetX + sheetPadSide;
+      const artY = sheetY + sheetPadTop;
+
+      // Karya
+      ctx.fillStyle = doc.settings.background || "#ffffff";
+      ctx.fillRect(artX, artY, artW, artH);
+      ctx.drawImage(img, artX, artY, artW, artH);
+
+      // Garis tepi drawing pen tipis (#334155)
+      const borderInset = Math.round(sheetPadSide * 0.42);
+      const bx = sheetX + borderInset;
+      const by = sheetY + borderInset;
+      const bw = sheetW - borderInset * 2;
+      const bh = sheetH - borderInset * 2;
+
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = Math.max(1.5, Math.round(minArt * 0.0018));
+      ctx.strokeRect(bx, by, bw, bh);
+
+      // Kotak etiket kecil rapi di pojok kanan bawah
+      const boxW = Math.min(Math.round(bw * 0.46), Math.max(260, Math.round(minArt * 0.42)));
+      const boxH = Math.round(etiketH * 0.88);
+      const boxX = bx + bw - boxW;
+      const boxY = by + bh - boxH;
+      const row1H = Math.round(boxH * 0.42);
+      const row2H = Math.round(boxH * 0.30);
+
+      ctx.fillStyle = "#fcfcfa";
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = Math.max(1.4, Math.round(minArt * 0.0016));
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+      // Garis pemisah horizontal etiket
+      ctx.lineWidth = Math.max(1, Math.round(minArt * 0.0011));
+      ctx.beginPath();
+      ctx.moveTo(boxX, boxY + row1H);
+      ctx.lineTo(boxX + boxW, boxY + row1H);
+      ctx.moveTo(boxX, boxY + row1H + row2H);
+      ctx.lineTo(boxX + boxW, boxY + row1H + row2H);
+      ctx.stroke();
+
+      const textPadX = Math.max(8, Math.round(boxW * 0.035));
+      const titleFont = Math.max(13, Math.round(boxH * 0.21));
+      const metaFont = Math.max(10, Math.round(boxH * 0.145));
+      const creditFont = Math.max(9, Math.round(boxH * 0.13));
+
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `600 ${titleFont}px 'DM Sans', system-ui, sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(
+        doc.settings.name || "Untitled Nirmana",
+        boxX + textPadX,
+        boxY + row1H * 0.52,
+        boxW - textPadX * 2,
+      );
+
+      const dateText = new Date().toLocaleDateString("id-ID", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+      ctx.fillStyle = "#334155";
+      ctx.font = `500 ${metaFont}px ui-monospace, Menlo, monospace`;
+      ctx.fillText(dateText, boxX + textPadX, boxY + row1H + row2H * 0.52);
+
+      ctx.textAlign = "right";
+      ctx.fillText(
+        `${width}×${height} MM · ${dpi} DPI`,
+        boxX + boxW - textPadX,
+        boxY + row1H + row2H * 0.52,
+      );
+
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#475569";
+      ctx.font = `600 ${creditFont}px ui-monospace, Menlo, monospace`;
+      ctx.fillText(
+        "NIRMANA STUDIO · BY AISPORA",
+        boxX + textPadX,
+        boxY + row1H + row2H + (boxH - row1H - row2H) * 0.52,
+      );
+    }
 
     const pngBlob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
@@ -653,7 +1219,8 @@ export async function exportDocumentAsFramedPng(
       }, "image/png");
     });
 
-    triggerDownload(pngBlob, `${getSafeFilename(doc.settings.name)}-framed.png`);
+    const suffix = frameStyle === "gallery" ? "framed" : `framed-${frameStyle}`;
+    triggerDownload(pngBlob, `${getSafeFilename(doc.settings.name)}-${suffix}.png`);
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
