@@ -67,6 +67,7 @@ import {
   type BrushLightingPreset,
   type BrushTexture,
   type GradientFill,
+  type PaperTextureMode,
 } from "../types/document";
 import {
   ALL_BLEND_MODES,
@@ -1187,7 +1188,7 @@ export default function Workspace({ document, onBack }: Props) {
   const [radialSpokes, setRadialSpokes] = useState<number>(16);
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ verticalX: null, horizontalY: null, snapDx: 0, snapDy: 0 });
   const [floatingPaletteOpen, setFloatingPaletteOpen] = useState<boolean>(false);
-  const [paperTexture, setPaperTexture] = useState<"none" | "sketch" | "watercolor" | "linen">(document.settings.paperTexture ?? "none");
+  const [paperTexture, setPaperTexture] = useState<PaperTextureMode>(document.settings.paperTexture ?? "none");
   const [paperTextureOpacity, setPaperTextureOpacity] = useState<number>(document.settings.paperTextureOpacity ?? 0.22);
   const [drawCrosshair, setDrawCrosshair] = useState<Coordinate | null>(null);
   const [pointShape, setPointShape] = useState<PointShape>("star4");
@@ -8693,23 +8694,37 @@ export default function Workspace({ document, onBack }: Props) {
                   </g>
                 )}
                 {paperTexture !== "none" && (
-                  <rect
-                    x={0}
-                    y={0}
-                    width={width}
-                    height={height}
-                    fill={paperTexture === "linen" ? "url(#nirmana-tex-linen)" : "#ffffff"}
-                    filter={
-                      paperTexture === "sketch"
-                        ? "url(#nirmana-tex-sketch)"
-                        : paperTexture === "watercolor"
-                          ? "url(#nirmana-tex-watercolor)"
-                          : undefined
-                    }
-                    opacity={paperTextureOpacity}
-                    style={{ mixBlendMode: "multiply" }}
-                    pointerEvents="none"
-                  />
+                  paperTexture === "spiral" || paperTexture === "taped" || paperTexture === "drafting" ? (
+                    <image
+                      href={`/frames/frame-${paperTexture}.jpg`}
+                      x={0}
+                      y={0}
+                      width={width}
+                      height={height}
+                      preserveAspectRatio="xMidYMid slice"
+                      opacity={paperTextureOpacity}
+                      style={{ mixBlendMode: "multiply" }}
+                      pointerEvents="none"
+                    />
+                  ) : (
+                    <rect
+                      x={0}
+                      y={0}
+                      width={width}
+                      height={height}
+                      fill={paperTexture === "linen" ? "url(#nirmana-tex-linen)" : "#ffffff"}
+                      filter={
+                        paperTexture === "sketch"
+                          ? "url(#nirmana-tex-sketch)"
+                          : paperTexture === "watercolor"
+                            ? "url(#nirmana-tex-watercolor)"
+                            : undefined
+                      }
+                      opacity={paperTextureOpacity}
+                      style={{ mixBlendMode: "multiply" }}
+                      pointerEvents="none"
+                    />
+                  )
                 )}
               </svg>
             </div>
@@ -9061,6 +9076,9 @@ export default function Workspace({ document, onBack }: Props) {
                       { id: "sketch", label: pick("Sketsa", "Sketch") },
                       { id: "watercolor", label: pick("Aquarel", "Watercolor") },
                       { id: "linen", label: pick("Kanvas Linen", "Linen Canvas") },
+                      { id: "spiral", label: pick("Buku Spiral", "Spiral Book") },
+                      { id: "taped", label: pick("Kertas Selotip", "Taped Paper") },
+                      { id: "drafting", label: pick("Meja Gambar", "Drafting Table") },
                     ] as const).map((tex) => (
                       <button
                         key={tex.id}

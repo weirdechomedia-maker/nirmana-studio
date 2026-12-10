@@ -34,6 +34,15 @@ export interface GradientFill {
   stops: GradientStop[]; // 2..4 titik warna
 }
 
+export type PaperTextureMode =
+  | "none"
+  | "sketch"
+  | "watercolor"
+  | "linen"
+  | "spiral"
+  | "taped"
+  | "drafting";
+
 export interface DocumentSettings {
   name: string;
   paperSize: PaperSize;
@@ -48,7 +57,7 @@ export interface DocumentSettings {
   gridSpacing?: number; // dalam mm
   gridUnit?: "mm" | "cm";
   snapEnabled?: boolean; // Snap to Grid ON/OFF
-  paperTexture?: "none" | "sketch" | "watercolor" | "linen";
+  paperTexture?: PaperTextureMode;
   paperTextureOpacity?: number;
 }
 
