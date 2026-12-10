@@ -554,6 +554,20 @@ async function handleGalleryRoutes(request, env, url) {
   return jsonResponse({ ok: false, error: "Method atau endpoint galeri tidak ditemukan." }, 404);
 }
 
+function notFoundResponse(request) {
+  return new Response(request.method === "HEAD" ? null : "404 Not Found", {
+    status: 404,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+async function assetExists(env, origin, pathname) {
+  const probeUrl = new URL(origin);
+  probeUrl.pathname = pathname;
+  const probeRes = await env.ASSETS.fetch(new Request(probeUrl, { method: "HEAD" }));
+  return probeRes.ok;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -755,6 +769,40 @@ User request: ${userPrompt}`;
       });
     }
 
-    return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith("/api/")) {
+      return jsonResponse({ ok: false, error: "Endpoint API tidak ditemukan." }, 404);
+    }
+
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (url.pathname.includes("//")) {
+        return notFoundResponse(request);
+      }
+
+      if (url.pathname === "/") {
+        const indexUrl = new URL("/index.html", url.origin);
+        return env.ASSETS.fetch(new Request(indexUrl, request));
+      }
+
+      if (url.pathname === "/index.html" || url.pathname === "/index" || url.pathname === "/index/") {
+        return Response.redirect(`${url.origin}/${url.search}`, 301);
+      }
+
+      const trimmedPath = url.pathname.replace(/\/+$/, "");
+      if (trimmedPath && trimmedPath !== url.pathname && trimmedPath.endsWith(".html")) {
+        if (await assetExists(env, url.origin, trimmedPath)) {
+          return Response.redirect(`${url.origin}${trimmedPath}${url.search}`, 301);
+        }
+      }
+
+      if (trimmedPath && !/\.[^/]+$/.test(trimmedPath)) {
+        const htmlPath = `${trimmedPath}.html`;
+        if (await assetExists(env, url.origin, htmlPath)) {
+          return Response.redirect(`${url.origin}${htmlPath}${url.search}`, 301);
+        }
+      }
+    }
+
+    const assetRes = await env.ASSETS.fetch(request);
+    return assetRes.status === 404 ? notFoundResponse(request) : assetRes;
   },
 };

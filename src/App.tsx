@@ -1752,7 +1752,7 @@ function App() {
             </div>
             <div className="pro-feature-tile">
               <span className="pro-feature-tag">04 · EXPORT</span>
-              <h3>PNG 200 DPI &amp; SVG</h3>
+              <h3>PNG 300 DPI, PDF &amp; SVG</h3>
               <p>{pick("Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.", "Export clean print-ready artwork without guide lines, or save editable .nirmana project files.")}</p>
             </div>
           </section>
