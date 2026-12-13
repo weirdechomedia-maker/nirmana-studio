@@ -1,6 +1,6 @@
 # Nirmana Studio
 
-> Aplikasi desain dan belajar Nirmana Dwimatra & seni ilusi optik (Op-Art) gratis berbasis vektor langsung di browser, bagian dari ekosistem Aispora.
+> Aplikasi desain dan belajar Nirmana Dwimatra & seni ilusi optik (Op-Art) gratis berbasis vektor langsung di browser.
 
 Nirmana Studio memungkinkan pengguna membuat komposisi titik, garis, bidang, Auto Grid (Kotak, Diagonal, Isometrik, Radial), palet 11 turunan warna, kuas pencahayaan & shadow 3D, efek deformasi dinamis, Live Mirror, serta ekspor PNG 200 DPI, SVG, dan file proyek `.nirmana` tanpa instalasi.
 

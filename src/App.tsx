@@ -876,7 +876,7 @@ function App() {
                   </div>
                   <a
                     href={SUPPORT_CONFIG.qrisImageUrl}
-                    download="QRIS-Aispora-Nirmana.png"
+                    download="QRIS-Nirmana-Studio.png"
                     className="studio-modal-secondary"
                   >
                     <Download size={15} /> Simpan Gambar QRIS
@@ -1139,7 +1139,7 @@ function App() {
         <aside className="sidebar">
           <div className="brand">
             <div className="brand-mark">N</div>
-            <div><strong>nirmana</strong><span>by aispora</span></div>
+            <div><strong>nirmana</strong><span>studio belajar</span></div>
           </div>
           <div className="nav-label">WORKSPACE</div>
           <nav>
@@ -1332,7 +1332,7 @@ function App() {
         <aside className="sidebar">
           <div className="brand">
             <div className="brand-mark">N</div>
-            <div><strong>nirmana</strong><span>by aispora</span></div>
+            <div><strong>nirmana</strong><span>studio belajar</span></div>
           </div>
 
           <div className="nav-label">WORKSPACE</div>
@@ -1446,7 +1446,7 @@ function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">N</div>
-          <div><strong>nirmana</strong><span>by aispora</span></div>
+          <div><strong>nirmana</strong><span>studio belajar</span></div>
         </div>
 
         <div className="nav-label">WORKSPACE</div>
@@ -1764,8 +1764,8 @@ function App() {
           <footer className="pro-legal-footer">
             <span>
               {pick(
-                "© 2026 Nirmana Studio · nirmanastudy.my.id · Bagian dari ekosistem Aispora",
-                "© 2026 Nirmana Studio · nirmanastudy.my.id · Part of the Aispora ecosystem",
+                "© 2026 Nirmana Studio · nirmanastudy.my.id · Platform Belajar & Desain Nirmana",
+                "© 2026 Nirmana Studio · nirmanastudy.my.id · Independent Nirmana Learning Studio",
               )}
             </span>
             <nav className="pro-guide-links" aria-label={pick("Panduan Nirmana", "Nirmana Guides")}>

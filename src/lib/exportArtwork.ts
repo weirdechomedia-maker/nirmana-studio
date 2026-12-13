@@ -736,7 +736,7 @@ export async function exportDocumentAsFramedPng(
       ctx.font = `500 ${metaSize}px ui-monospace, Menlo, monospace`;
       ctx.textAlign = "right";
       ctx.fillText(
-        `NIRMANA STUDIO · BY AISPORA  (${width}×${height} MM)`,
+        `NIRMANA STUDIO · NIRMANASTUDY.MY.ID  (${width}×${height} MM)`,
         totalW - padSide,
         footerY,
       );

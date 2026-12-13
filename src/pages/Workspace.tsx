@@ -6722,7 +6722,7 @@ export default function Workspace({ document, onBack }: Props) {
           </button>
           <div>
             <div className="ws-brand-name">NIRMANA</div>
-            <div className="ws-brand-subtitle">by Aispora</div>
+            <div className="ws-brand-subtitle">nirmanastudy.my.id</div>
           </div>
         </div>
 
