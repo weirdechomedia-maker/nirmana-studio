@@ -554,6 +554,226 @@ async function handleGalleryRoutes(request, env, url) {
   return jsonResponse({ ok: false, error: "Method atau endpoint galeri tidak ditemukan." }, 404);
 }
 
+let visitorTablesEnsured = false;
+
+async function ensureVisitorTables(db) {
+  if (visitorTablesEnsured) return;
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS visitor_presence (
+        session_id TEXT PRIMARY KEY,
+        last_seen INTEGER,
+        country TEXT,
+        city TEXT,
+        device TEXT,
+        current_view TEXT,
+        created_at INTEGER
+      )`,
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS visitor_country_stats (
+        country TEXT PRIMARY KEY,
+        visit_count INTEGER NOT NULL DEFAULT 0,
+        last_visit_at INTEGER
+      )`,
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS visitor_totals (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        total_visits INTEGER NOT NULL DEFAULT 0,
+        today_date TEXT,
+        today_visits INTEGER NOT NULL DEFAULT 0
+      )`,
+    ),
+  ]);
+  visitorTablesEnsured = true;
+}
+
+function getWibDateString(nowMs = Date.now()) {
+  return new Date(nowMs + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function extractGeoInfo(request) {
+  const cf = request.cf && typeof request.cf === "object" ? request.cf : {};
+  const rawCountry = typeof cf.country === "string" ? cf.country.trim().toUpperCase() : "";
+  const country = /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "UN";
+  const rawCity = typeof cf.city === "string" ? cf.city.trim().replace(/\s+/g, " ") : "";
+  const city = rawCity.slice(0, 60);
+  return { country, city };
+}
+
+async function readPresenceSnapshot(db, nowMs = Date.now()) {
+  const onlineSince = nowMs - 180_000;
+  const todayWib = getWibDateString(nowMs);
+
+  const [onlineRow, totalsRow, countriesRes, recentRes] = await Promise.all([
+    db.prepare("SELECT COUNT(*) as total FROM visitor_presence WHERE last_seen >= ?").bind(onlineSince).first(),
+    db.prepare("SELECT total_visits, today_date, today_visits FROM visitor_totals WHERE id = 1").first(),
+    db
+      .prepare(
+        `SELECT country, visit_count as visitCount, last_visit_at as lastVisitAt
+         FROM visitor_country_stats
+         ORDER BY visit_count DESC, last_visit_at DESC
+         LIMIT 12`,
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT country, city, device, current_view as currentView, last_seen as lastSeen
+         FROM visitor_presence
+         ORDER BY last_seen DESC
+         LIMIT 8`,
+      )
+      .all(),
+  ]);
+
+  const onlineCount = Number(onlineRow?.total) || 0;
+  const totalVisits = Number(totalsRow?.total_visits) || 0;
+  const todayVisits = totalsRow?.today_date === todayWib ? Number(totalsRow?.today_visits) || 0 : 0;
+
+  return {
+    ok: true,
+    configured: true,
+    onlineCount,
+    totalVisits,
+    todayVisits,
+    countries: countriesRes.results || [],
+    recentVisitors: recentRes.results || [],
+  };
+}
+
+async function handlePresenceRoutes(request, env) {
+  const db = env.GALLERY_DB;
+  if (!db) {
+    return jsonResponse({
+      ok: true,
+      configured: false,
+      onlineCount: 0,
+      totalVisits: 0,
+      todayVisits: 0,
+      countries: [],
+      recentVisitors: [],
+    });
+  }
+
+  try {
+    await ensureVisitorTables(db);
+  } catch (err) {
+    visitorTablesEnsured = false;
+    return jsonResponse(
+      { ok: false, error: "Gagal menyiapkan tabel statistik pengunjung.", detail: String(err).slice(0, 180) },
+      500,
+    );
+  }
+
+  if (request.method === "GET") {
+    try {
+      const snapshot = await readPresenceSnapshot(db);
+      return jsonResponse(snapshot);
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: "Gagal memuat statistik pengunjung.", detail: String(err).slice(0, 180) },
+        500,
+      );
+    }
+  }
+
+  if (request.method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "Body JSON tidak valid." }, 400);
+    }
+
+    const sessionId = typeof body?.sessionId === "string" ? body.sessionId.trim().slice(0, 80) : "";
+    if (!sessionId) {
+      return jsonResponse({ ok: false, error: "sessionId wajib diisi." }, 400);
+    }
+
+    const userAgent = request.headers.get("User-Agent") || "";
+    const isBot = /(bot|crawl|spider|slurp|headless|phantom|puppeteer|playwright|selenium|curl|wget|python|requests|httpx|aiohttp|axios|node-fetch|go-http-client|java\/|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|bingpreview|facebookexternalhit|twitterbot|whatsapp|telegrambot|discordbot|linkedinbot|semrush|ahrefs|mj12bot|yandex|baidu|duckduckbot|googlebot|applebot)/i.test(
+      userAgent,
+    );
+    const now = Date.now();
+
+    if (isBot) {
+      try {
+        const snapshot = await readPresenceSnapshot(db, now);
+        return jsonResponse(snapshot);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, error: "Gagal membaca statistik pengunjung.", detail: String(err).slice(0, 180) },
+          500,
+        );
+      }
+    }
+
+    const rawView = typeof body?.view === "string" ? body.view.trim().toLowerCase().slice(0, 40) : "home";
+    const currentView = rawView || "home";
+    const rawDevice = typeof body?.device === "string" ? body.device.trim() : "";
+    const device = rawDevice === "Mobile" ? "Mobile" : "Desktop";
+    const isNewVisit = body?.isNewVisit === true;
+    const { country, city } = extractGeoInfo(request);
+    const todayWib = getWibDateString(now);
+
+    try {
+      const stmts = [
+        db
+          .prepare(
+            `INSERT INTO visitor_presence (session_id, last_seen, country, city, device, current_view, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET
+               last_seen = excluded.last_seen,
+               country = excluded.country,
+               city = excluded.city,
+               device = excluded.device,
+               current_view = excluded.current_view`,
+          )
+          .bind(sessionId, now, country, city, device, currentView, now),
+      ];
+
+      if (isNewVisit) {
+        stmts.push(
+          db
+            .prepare(
+              `INSERT INTO visitor_country_stats (country, visit_count, last_visit_at)
+               VALUES (?, 1, ?)
+               ON CONFLICT(country) DO UPDATE SET
+                 visit_count = visitor_country_stats.visit_count + 1,
+                 last_visit_at = excluded.last_visit_at`,
+            )
+            .bind(country, now),
+          db
+            .prepare(
+              `INSERT INTO visitor_totals (id, total_visits, today_date, today_visits)
+               VALUES (1, 1, ?, 1)
+               ON CONFLICT(id) DO UPDATE SET
+                 total_visits = visitor_totals.total_visits + 1,
+                 today_visits = CASE
+                   WHEN visitor_totals.today_date = excluded.today_date THEN visitor_totals.today_visits + 1
+                   ELSE 1
+                 END,
+                 today_date = excluded.today_date`,
+            )
+            .bind(todayWib),
+        );
+      }
+
+      await db.batch(stmts);
+      const snapshot = await readPresenceSnapshot(db, now);
+      return jsonResponse(snapshot);
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: "Gagal menyimpan kehadiran pengunjung.", detail: String(err).slice(0, 180) },
+        500,
+      );
+    }
+  }
+
+  return jsonResponse({ ok: false, error: "Method not allowed" }, 405);
+}
+
 function notFoundResponse(request) {
   return new Response(request.method === "HEAD" ? null : "404 Not Found", {
     status: 404,
@@ -577,6 +797,10 @@ export default {
       (url.hostname === "nirmana.aispora.my.id" || url.hostname === "www.nirmanastudy.my.id")
     ) {
       return Response.redirect(`https://nirmanastudy.my.id${url.pathname}${url.search}`, 301);
+    }
+
+    if (url.pathname === "/api/presence") {
+      return handlePresenceRoutes(request, env);
     }
 
     if (url.pathname === "/api/gallery" || url.pathname.startsWith("/api/gallery/")) {

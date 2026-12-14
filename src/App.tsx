@@ -23,6 +23,8 @@ import {
   Globe,
   Sun,
   Moon,
+  Users,
+  ChevronDown,
 } from "lucide-react";
 const loadNewDocument = () => import("./pages/NewDocument");
 const loadWorkspace = () => import("./pages/Workspace");
@@ -264,6 +266,77 @@ function ProjectThumbnail({ project }: { project: NirmanaDocument }) {
   );
 }
 
+interface PresenceCountryStat {
+  country: string;
+  visitCount: number;
+  lastVisitAt?: number;
+}
+
+interface PresenceVisitorItem {
+  country: string;
+  city: string;
+  device: string;
+  currentView: string;
+  lastSeen: number;
+}
+
+interface PresenceSnapshot {
+  configured: boolean;
+  onlineCount: number;
+  totalVisits: number;
+  todayVisits: number;
+  countries: PresenceCountryStat[];
+  recentVisitors: PresenceVisitorItem[];
+}
+
+const PRESENCE_SESSION_KEY = "nirmana-presence-session-id";
+const PRESENCE_VISITED_KEY = "nirmana-presence-visited";
+
+function countryCodeToFlagEmoji(code: string): string {
+  const clean = (code || "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(clean) || clean === "UN") return "🌐";
+  const base = 127397;
+  return String.fromCodePoint(base + clean.charCodeAt(0), base + clean.charCodeAt(1));
+}
+
+function getCountryLabel(code: string, lang: "id" | "en"): string {
+  const clean = (code || "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(clean) || clean === "UN") {
+    return lang === "en" ? "Unknown" : "Lainnya";
+  }
+  try {
+    const dn = new Intl.DisplayNames([lang === "en" ? "en" : "id"], { type: "region" });
+    return dn.of(clean) || clean;
+  } catch {
+    return clean;
+  }
+}
+
+function formatPresenceAgo(lastSeen: number, lang: "id" | "en"): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - lastSeen) / 1000));
+  if (diffSec < 60) return lang === "en" ? "Just now" : "Baru saja";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return lang === "en" ? `${diffMin}m ago` : `${diffMin} mnt lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return lang === "en" ? `${diffHour}h ago` : `${diffHour} jam lalu`;
+  const diffDay = Math.floor(diffHour / 24);
+  return lang === "en" ? `${diffDay}d ago` : `${diffDay} hr lalu`;
+}
+
+function getOrCreatePresenceSession(): { sessionId: string; shouldCountNewVisit: boolean } {
+  try {
+    let sessionId = window.sessionStorage.getItem(PRESENCE_SESSION_KEY) || "";
+    if (!sessionId) {
+      sessionId = generateUuid();
+      window.sessionStorage.setItem(PRESENCE_SESSION_KEY, sessionId);
+    }
+    const alreadyVisited = window.sessionStorage.getItem(PRESENCE_VISITED_KEY) === "1";
+    return { sessionId, shouldCountNewVisit: !alreadyVisited };
+  } catch {
+    return { sessionId: generateUuid(), shouldCountNewVisit: false };
+  }
+}
+
 function App() {
   const [wasmReady, setWasmReady] = useState(false);
   useEffect(() => {
@@ -308,6 +381,87 @@ function App() {
   const [importing, setImporting] = useState(false);
   const [activeModal, setActiveModal] = useState<"settings" | "help" | "donate" | "account" | null>(null);
   const [helpTreeTab, setHelpTreeTab] = useState<"tools" | "menu">("menu");
+  const [presence, setPresence] = useState<PresenceSnapshot>({
+    configured: true,
+    onlineCount: 0,
+    totalVisits: 0,
+    todayVisits: 0,
+    countries: [],
+    recentVisitors: [],
+  });
+  const [visitorListOpen, setVisitorListOpen] = useState(false);
+  const presenceSessionRef = useRef<{ sessionId: string; shouldCountNewVisit: boolean } | null>(null);
+  const currentPageRef = useRef(page);
+  currentPageRef.current = page;
+
+  useEffect(() => {
+    if (!presenceSessionRef.current) {
+      presenceSessionRef.current = getOrCreatePresenceSession();
+    }
+    let cancelled = false;
+    const isMobileDevice =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(max-width: 900px)").matches || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent));
+    const deviceLabel = isMobileDevice ? "Mobile" : "Desktop";
+
+    const sendHeartbeat = async () => {
+      if (window.document.visibilityState !== "visible") return;
+      const session = presenceSessionRef.current;
+      if (!session) return;
+      const isNewVisit = session.shouldCountNewVisit;
+      try {
+        const res = await fetch("/api/presence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: session.sessionId,
+            view: currentPageRef.current,
+            device: deviceLabel,
+            isNewVisit,
+          }),
+        });
+        if (!res.ok) return;
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) return;
+        const data = await res.json();
+        if (cancelled || !data || typeof data !== "object") return;
+        if (isNewVisit && data.configured !== false) {
+          session.shouldCountNewVisit = false;
+          try {
+            window.sessionStorage.setItem(PRESENCE_VISITED_KEY, "1");
+          } catch {
+            // ignore storage error
+          }
+        }
+        setPresence({
+          configured: data.configured !== false,
+          onlineCount: Number(data.onlineCount) || 0,
+          totalVisits: Number(data.totalVisits) || 0,
+          todayVisits: Number(data.todayVisits) || 0,
+          countries: Array.isArray(data.countries) ? data.countries : [],
+          recentVisitors: Array.isArray(data.recentVisitors) ? data.recentVisitors : [],
+        });
+      } catch {
+        // graceful fallback when D1 / worker endpoint is unavailable in local dev
+      }
+    };
+
+    void sendHeartbeat();
+    const timer = window.setInterval(() => {
+      void sendHeartbeat();
+    }, 60_000);
+    const onVisibilityChange = () => {
+      if (window.document.visibilityState === "visible") {
+        void sendHeartbeat();
+      }
+    };
+    window.document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [page]);
   const [helpNodeId, setHelpNodeId] = useState<string>("layout");
   const [helpSubId, setHelpSubId] = useState<string>("layout-backdrop");
   const [showDonateQris, setShowDonateQris] = useState(false);
@@ -1759,6 +1913,75 @@ function App() {
               <h3>PNG 300 DPI, PDF &amp; SVG</h3>
               <p>{pick("Unduh karya bersih tanpa garis panduan, siap cetak atau simpan ulang sebagai .nirmana.", "Export clean print-ready artwork without guide lines, or save editable .nirmana project files.")}</p>
             </div>
+          </section>
+
+          <section className="pro-visitor-widget" aria-label={pick("Statistik Pengunjung Langsung", "Live Visitor Statistics")}>
+            <div className="pro-visitor-top">
+              <div className="pro-visitor-live-stats">
+                <span className="pro-visitor-live-pill">
+                  <span className="pro-visitor-pulse-dot" aria-hidden="true" />
+                  <strong>{presence.onlineCount.toLocaleString()}</strong> {pick("Online", "Online")}
+                </span>
+                <span className="pro-visitor-stat-chip">
+                  <strong>{presence.todayVisits.toLocaleString()}</strong> {pick("Hari Ini", "Today")}
+                </span>
+                <span className="pro-visitor-stat-chip">
+                  <strong>{presence.totalVisits.toLocaleString()}</strong> {pick("Total Kunjungan", "Total Visits")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="pro-visitor-toggle-btn"
+                onClick={() => setVisitorListOpen((prev) => !prev)}
+                aria-expanded={visitorListOpen}
+              >
+                <Users size={14} />
+                <span>{pick("Pengunjung Terbaru", "Recent Visitors")}</span>
+                <ChevronDown size={14} className={visitorListOpen ? "rotated" : ""} />
+              </button>
+            </div>
+
+            {presence.countries.length > 0 && (
+              <div className="pro-visitor-flags" aria-label={pick("Bendera Negara Pengunjung", "Visitor Country Flags")}>
+                {presence.countries.map((item) => (
+                  <span
+                    key={item.country}
+                    className="pro-visitor-flag-chip"
+                    title={`${getCountryLabel(item.country, lang)} (${item.country}): ${item.visitCount}`}
+                  >
+                    <span className="pro-visitor-flag-emoji" aria-hidden="true">
+                      {countryCodeToFlagEmoji(item.country)}
+                    </span>
+                    <span className="pro-visitor-flag-code">{getCountryLabel(item.country, lang)}</span>
+                    <span className="pro-visitor-flag-count">{item.visitCount.toLocaleString()}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {visitorListOpen && (
+              <div className="pro-visitor-list">
+                {presence.recentVisitors.length === 0 ? (
+                  <div className="pro-visitor-empty">
+                    {presence.configured
+                      ? pick("Belum ada aktivitas pengunjung tercatat.", "No recent visitor activity yet.")
+                      : pick("Statistik D1 aktif saat dijalankan melalui Cloudflare Worker.", "D1 live stats activate on Cloudflare Worker.")}
+                  </div>
+                ) : (
+                  presence.recentVisitors.map((visitor, idx) => (
+                    <div key={`${visitor.country}-${visitor.lastSeen}-${idx}`} className="pro-visitor-row">
+                      <span className="pro-visitor-row-loc">
+                        <span aria-hidden="true">{countryCodeToFlagEmoji(visitor.country)}</span>
+                        <span>{getCountryLabel(visitor.country, lang)}</span>
+                      </span>
+                      <span className="pro-visitor-row-meta">
+                        <span>{formatPresenceAgo(visitor.lastSeen, lang)}</span>
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </section>
 
           <footer className="pro-legal-footer">
